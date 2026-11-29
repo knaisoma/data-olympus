@@ -54,6 +54,40 @@ def test_keyword_in_action_diff_still_governs_when_path_is_unknown() -> None:
     assert any(s.startswith("keyword:") for s in r.signals)
 
 
+def test_command_fragment_in_diff_is_not_governed_when_path_is_known() -> None:
+    """Issue #453: the command net was the second half of the same false
+    positive the keyword guard above removed - editing a doc page that quotes
+    an install command as prose (docs/install.md with a `pip install` example)
+    is a write to a concrete ungoverned path, so it must not be governed.
+    Bash actions carry no action_path, so a command action is still caught by
+    test_command_pattern_in_diff_is_governed above."""
+    r = IntentClassifier().classify(
+        intent="update the readme",
+        action_path="docs/install.md",
+        action_diff="To install, run:\n\n    pip install data-olympus\n",
+    )
+    assert r.is_governed_decision is False
+    assert r.signals == []
+
+
+def test_command_fragment_never_masks_the_path_signal() -> None:
+    """A write to a governed path is governed whether or not its content
+    quotes a command (issue #453 acceptance): the path signal alone must
+    still deny, and the same diff on an ungoverned path must still allow."""
+    c = IntentClassifier()
+    governed = c.classify(
+        action_path="/p/pyproject.toml",
+        action_diff="pip install requests\n",
+    )
+    assert governed.is_governed_decision is True
+    assert governed.signals == ["path:pyproject.toml"]
+    ungoverned = c.classify(
+        action_path="/p/notes.md",
+        action_diff="pip install requests\n",
+    )
+    assert ungoverned.is_governed_decision is False
+
+
 def test_keyword_in_intent_still_governs_regardless_of_action_diff() -> None:
     r = IntentClassifier().classify(
         intent="add a new auth library", action_diff="ls -la"

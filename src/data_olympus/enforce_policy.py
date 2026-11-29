@@ -156,8 +156,14 @@ class IntentClassifier:
         # (their action_diff IS the only content available), so the free-text
         # net still applies there - dropping it entirely would silently lose
         # the only governed-decision signal for those two tool shapes.
+        # Command patterns follow the same rule (issue #453): a write to a
+        # concrete path is classified by its path, so a README or runbook
+        # quoting `pip install` as documentation must not be governed, while
+        # a Bash action (no action_path) keeps the command signal.
         text = intent.lower() if action_path else f"{intent} {action_diff}".lower()
-        signals = self._keyword_signals(text) + self._command_signals(action_diff)
+        signals = self._keyword_signals(text)
+        if not action_path:
+            signals += self._command_signals(action_diff)
         if action_path:
             path_signal = self._path_signal(action_path)
             if path_signal is not None:
