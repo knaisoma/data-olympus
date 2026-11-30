@@ -1839,3 +1839,57 @@ def test_resolve_edit_cap_counts_the_reattached_block(tmp_path, monkeypatch) -> 
     )
     assert resp.status == "rejected_edited_text_too_large"
     assert pen.size() == 1
+
+
+def _commit_message(git, sha: str) -> str:  # noqa: ANN001
+    return subprocess.run(
+        ["git", "log", "-1", "--format=%B", sha], cwd=git._repo,
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+def test_write_records_authenticated_principal_and_claim_as_label(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from data_olympus.audit_log import AuditLog
+    _set_git_env(monkeypatch)
+    git, reg, pq, pen, rl, bl = _state(tmp_path)
+    audit = AuditLog(log_path=str(tmp_path / "audit.log"), hmac_key="")
+    resp = kb_propose_memory_fn(
+        text="body", tags=[], source_session="s", agent_identity="operator",
+        confidence=0.9, confidence_threshold=0.85, worktrees=reg, push_queue=pq,
+        pending=pen, rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+        audit_log=audit, proposer_principal="agent-a",
+    )
+    assert resp.status == "committed"
+    event = next(e for e in audit.iter_filtered() if e["status"] == "committed")
+    assert event["principal"] == "agent-a"
+    assert event["agent_identity"] == "operator"
+    msg = _commit_message(git, resp.commit_sha)
+    assert "KB-Principal: agent-a" in msg
+    assert "KB-Agent-Identity: operator" in msg
+
+
+def test_resolve_records_authenticated_principal(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from data_olympus.audit_log import AuditLog
+    _set_git_env(monkeypatch)
+    git, reg, pq, pen, rl, bl = _state(tmp_path)
+    audit = AuditLog(log_path=str(tmp_path / "audit.log"), hmac_key="")
+    m = kb_propose_memory_fn(
+        text="body", tags=[], source_session="s", agent_identity="claude",
+        confidence=0.3, confidence_threshold=0.85, worktrees=reg, push_queue=pq,
+        pending=pen, rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+    )
+    resp = kb_resolve_pending_fn(
+        pending_id=m.pending_id, decision="approve", edited_text=None,
+        worktrees=reg, push_queue=pq, pending=pen,
+        source_session="s", agent_identity="operator",
+        audit_log=audit, principal="resolver-b",
+    )
+    assert resp.status == "committed"
+    event = next(e for e in audit.iter_filtered() if e["event_type"] == "resolve"
+                 and e["status"] == "committed")
+    assert event["principal"] == "resolver-b"
+    assert "KB-Principal: resolver-b" in _commit_message(git, resp.commit_sha)
