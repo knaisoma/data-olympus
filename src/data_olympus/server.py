@@ -1207,7 +1207,7 @@ def build_app(
             pending_id: PendingIdParam, decision: DecisionParam,
             edited_text: EditedTextParam = None,
             source_session: SourceSessionParam = "operator-resolve",
-            agent_identity: AgentIdentityParam = "operator",
+            agent_identity: AgentIdentityParam = "unspecified",
             override_secret_scan: OverrideSecretScanParam = False,
         ) -> dict[str, object]:
             """Resolve a pending proposal: approve (optionally with edited text) or
@@ -1238,6 +1238,7 @@ def build_app(
                 serializer=state.write_serializer, idx=state.idx,
                 writing_rules=policy_from_config(state.config),
                 override_secret_scan=override_secret_scan,
+                resolver_principal=_current_principal.get().name,
             )
             return resp.model_dump()
 

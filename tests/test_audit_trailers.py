@@ -136,3 +136,15 @@ def test_commit_message_rejects_unicode_line_separators() -> None:
                 target_tier="T1",
                 target_path=f"decisions/innocent{chr(codepoint)}evil.md",
             )
+
+
+def test_commit_message_carries_the_principal_trailer() -> None:
+    kwargs = dict(
+        subject="s", source_session="s", agent_identity="operator",
+        confidence_original=0.9, operator_confirmed=False,
+        proposal_type="memory", target_tier="memory", target_path="p.md",
+    )
+    with_principal = build_commit_message(principal="agent-a", **kwargs)  # type: ignore[arg-type]
+    assert "KB-Principal: agent-a" in with_principal
+    assert "KB-Agent-Identity: operator" in with_principal
+    assert "KB-Principal" not in build_commit_message(**kwargs)  # type: ignore[arg-type]

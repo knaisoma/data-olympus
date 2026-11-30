@@ -804,7 +804,7 @@ def register_routes(
 
         @app.custom_route("/api/v1/resolve/{pending_id}", methods=["POST"])
         async def resolve_pending(request: Request) -> JSONResponse:
-            _principal, denied = _authorize(request, registry, CAP_RESOLVE)
+            principal, denied = _authorize(request, registry, CAP_RESOLVE)
             if denied is not None:
                 return denied
             if (off := _write_pipeline_ready(state)) is not None:
@@ -828,12 +828,13 @@ def register_routes(
                     worktrees=state.worktrees, push_queue=state.push_queue,
                     pending=state.pending,
                     source_session=body.get("source_session", "operator"),
-                    agent_identity=body.get("agent_identity", "operator"),
+                    agent_identity=body.get("agent_identity", "unspecified"),
                     audit_log=state.audit_log,
                     max_postimage_bytes=state.config.max_postimage_bytes,
                     serializer=state.write_serializer, idx=state.idx,
                     writing_rules=policy_from_config(state.config),
                     override_secret_scan=bool(body.get("override_secret_scan", False)),
+                    resolver_principal=principal.name,
                 )
             except PendingNotFoundError:
                 # Unknown or already-resolved/expired pending_id: a client-side

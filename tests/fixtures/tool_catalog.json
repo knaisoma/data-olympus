@@ -614,7 +614,7 @@
       "additionalProperties": false,
       "properties": {
         "agent_identity": {
-          "default": "operator",
+          "default": "unspecified",
           "description": "Human-readable agent identity for audit events.",
           "type": "string"
         },

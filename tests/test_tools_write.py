@@ -1839,3 +1839,65 @@ def test_resolve_edit_cap_counts_the_reattached_block(tmp_path, monkeypatch) -> 
     )
     assert resp.status == "rejected_edited_text_too_large"
     assert pen.size() == 1
+
+
+# ---- issue #517: identity is bound to the authenticated principal ----
+
+
+def _audit_events(path):  # noqa: ANN001, ANN202
+    import json as _json
+    return [_json.loads(x) for x in path.read_text().splitlines()]
+
+
+def test_write_claiming_operator_records_the_token_principal(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from data_olympus.audit_log import AuditLog
+
+    _set_git_env(monkeypatch)
+    git, reg, pq, pen, rl, bl = _state(tmp_path)
+    audit = AuditLog(log_path=str(tmp_path / "audit.log"), hmac_key="")
+    resp = kb_propose_memory_fn(
+        text="claim test", tags=[], source_session="s",
+        agent_identity="operator", confidence=0.95, confidence_threshold=0.85,
+        worktrees=reg, push_queue=pq, pending=pen, rate_limiter=rl,
+        blocklist=bl, remote_addr="1.2.3.4", audit_log=audit,
+        proposer_principal="agent-a",
+    )
+    assert resp.status == "committed"
+    event = _audit_events(tmp_path / "audit.log")[-1]
+    assert event["principal"] == "agent-a"
+    assert event["agent_identity"] == "operator"  # a label only
+    message = subprocess.run(
+        ["git", "log", "-1", "--format=%B", resp.commit_sha],
+        cwd=git.repo_path if hasattr(git, "repo_path") else tmp_path / "main",
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert "KB-Principal: agent-a" in message
+    assert "KB-Agent-Identity: operator" in message
+
+
+def test_resolve_records_the_authenticated_resolver(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from data_olympus.audit_log import AuditLog
+
+    _set_git_env(monkeypatch)
+    git, reg, pq, pen, rl, bl = _state(tmp_path)
+    audit = AuditLog(log_path=str(tmp_path / "audit.log"), hmac_key="")
+    m = kb_propose_memory_fn(
+        text="park me", tags=[], source_session="s", agent_identity="claude",
+        confidence=0.3, confidence_threshold=0.85, worktrees=reg,
+        push_queue=pq, pending=pen, rate_limiter=rl, blocklist=bl,
+        remote_addr="1.2.3.4", proposer_principal="agent-a",
+    )
+    resp = kb_resolve_pending_fn(
+        pending_id=m.pending_id, decision="approve", edited_text=None,
+        worktrees=reg, push_queue=pq, pending=pen,
+        source_session="s", agent_identity="operator", audit_log=audit,
+        resolver_principal="reviewer-b",
+    )
+    assert resp.status == "committed"
+    event = _audit_events(tmp_path / "audit.log")[-1]
+    assert event["event_type"] == "resolve"
+    assert event["principal"] == "reviewer-b"
