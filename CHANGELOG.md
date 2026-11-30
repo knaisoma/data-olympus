@@ -18,6 +18,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Sessions: the idle-session reaper no longer closes a session while a request is in flight. A tool call over POST that ran longer than `KB_SESSION_IDLE_TIMEOUT_SEC` with no GET stream open could be reaped mid-call. Every in-flight request now keeps its session active until it finishes (#316).
 * The pull request title check accepts the breaking-change footer of a release pull request where the release notes put it: the notes keep each commit body indented by two spaces under its entry, so `lint-title` failed on every release whose source commits carry a breaking-change footer (it failed on the 0.12.0 release pull request). Only a `release: X.Y.Z` pull request from `release/new` or `hotfix/new` into `main` accepts that indentation; every other pull request still needs the footer at the start of a line.
 
 ## [0.12.0] - 2026-11-23
