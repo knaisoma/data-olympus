@@ -38,8 +38,9 @@ does not churn:
 - **Session reaping.** The MCP SDK only expires a transport a client leaves
   behind after 30 minutes without a request. The server runs its own reaper
   (`session_metrics`): the activity middleware keeps a session non-idle for as
-  long as its SSE stream is open, and `KB_SESSION_IDLE_TIMEOUT_SEC` (default
-  `300`) terminates a session only after its stream has actually closed.
+  long as its SSE stream is open or any request (such as a slow tool call over
+  POST) is in flight, and `KB_SESSION_IDLE_TIMEOUT_SEC` (default `300`)
+  terminates a session only after its last request has finished.
   `KB_SESSION_TOUCH_INTERVAL_SEC` (default `30`, clamped to a third of the idle
   window) sets how often an in-flight stream is re-stamped. `kb_health` /
   `/api/v1/health` and a periodic log surface the live session count.
@@ -906,7 +907,9 @@ second, sustained.
 The reaper works on elapsed time since a session's last activity stamp, not on
 whether its connection is open. The clock advances on every request carrying
 that session's `mcp-session-id` header, so a client whose calls arrive more
-often than `KB_SESSION_IDLE_TIMEOUT_SEC` is never reaped. A client that polls
+often than `KB_SESSION_IDLE_TIMEOUT_SEC` is never reaped, and a session with a
+request in flight is never reaped however long the request runs (the idle
+window restarts when the last request ends). A client that polls
 less often than that is reaped between calls and gets a fresh session on its
 next handshake, so pick a keep-alive interval shorter than the idle window.
 
