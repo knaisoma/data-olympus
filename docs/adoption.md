@@ -190,8 +190,10 @@ imports as nine lint-clean governed drafts, all nine are indexed, and search
 plus retrieval complete successfully. The importer keeps a source's OKF v0.2
 `generated` record and legacy `timestamp` as written, and stamps `generated`
 naming the data-olympus tool only when a document records neither. The reverse check runs Google's
-reference visualization consumer over every concept in `example-bundle`. To
-repeat both checks from a source checkout:
+reference visualization consumer over every concept in `example-bundle`. That
+consumer only parses documents and never calls `validate()`, so the check shows
+every document parses and is walked, not that required frontmatter keys are
+present. To repeat both checks from a source checkout:
 
 ```bash
 uv run python scripts/okf_conformance.py verify-pin
