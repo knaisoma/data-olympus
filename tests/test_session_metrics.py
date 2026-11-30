@@ -415,6 +415,57 @@ async def test_middleware_short_post_stamps_once_not_periodically() -> None:
     assert tracker.touch_count == 1
 
 
+@pytest.mark.asyncio
+async def test_slow_post_in_flight_is_not_reaped_and_completes() -> None:
+    """A slow POST (no GET stream open) outlives the idle window. The reaper must
+    leave the session alone while the call runs, and the call must complete."""
+    import asyncio
+
+    release = asyncio.Event()
+    completed = asyncio.Event()
+
+    class _SlowToolApp:
+        async def __call__(self, _scope, _receive, _send) -> None:
+            await release.wait()  # a tool call that runs long
+            completed.set()
+
+    mgr = FakeSessionManager()
+    transport = mgr.handshake("slow-1")
+    tracker = SessionActivityTracker()
+    mw = SessionActivityMiddleware(_SlowToolApp(), tracker)
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "headers": [(b"mcp-session-id", b"slow-1")],
+    }
+    task = asyncio.create_task(mw(scope, _noop_receive, _noop_send))
+    await asyncio.sleep(0.15)  # well past the 0.05s idle window
+
+    reaped = await reap_idle_sessions(app=mgr, tracker=tracker, idle_after_sec=0.05)
+    assert reaped == 0
+    assert transport.is_terminated is False
+
+    release.set()
+    await task
+    assert completed.is_set()
+
+    # Once the call is done the idle window restarts, then the session can go.
+    assert await reap_idle_sessions(app=mgr, tracker=tracker, idle_after_sec=0.05) == 0
+    await asyncio.sleep(0.1)
+    assert await reap_idle_sessions(app=mgr, tracker=tracker, idle_after_sec=0.05) == 1
+
+
+@pytest.mark.asyncio
+async def test_in_flight_count_survives_overlapping_requests() -> None:
+    tracker = SessionActivityTracker()
+    tracker.begin("s")
+    tracker.begin("s")
+    tracker.end("s")
+    assert tracker.idle_session_ids(live_ids={"s"}, idle_after_sec=0, now=1e12) == []
+    tracker.end("s")
+    assert tracker.idle_session_ids(live_ids={"s"}, idle_after_sec=0, now=1e12) == ["s"]
+
+
 # ---------------------------------------------------------------------------
 # Real SDK session manager: the mcp SDK's own idle expiry and session cap
 # (mcp 1.30+) apply to the app data-olympus serves, alongside our reaper.

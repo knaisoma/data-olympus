@@ -161,6 +161,25 @@ class SessionActivityTracker:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._last_seen: dict[str, float] = {}
+        self._in_flight: dict[str, int] = {}
+
+    def begin(self, session_id: str) -> None:
+        """Record a request starting for ``session_id``. A session with a request
+        in flight is never reported idle, however long the request runs."""
+        if not session_id:
+            return
+        self._in_flight[session_id] = self._in_flight.get(session_id, 0) + 1
+        self._last_seen[session_id] = self._clock()
+
+    def end(self, session_id: str) -> None:
+        """Record a request finishing. The idle window restarts from now."""
+        count = self._in_flight.get(session_id, 0) - 1
+        if count > 0:
+            self._in_flight[session_id] = count
+        else:
+            self._in_flight.pop(session_id, None)
+        if session_id in self._last_seen:
+            self._last_seen[session_id] = self._clock()
 
     def touch(self, session_id: str, *, now: float | None = None) -> None:
         if not session_id:
@@ -184,8 +203,11 @@ class SessionActivityTracker:
         # Drop bookkeeping for sessions the manager no longer tracks.
         for stale_id in [sid for sid in self._last_seen if sid not in live_ids]:
             self._last_seen.pop(stale_id, None)
+            self._in_flight.pop(stale_id, None)
         idle: list[str] = []
         for sid in live_ids:
+            if self._in_flight.get(sid, 0) > 0:
+                continue
             seen = self._last_seen.get(sid)
             if seen is None:
                 self._last_seen[sid] = current
@@ -235,6 +257,17 @@ class SessionActivityMiddleware:
             await self.app(scope, receive, send)
             return
         self._tracker.touch(session_id)
+        # Count the request as in flight so the reaper never closes the session
+        # under a long-running call (for example a slow tool call over POST).
+        self._tracker.begin(session_id)
+        try:
+            await self._dispatch(scope, receive, send, session_id)
+        finally:
+            self._tracker.end(session_id)
+
+    async def _dispatch(
+        self, scope: Scope, receive: Receive, send: Send, session_id: str
+    ) -> None:
         # Only the long-lived GET SSE stream needs keep-alive re-stamping.
         if scope.get("method") != "GET":
             await self.app(scope, receive, send)
