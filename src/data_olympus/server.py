@@ -28,6 +28,7 @@ from data_olympus.auth import PathBlocklist
 from data_olympus.config import (
     PATH_SOURCE_DEFAULT,
     Config,
+    check_auth_required,
     corpus_path_problem,
     load_config,
 )
@@ -532,6 +533,12 @@ def build_app(
     # Before anything large is allocated: keep worker-thread arenas giving back
     # the free memory a rebuild leaves behind (issue #284).
     configure_allocator()
+    if auth_required or (loaded_config is not None and loaded_config.auth_required):
+        src = loaded_config if loaded_config is not None else None
+        check_auth_required(
+            src.auth_token if src else auth_token,
+            src.auth_principals if src else (auth_principals or []),
+        )
     config_kwargs: dict[str, object] = dict(
         kb_main_path=kb_main_path,
         kb_index_path=kb_index_path,

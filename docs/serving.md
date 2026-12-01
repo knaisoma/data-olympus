@@ -1579,6 +1579,9 @@ blank, whitespace-only or mis-templated `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`
 authentication off. The error names the setting and never prints a value. It
 accepts the same values as `KB_READ_ONLY` (`1`, `true`, `yes`, `on`, and their
 opposites); any other value fails startup. Unset keeps the default behavior.
+A blank `KB_AUTH_TOKEN` does not stop startup when `KB_AUTH_PRINCIPALS` supplies a
+usable principal. The check also runs when the app is built directly from a
+`Config` or from `build_app(auth_required=True)`.
 
 `GET /api/v1/health` and the `kb_health` tool report `auth_required` (whether
 `KB_AUTH_REQUIRED` is set) and `auth_configured` (whether at least one

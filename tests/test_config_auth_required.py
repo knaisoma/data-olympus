@@ -7,7 +7,7 @@ import subprocess
 import httpx
 import pytest
 
-from data_olympus.config import load_config
+from data_olympus.config import Config, load_config
 from data_olympus.server import build_app
 
 _TOKEN = "t0k3n-value-for-tests"
@@ -45,14 +45,13 @@ def test_required_with_blank_token_and_blank_principals_fails(
         load_config()
 
 
-def test_required_with_blank_token_fails_even_with_principals(
+def test_required_with_blank_token_and_principal_starts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("KB_AUTH_REQUIRED", "true")
     monkeypatch.setenv("KB_AUTH_TOKEN", "   ")
     monkeypatch.setenv("KB_AUTH_PRINCIPALS", f'[{{"name":"ci","token":"{_TOKEN}"}}]')
-    with pytest.raises(ValueError, match="KB_AUTH_TOKEN"):
-        load_config()
+    assert load_config().auth_required is True
 
 
 def test_required_error_never_prints_values(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,3 +161,33 @@ async def test_mcp_kb_health_reports_auth_state(
         result = await client.call_tool("kb_health", {})
     assert result.data["auth_required"] is True
     assert result.data["auth_configured"] is True
+
+
+# ---- app builders must enforce the requirement too -----------------------
+
+def test_build_app_required_without_principal_fails(
+    tmp_kb, tmp_index_path, tmp_path,
+) -> None:
+    with pytest.raises(ValueError, match="KB_AUTH_REQUIRED"):
+        _app(tmp_kb, tmp_index_path, tmp_path, auth_required=True)
+
+
+def test_build_app_required_with_blank_token_fails(
+    tmp_kb, tmp_index_path, tmp_path,
+) -> None:
+    with pytest.raises(ValueError, match="KB_AUTH_REQUIRED"):
+        _app(tmp_kb, tmp_index_path, tmp_path, auth_required=True, auth_token="  ")
+
+
+def test_build_app_from_config_required_without_principal_fails(
+    tmp_kb, tmp_index_path,
+) -> None:
+    from data_olympus.server import build_app_from_config
+
+    config = Config(
+        kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="dummy",
+        sync_interval_sec=60, staleness_degraded_sec=600, http_port=8080,
+        confidence_threshold=0.85, auth_required=True,
+    )
+    with pytest.raises(ValueError, match="KB_AUTH_REQUIRED"):
+        build_app_from_config(config, bootstrap_now=False)

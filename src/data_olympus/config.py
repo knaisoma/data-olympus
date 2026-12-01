@@ -493,6 +493,23 @@ def _load_secret_scan_extra_patterns(raw: str) -> tuple[str, ...]:
     return tuple(str(e) for e in entries)
 
 
+def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) -> None:
+    """Raise ValueError unless a usable principal is configured (KB_AUTH_REQUIRED).
+
+    A usable principal is a non-blank token or a principal entry with a
+    non-blank token. A blank token alongside a usable principal is allowed.
+    Names the settings only; never prints a configured value.
+    """
+    if auth_token.strip():
+        return
+    if any(str(spec.get("token", "")).strip() for spec in auth_principals):
+        return
+    raise ValueError(
+        "KB_AUTH_REQUIRED is set but no usable principal is configured; "
+        "set a non-empty KB_AUTH_TOKEN or a KB_AUTH_PRINCIPALS entry with a token"
+    )
+
+
 def load_config() -> Config:
     """Load configuration from environment, applying defaults."""
     threshold = float(os.environ.get("KB_CONFIDENCE_THRESHOLD", "0.85"))
@@ -562,18 +579,7 @@ def load_config() -> Config:
     auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
     auth_required = _env_bool_strict("KB_AUTH_REQUIRED")
     if auth_required:
-        # Name the settings only; never print a configured value.
-        if os.getenv("KB_AUTH_TOKEN", "") and not auth_token.strip():
-            raise ValueError(
-                "KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN is empty or "
-                "whitespace-only; set a real token, or unset KB_AUTH_TOKEN and "
-                "use KB_AUTH_PRINCIPALS"
-            )
-        if not auth_token.strip() and not auth_principals:
-            raise ValueError(
-                "KB_AUTH_REQUIRED is set but no usable principal is configured; "
-                "set KB_AUTH_TOKEN or KB_AUTH_PRINCIPALS"
-            )
+        check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))
     gate_clearance = _load_gate_clearance(os.getenv("KB_GATE_CLEARANCE", ""))
     ledger_path = os.getenv("KB_LEDGER_PATH", "/state/ledger.json")
