@@ -191,3 +191,50 @@ def test_build_app_from_config_required_without_principal_fails(
     )
     with pytest.raises(ValueError, match="KB_AUTH_REQUIRED"):
         build_app_from_config(config, bootstrap_now=False)
+
+
+def test_compact_health_keeps_false_auth_fields_and_omits_none() -> None:
+    from data_olympus.models import HealthResponse
+
+    shown = HealthResponse.with_auth_state(
+        _health_model(),
+        required=False, configured=False, authorized=True,
+    ).compact_dump()
+    assert shown["auth_required"] is False
+    assert shown["auth_configured"] is False
+    hidden = _health_model().with_auth_state(
+        required=True, configured=True, authorized=False,
+    ).compact_dump()
+    assert "auth_required" not in hidden
+    assert "auth_configured" not in hidden
+
+
+def _health_model():
+    from data_olympus.models import HealthResponse
+
+    fields = {
+        n: f for n, f in HealthResponse.model_fields.items() if f.is_required()
+    }
+    defaults = {n: (0 if f.annotation is int else "x" if f.annotation is str
+                    else 0.0 if f.annotation is float else False)
+                for n, f in fields.items()}
+    return HealthResponse(**defaults)
+
+
+@pytest.mark.asyncio
+async def test_explicit_flag_is_reported_when_loaded_config_disagrees(
+    tmp_kb, tmp_index_path, tmp_path,
+) -> None:
+    cfg = Config(
+        kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="dummy",
+        sync_interval_sec=60, staleness_degraded_sec=600, confidence_threshold=0.5,
+        http_port=8080, auth_token=_TOKEN, auth_required=False,
+        worktree_root=str(tmp_path / "wts"), pending_root=str(tmp_path / "pending"),
+        push_queue_root=str(tmp_path / "pq"),
+    )
+    app = _app(
+        tmp_kb, tmp_index_path, tmp_path,
+        auth_token=_TOKEN, auth_required=True, loaded_config=cfg,
+    )
+    body = await _health(app, {"Authorization": f"Bearer {_TOKEN}"})
+    assert body["auth_required"] is True

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import logging
 import time
 from typing import TYPE_CHECKING, Annotated, Any
@@ -598,6 +599,10 @@ def build_app(
     # remains only for direct callers that construct the app from arguments.
     if loaded_config is not None:
         config = loaded_config
+        if auth_required and not config.auth_required:
+            # The startup check above enforced the explicit flag, so health
+            # must report it too.
+            config = dataclasses.replace(config, auth_required=True)
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
     # #38, KB_SYNONYMS / KB_SYNONYMS_MODE) composed with corpus co-occurrence
     # expansion (issue #40, KB_COOCCURRENCE_*). Synonyms run FIRST, then

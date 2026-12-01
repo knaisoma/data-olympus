@@ -146,6 +146,9 @@ class HealthResponse(BaseModel):
         "push_queue_size",
         "last_index_build_status",
     )
+    # auth_required / auth_configured are deliberately not listed: the filter
+    # below keeps a False value (only None and [] are dropped), so a probe sees
+    # an explicit false, while None (caller may not see the posture) is omitted.
 
     def compact_dump(self) -> dict[str, object]:
         """Token-lean kb_health (issue #65). Keeps the core snapshot fields a
