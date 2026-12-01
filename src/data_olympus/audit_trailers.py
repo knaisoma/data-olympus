@@ -19,6 +19,7 @@ def build_commit_message(
     target_tier: str,
     target_path: str,
     pending_id: str | None = None,
+    principal: str | None = None,
 ) -> str:
     """Return a commit message with subject + blank line + the audit trailers.
 
@@ -28,6 +29,11 @@ def build_commit_message(
     belong to the same commit object, so there is no interval in which the
     content is committed and the link is not. Omitted for an auto-committed
     write, which satisfies no operator decision.
+
+    ``principal`` adds ``KB-Principal``, the authenticated principal (the token's
+    subject) that made the write. ``agent_identity`` is whatever the caller
+    claimed, so it is only a label; ``KB-Principal`` is the trusted attribution.
+    Omitted when no principal is supplied.
 
     Raises ValueError if any trailer value contains a newline (which would
     break git's trailer parsing).
@@ -39,6 +45,7 @@ def build_commit_message(
         ("target_tier", target_tier),
         ("target_path", target_path),
         ("pending_id", pending_id or ""),
+        ("principal", principal or ""),
     ]:
         if "\n" in value or "\r" in value:
             raise ValueError(f"trailer value for {label!r} contains newline")
@@ -64,6 +71,8 @@ def build_commit_message(
         f"KB-Target-Tier: {target_tier}",
         f"KB-Target-Path: {target_path}",
     ]
+    if principal:
+        trailers.insert(1, f"KB-Principal: {principal}")
     if pending_id:
         trailers.append(f"KB-Pending-Id: {pending_id}")
     return subject + "\n\n" + "\n".join(trailers) + "\n"

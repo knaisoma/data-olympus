@@ -16,6 +16,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * Repository: documentation (`docs/`, except `docs/releases/`), tests (`tests/`, except the vendored `tests/okf/reference.json` that the pin workflow reads and the release-verification test `tests/test_rc_verify_and_publish.py`), `CHANGELOG.md` and `README.md` no longer need a code owner review. Every other path keeps the admins team as its code owner, and a test checks the effective ownership with last-match-wins semantics. The release-path workflows (candidate build and publication, promotion, recut and hotfix cut) no longer restore a shared cache: every setup-uv step sets `enable-cache: false`, the QEMU step sets `cache-image: false` and every Buildx step sets `cache-binary: false`, so a cache written on `main` by CI, which runs the unowned tests, can never reach a job that builds a candidate or holds a release credential. A test lists every action those workflows use and requires each cache that is on by default to be turned off explicitly.
 
+### Security
+
+* Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
+
 ### Fixed
 
 * `parse_frontmatter` now closes the block only on a `---` line at column zero. An indented `---` is YAML content, not a closer: `yaml.safe_dump` renders a value containing a newline followed by `---` (reachable through the server-rendered free-text fields `created_by`, `tags`, `evidence`, and `capture` values) as a quoted scalar whose continuation lines are indented, so the old `strip()` comparison ended the block inside the value and the document was refused as `invalid_frontmatter` for a reason the caller could not see. Trailing spaces and carriage returns on the closer stay tolerated, matching the pre-existing CRLF handling (issue #317).

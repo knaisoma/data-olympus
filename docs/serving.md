@@ -625,6 +625,15 @@ rules one at a time. A commit body that does not end in a newline is treated as
 having no trailers, conservatively, because the CLI would otherwise answer for a
 normalised body rather than the one recovery holds.
 
+Attribution of writes uses the same principal. Every write and resolve audit
+event carries a `principal` field, and every commit carries a `KB-Principal`
+trailer, both taken from the bearer token's principal. `agent_identity` and
+`KB-Agent-Identity` are whatever the caller claimed and are a label only: a
+write made with a token for `agent-a` that claims `agent_identity: operator` is
+recorded as principal `agent-a`, with the claim visible beside it. For a
+resolve, the principal is the one that resolved, not the default `operator`
+label. With no auth configured the principal is the trusted local one.
+
 Ownership is the **authenticated principal** recorded when the proposal was
 made:
 
