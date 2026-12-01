@@ -114,6 +114,12 @@ class HealthResponse(BaseModel):
     # on only with operator confirmation. None (field omitted in compact mode)
     # when the computed maintenance state is clean -- token discipline.
     pending_actions: list[dict[str, object]] | None = None
+    # Status-less files declared exempt by KB_STATUS_EXEMPT_PATHS (issue #523):
+    # the count, and the files themselves so the exemption stays visible. Compact
+    # mode omits both while nothing is exempt, and omits the file list (count
+    # only); kb_health(verbose=True) lists every exempt file.
+    status_exempt: int = 0
+    status_exempt_paths: list[str] = []
 
     # Health fields always present in compact mode even when falsy, because a
     # consumer branches on them (bin/kb and the REST 503 path read ``degraded``;
@@ -144,6 +150,10 @@ class HealthResponse(BaseModel):
         out: dict[str, object] = {}
         for k, v in full.items():
             if k == "latest_version" and not self.update_available:
+                continue
+            if k == "status_exempt_paths":
+                continue
+            if k == "status_exempt" and not v:
                 continue
             if k in always or (v is not None and v != []):
                 out[k] = v
