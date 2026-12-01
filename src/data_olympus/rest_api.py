@@ -477,7 +477,11 @@ def register_routes(
         status = 503 if resp.degraded else 200
         verbose = _query_bool(request.query_params.get("verbose"))
         authorized = _health_authorized(request, registry)
-        resp = resp.redact_path_locks(authorized=authorized)
+        resp = resp.redact_path_locks(authorized=authorized).with_auth_state(
+            required=state.config.auth_required,
+            configured=registry.auth_configured,
+            authorized=authorized,
+        )
         headers = (
             {"Cache-Control": "private", "Vary": "Authorization"}
             if registry.auth_configured else None

@@ -94,6 +94,8 @@ class Config:
     audit_max_bytes: int = 0
     auth_token: str = ""
     auth_principals: list[dict[str, Any]] = field(default_factory=list)
+    # KB_AUTH_REQUIRED: refuse to start unless a usable principal is configured.
+    auth_required: bool = False
     consult_ttl_sec: int = 300
     # What a fresh explicit consult clears (KB_GATE_CLEARANCE, issue #296):
     # "intent" clears only the governed actions the consult's intent covers;
@@ -558,6 +560,20 @@ def load_config() -> Config:
     from data_olympus.principals import parse_principals_env
     # Raises when set but malformed: dropping it could leave auth off.
     auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
+    auth_required = _env_bool_strict("KB_AUTH_REQUIRED")
+    if auth_required:
+        # Name the settings only; never print a configured value.
+        if os.getenv("KB_AUTH_TOKEN", "") and not auth_token.strip():
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN is empty or "
+                "whitespace-only; set a real token, or unset KB_AUTH_TOKEN and "
+                "use KB_AUTH_PRINCIPALS"
+            )
+        if not auth_token.strip() and not auth_principals:
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but no usable principal is configured; "
+                "set KB_AUTH_TOKEN or KB_AUTH_PRINCIPALS"
+            )
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))
     gate_clearance = _load_gate_clearance(os.getenv("KB_GATE_CLEARANCE", ""))
     ledger_path = os.getenv("KB_LEDGER_PATH", "/state/ledger.json")
@@ -659,6 +675,7 @@ def load_config() -> Config:
         audit_max_bytes=audit_max_bytes,
         auth_token=auth_token,
         auth_principals=auth_principals,
+        auth_required=auth_required,
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,
         ledger_path=ledger_path,

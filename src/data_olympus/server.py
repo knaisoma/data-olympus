@@ -496,6 +496,7 @@ def build_app(
     kb_git_branch: str = "main",
     auth_token: str = "",
     auth_principals: list[dict[str, Any]] | None = None,
+    auth_required: bool = False,
     audit_hmac_key: str = "",
     audit_max_bytes: int = 0,
     ledger_path: str | None = None,
@@ -559,6 +560,7 @@ def build_app(
         git_key_path=git_key_path,
         auth_token=auth_token,
         auth_principals=auth_principals or [],
+        auth_required=auth_required,
         audit_hmac_key=audit_hmac_key,
         audit_max_bytes=audit_max_bytes,
         session_idle_timeout_sec=session_idle_timeout_sec,
@@ -811,7 +813,11 @@ def build_app(
         # auth is configured (issue #270), matching the REST /health redaction.
         principal = _current_principal.get()
         authorized = (not registry.auth_configured) or principal.authenticated
-        resp = resp.redact_path_locks(authorized=authorized)
+        resp = resp.redact_path_locks(authorized=authorized).with_auth_state(
+            required=state.config.auth_required,
+            configured=registry.auth_configured,
+            authorized=authorized,
+        )
         return shape_response(resp, verbose=verbose)
 
     @app.tool(title="KB Outline", annotations=READ_ONLY_TOOL)
@@ -1537,6 +1543,7 @@ def build_app_from_config(config: Config, *, bootstrap_now: bool = True) -> Fast
         kb_git_branch=config.kb_git_branch,
         auth_token=config.auth_token,
         auth_principals=list(config.auth_principals),
+        auth_required=config.auth_required,
         audit_hmac_key=config.audit_hmac_key,
         audit_max_bytes=config.audit_max_bytes,
         ledger_path=config.ledger_path,

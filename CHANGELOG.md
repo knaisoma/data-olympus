@@ -18,6 +18,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* Optional `KB_AUTH_REQUIRED=true` makes startup fail, naming the setting and never printing a value, when no usable principal is configured, including an empty or whitespace-only `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`. `/api/v1/health` and `kb_health` now report `auth_required` and `auth_configured` to authenticated callers. Unset keeps today's behavior (#367).
+
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
