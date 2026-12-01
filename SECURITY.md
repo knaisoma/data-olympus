@@ -101,9 +101,13 @@ semantics and `docs/operations.md` for the recap tooling and hook wiring.
 
 **Explicit non-goals.** This is not protection against a malicious human
 reviewer (the operator-resolve path is, by design, the trusted promotion
-step) or against a git push to the remote outside this server's MCP/REST
-surface (branch protection and commit signing on the remote are ops-level
-controls, out of scope here).
+step) or against any write that does not pass through this server's
+tool-function layer (MCP and REST). That includes a git push to the remote
+and an agent editing the bundle checkout on disk and committing locally.
+The governed lane only sees writes made through the server's tools. For
+writes outside that surface, use branch protection and commit signing on
+the remote, and the gate described in `docs/enforcement.md`, which records
+`gate_bypass` for each unverified governed change.
 
 ### Audit log
 
