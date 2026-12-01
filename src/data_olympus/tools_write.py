@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import logging
 import os
 import re
@@ -482,6 +483,13 @@ def _classify(target_path: str) -> tuple[str, str]:
     return _classify_by_path(target_path)
 
 
+def _blob_sha(postimage: str) -> str:
+    """The git blob id of ``postimage`` as written (UTF-8), as ``git hash-object``."""
+    data = postimage.encode("utf-8")
+    return hashlib.sha1(  # noqa: S324 - git object id, not a security hash
+        b"blob %d\0" % len(data) + data).hexdigest()
+
+
 def _emit_audit(
     audit_log: AuditLog | None,
     *,
@@ -494,6 +502,7 @@ def _emit_audit(
     confidence: float | None = None,
     pending_id: str | None = None,
     commit_sha: str | None = None,
+    blob_sha: str | None = None,
     reason: str | None = None,
     remote_addr: str | None = None,
     matching_pattern: str | None = None,
@@ -514,8 +523,9 @@ def _emit_audit(
     # is the caller's own claim and is recorded as a label only (issue #517).
     if principal:
         extra["principal"] = principal
-    # audit emission is best-effort; don't fail the write
-    with contextlib.suppress(Exception):
+    # Audit emission is best-effort: it never fails the write, but a failure is
+    # counted (kb_health ``audit_append_failures``) so it is not silent (#516).
+    try:
         audit_log.append({
             "ts": time.time(),
             "event_type": event_type,
@@ -527,6 +537,7 @@ def _emit_audit(
             "confidence": confidence,
             "pending_id": pending_id,
             "commit_sha": commit_sha,
+            **({"blob_sha": blob_sha} if blob_sha else {}),
             "reason": reason,
             "remote_addr": remote_addr,
             "matching_pattern": matching_pattern,
@@ -537,6 +548,10 @@ def _emit_audit(
             "writing_rules": writing_rules,
             **extra,
         })
+    except Exception:
+        audit_log.append_failures += 1
+        _log.warning("audit append failed (event_type=%s status=%s)",
+                     event_type, status, exc_info=True)
 
 
 def _rule_audit(findings: list[str] | None, outcome: str) -> str | None:
@@ -1767,6 +1782,7 @@ def kb_propose_memory_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
+                               "blob_sha": _blob_sha(postimage),
                                "evidence": _redact_evidence(evidence) or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned"),
@@ -2219,6 +2235,7 @@ def kb_propose_edit_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
+                               "blob_sha": _blob_sha(postimage),
                                "evidence": safe_evidence or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned")})
@@ -2454,7 +2471,9 @@ def kb_resolve_pending_fn(
     if rule_warnings:
         audit_extra["writing_rules"] = _rule_audit(rule_warnings, "warned")
     _emit_audit(audit_log, **{**audit_base, "status": "committed",
-                               "commit_sha": sha, **audit_extra})
+                               "commit_sha": sha,
+                               "blob_sha": _blob_sha(resolved.postimage),
+                               **audit_extra})
     return ResolvePendingResponse(status="committed", commit_sha=sha,
                                   push_state=push_state,
                                   writing_rule_findings=rule_warnings or None)

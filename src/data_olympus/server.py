@@ -806,6 +806,8 @@ def build_app(
             live_sessions=state.live_session_count(),
             latest_version=state.latest_version,
             update_available=state.update_available,
+            audit_append_failures=(
+                state.audit_log.append_failures if state.audit_log else 0),
         )
         # Path-lock pending ids must not reach an unauthenticated caller when
         # auth is configured (issue #270), matching the REST /health redaction.

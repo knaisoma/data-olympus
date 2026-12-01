@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
 import threading
 import time
 import uuid
@@ -56,6 +57,9 @@ class AuditLog:
         # iter_filtered) take the same lock so they never observe a torn append.
         self._lock = threading.Lock()
         self._last_hash = self._load_last_hash()
+        # Appends that failed and were suppressed by the write path (issue #516).
+        # Surfaced as ``audit_append_failures`` in kb_health.
+        self.append_failures = 0
 
     # --- hashing helpers ---------------------------------------------------
     def _digest(self, payload: str) -> str:
@@ -209,6 +213,67 @@ class AuditLog:
                 prev = ev["hash"]
                 seen_hashed = True
         return (True, -1)
+
+    def verify_against_git(self, repo_path: str) -> dict[str, Any]:
+        """Check every committed write event against the git repository.
+
+        For each event with ``status == "committed"`` and a ``commit_sha``: the
+        commit must exist, it must have touched ``target_path``, and the blob at
+        that commit must equal the recorded ``blob_sha`` (events written before
+        ``blob_sha`` existed skip the blob comparison). Missing commits and
+        mismatches are reported separately, each with the ``event_id``. This
+        does not check the hash chain; use :meth:`verify` for that.
+        """
+        with self._lock:
+            lines: list[str] = []
+            for path in [*self._rotated_paths(), self._path]:
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        lines.extend(f.readlines())
+        missing: list[dict[str, Any]] = []
+        mismatches: list[dict[str, Any]] = []
+        checked = 0
+
+        def git(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["git", "-C", repo_path, *args],
+                check=False, capture_output=True, text=True, timeout=30,
+            )
+
+        for raw in lines:
+            try:
+                ev = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict) or ev.get("status") != "committed":
+                continue
+            sha, tpath = ev.get("commit_sha"), ev.get("target_path")
+            if not isinstance(sha, str) or not sha:
+                continue
+            checked += 1
+            ref = {"event_id": ev.get("event_id"), "commit_sha": sha,
+                   "target_path": tpath}
+            if sha.startswith("-") or git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
+                missing.append(ref)
+                continue
+            if not isinstance(tpath, str) or not tpath:
+                continue
+            touched = git("diff-tree", "--root", "--no-commit-id", "-r",
+                          "--name-only", "-z", sha)
+            if tpath not in touched.stdout.split("\0"):
+                mismatches.append({**ref, "reason": "path_not_touched"})
+                continue
+            want = ev.get("blob_sha")
+            if not want:
+                continue
+            got = git("rev-parse", f"{sha}:{tpath}")
+            actual = got.stdout.strip() if got.returncode == 0 else None
+            if actual != want:
+                mismatches.append({**ref, "reason": "blob_mismatch",
+                                   "expected_blob_sha": want,
+                                   "actual_blob_sha": actual})
+        return {"ok": not missing and not mismatches, "checked": checked,
+                "missing_commits": missing, "mismatches": mismatches}
 
     def iter_filtered(
         self,
