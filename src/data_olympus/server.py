@@ -1238,6 +1238,7 @@ def build_app(
                 serializer=state.write_serializer, idx=state.idx,
                 writing_rules=policy_from_config(state.config),
                 override_secret_scan=override_secret_scan,
+                principal=_current_principal.get().name,
             )
             return resp.model_dump()
 
