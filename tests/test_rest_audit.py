@@ -96,3 +96,18 @@ async def test_rest_audit_verify_ok(http_app) -> None:
     body = resp.json()
     assert body["ok"] is True
     assert body["first_broken_index"] == -1
+
+
+@pytest.mark.asyncio
+async def test_rest_audit_verify_against_git(http_app) -> None:
+    transport = httpx.ASGITransport(app=http_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        plain = (await client.get("/api/v1/audit/verify")).json()
+        assert set(plain) == {"ok", "first_broken_index"}
+        resp = await client.get("/api/v1/audit/verify?against=git")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True and body["first_broken_index"] == -1
+        assert body["git"]["ok"] is True
+        assert body["git"]["missing_commits"] == []
+        assert (await client.get("/api/v1/audit/verify?against=nope")).status_code == 400

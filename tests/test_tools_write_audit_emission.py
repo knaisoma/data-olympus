@@ -65,3 +65,46 @@ def test_propose_memory_pending_emits_event(tmp_path) -> None:
     events = list(al.iter_filtered())
     assert len(events) == 1
     assert events[0]["status"] == "pending_confirmation"
+
+
+def test_real_committed_write_records_blob_and_verifies_against_git(
+        tmp_path, monkeypatch) -> None:
+    for k, v in _env().items():
+        monkeypatch.setenv(k, v)
+    reg, pq, pen, rl, bl, al = _state(tmp_path)
+    kb_propose_memory_fn(
+        text="x", tags=[], source_session="s", agent_identity="claude",
+        confidence=0.9, confidence_threshold=0.85, worktrees=reg, push_queue=pq,
+        pending=pen, rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+        audit_log=al,
+    )
+    ev = next(al.iter_filtered())
+    assert ev["status"] == "committed"
+    want = subprocess.run(
+        ["git", "-C", str(tmp_path / "main"), "rev-parse",
+         f"{ev['commit_sha']}:{ev['target_path']}"],
+        check=True, capture_output=True, text=True).stdout.strip()
+    assert ev["blob_sha"] == want
+    res = al.verify_against_git(str(tmp_path / "main"))
+    assert res["ok"] is True and res["checked"] == 1
+
+
+def test_committed_write_with_failed_blob_lookup_is_reported(
+        tmp_path, monkeypatch) -> None:
+    for k, v in _env().items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr("data_olympus.tools_write._committed_blob",
+                        lambda *_a, **_k: None)
+    reg, pq, pen, rl, bl, al = _state(tmp_path)
+    kb_propose_memory_fn(
+        text="x", tags=[], source_session="s", agent_identity="claude",
+        confidence=0.9, confidence_threshold=0.85, worktrees=reg, push_queue=pq,
+        pending=pen, rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+        audit_log=al,
+    )
+    ev = next(al.iter_filtered())
+    assert "blob_sha" in ev and ev["blob_sha"] is None
+    res = al.verify_against_git(str(tmp_path / "main"))
+    assert res["ok"] is False
+    assert [m["reason"] for m in res["malformed"]] == ["missing_blob_sha"]
+    assert res["malformed"][0]["event_id"] == ev["event_id"]

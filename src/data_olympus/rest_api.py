@@ -94,6 +94,8 @@ def _build_health(state: ServerState, *, include_path_locks: bool = True) -> Hea
         live_sessions=state.live_session_count(),
         latest_version=state.latest_version,
         update_available=state.update_available,
+        audit_append_failures=(
+            state.audit_log.append_failures if state.audit_log else 0),
     )
 
 
@@ -912,10 +914,26 @@ def register_routes(
             _principal, denied = _authorize(request, registry)
             if denied is not None:
                 return denied
+            against = request.query_params.get("against")
+            if against not in (None, "git"):
+                return JSONResponse(
+                    {"error": "invalid_against",
+                     "detail": "against must be 'git' or omitted"},
+                    status_code=400)
             if state.audit_log is None:
-                return JSONResponse({"ok": True, "first_broken_index": -1})
+                body: dict[str, object] = {"ok": True, "first_broken_index": -1}
+                if against == "git":
+                    body["git"] = {"ok": True, "checked": 0,
+                                   "missing_commits": [], "mismatches": [],
+                                   "malformed": []}
+                return JSONResponse(body)
             ok, idx = await _offload(state.audit_log.verify)
-            return JSONResponse({"ok": ok, "first_broken_index": idx})
+            body = {"ok": ok, "first_broken_index": idx}
+            if against == "git":
+                body["git"] = await _offload(
+                    state.audit_log.verify_against_git,
+                    str(state.config.kb_main_path))
+            return JSONResponse(body)
 
         @app.custom_route("/api/v1/consult", methods=["POST"])
         async def consult(request: Request) -> JSONResponse:
