@@ -284,6 +284,50 @@ or MCP surface, so there is nothing for the installer to wire. `kb enforce`
 reports it as unsupported and `--all` skips it. Revisit when Google publishes
 an extensibility API.
 
+## Leaving a capped instruction file
+
+Many teams arrive with an always-loaded instruction file (`CLAUDE.md`,
+`AGENTS.md` and the like) that has outgrown the size cap their agent applies.
+The hooks above are the replacement for most of what that file carries. They
+deliver the governing rules for each turn, chosen from the request in hand, so
+the rules no longer have to sit in the file all the time. Nothing in the server
+changes for this; it is a way to use what the installers already add.
+
+To migrate:
+
+1. Move each rule into the corpus as its own document, with `applies_when` set
+   so it is retrieved for the work it governs (see the
+   [adoption guide](adoption.md#3-migrating-an-existing-rule-corpus) for the
+   importer).
+2. Cut the instruction file down to a short pointer: where the server is, and
+   the habit of calling `kb_consult` before governed work. This is the only part
+   that has to stay always loaded, because something must tell the agent the
+   server exists. `kb_consult` returns in-force rules only, so retired rules
+   never come back.
+3. Run `kb enforce install --agent <agent>` (or `--all`) so the hooks deliver
+   the rules. What each agent gets:
+
+| Agent | Rules delivered each turn | Governed edits |
+|---|---|---|
+| Claude Code, Codex | `UserPromptSubmit` prompt hook injects the governing rules | `PreToolUse` hook denies a governed edit until an explicit consult covers it (hard) |
+| Gemini | `BeforeAgent` prompt hook injects the governing rules | `BeforeTool` hook denies a governed edit until an explicit consult covers it (hard) |
+| OpenCode | No prompt hook; the agent relies on the pointer and its own `kb_consult` calls | `tool.execute.before` plugin aborts a governed edit until an explicit consult covers it (hard, with caveats) |
+| Copilot CLI, Copilot IDE | No prompt hook; a managed instructions block asks the agent to consult | Advisory only (soft): nothing blocks an edit, and compliance is observed through the audit log |
+
+For the soft tier, the pointer in the instructions block is the delivery
+mechanism, so keep it clear and short there. Copilot teams get the corpus and
+the audit trail, but not per-turn injection or a block.
+
+### Open question: how often is a rule needed before it is retrieved?
+
+Per-turn delivery follows what the prompt describes. A rule that matters to a
+step the prompt does not mention (for example a testing rule when the prompt
+only says "add a field") can be missed until the agent makes its own consult,
+and the pre-tool gate then stops a governed edit until it does. How often an
+agent needs a rule before its turn's consult has retrieved it is worth
+measuring, and no measurement exists yet. Until one does, treat the pointer and
+the consult habit in the instruction file as the backstop for this case.
+
 ## Detection floor (un-hookable agents)
 
 ### Why it exists
