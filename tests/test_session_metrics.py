@@ -401,6 +401,43 @@ async def test_middleware_restamps_in_flight_get_sse_stream() -> None:
 
 
 @pytest.mark.asyncio
+async def test_slow_post_in_flight_is_not_reaped_and_completes() -> None:
+    """A POST tool call that outlives the idle window, with no GET stream open,
+    keeps its session alive. The reaper runs repeatedly mid-call and never
+    terminates the session; the call then completes."""
+    import asyncio
+
+    mgr = FakeSessionManager()
+    transport = mgr.handshake("slow-1")
+    tracker = SessionActivityTracker()
+    idle = 0.1
+    completed = False
+
+    class _SlowToolApp:
+        async def __call__(self, _scope, _receive, _send) -> None:
+            nonlocal completed
+            await asyncio.sleep(idle * 4)  # well past the idle window
+            completed = True
+
+    mw = SessionActivityMiddleware(_SlowToolApp(), tracker, touch_interval_sec=idle / 3)
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "headers": [(b"mcp-session-id", b"slow-1")],
+    }
+    call = asyncio.create_task(mw(scope, _noop_receive, _noop_send))
+    reaped = 0
+    while not call.done():
+        await asyncio.sleep(idle / 4)
+        reaped += await reap_idle_sessions(app=mgr, tracker=tracker, idle_after_sec=idle)
+    await call
+
+    assert completed is True
+    assert reaped == 0
+    assert transport.is_terminated is False
+
+
+@pytest.mark.asyncio
 async def test_middleware_short_post_stamps_once_not_periodically() -> None:
     """A short POST request finishes before the first tick, so it is stamped once
     and does not spin up a keep-alive loop."""
