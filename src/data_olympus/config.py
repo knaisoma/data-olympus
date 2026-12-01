@@ -94,6 +94,8 @@ class Config:
     audit_max_bytes: int = 0
     auth_token: str = ""
     auth_principals: list[dict[str, Any]] = field(default_factory=list)
+    # KB_AUTH_REQUIRED: refuse to start unless a usable principal is configured.
+    auth_required: bool = False
     consult_ttl_sec: int = 300
     # What a fresh explicit consult clears (KB_GATE_CLEARANCE, issue #296):
     # "intent" clears only the governed actions the consult's intent covers;
@@ -491,6 +493,23 @@ def _load_secret_scan_extra_patterns(raw: str) -> tuple[str, ...]:
     return tuple(str(e) for e in entries)
 
 
+def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) -> None:
+    """Raise ValueError unless a usable principal is configured (KB_AUTH_REQUIRED).
+
+    A usable principal is a non-blank token or a principal entry with a
+    non-blank token. A blank token alongside a usable principal is allowed.
+    Names the settings only; never prints a configured value.
+    """
+    if auth_token.strip():
+        return
+    if any(str(spec.get("token", "")).strip() for spec in auth_principals):
+        return
+    raise ValueError(
+        "KB_AUTH_REQUIRED is set but no usable principal is configured; "
+        "set a non-empty KB_AUTH_TOKEN or a KB_AUTH_PRINCIPALS entry with a token"
+    )
+
+
 def load_config() -> Config:
     """Load configuration from environment, applying defaults."""
     threshold = float(os.environ.get("KB_CONFIDENCE_THRESHOLD", "0.85"))
@@ -558,6 +577,9 @@ def load_config() -> Config:
     from data_olympus.principals import parse_principals_env
     # Raises when set but malformed: dropping it could leave auth off.
     auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
+    auth_required = _env_bool_strict("KB_AUTH_REQUIRED")
+    if auth_required:
+        check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))
     gate_clearance = _load_gate_clearance(os.getenv("KB_GATE_CLEARANCE", ""))
     ledger_path = os.getenv("KB_LEDGER_PATH", "/state/ledger.json")
@@ -659,6 +681,7 @@ def load_config() -> Config:
         audit_max_bytes=audit_max_bytes,
         auth_token=auth_token,
         auth_principals=auth_principals,
+        auth_required=auth_required,
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,
         ledger_path=ledger_path,

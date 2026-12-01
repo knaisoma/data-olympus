@@ -114,6 +114,22 @@ class HealthResponse(BaseModel):
     # on only with operator confirmation. None (field omitted in compact mode)
     # when the computed maintenance state is clean -- token discipline.
     pending_actions: list[dict[str, object]] | None = None
+    # Authentication posture (KB_AUTH_REQUIRED). Set only for a caller that is
+    # authorized to see it (auth not configured, or a valid token), so an
+    # external probe can assert the state without sending a write. None, and so
+    # omitted in compact mode, otherwise.
+    auth_required: bool | None = None
+    auth_configured: bool | None = None
+
+    def with_auth_state(
+        self, *, required: bool, configured: bool, authorized: bool,
+    ) -> HealthResponse:
+        """Return a copy carrying the auth posture when the caller may see it."""
+        if not authorized:
+            return self
+        return self.model_copy(
+            update={"auth_required": required, "auth_configured": configured}
+        )
 
     # Health fields always present in compact mode even when falsy, because a
     # consumer branches on them (bin/kb and the REST 503 path read ``degraded``;
@@ -130,6 +146,9 @@ class HealthResponse(BaseModel):
         "push_queue_size",
         "last_index_build_status",
     )
+    # auth_required / auth_configured are deliberately not listed: the filter
+    # below keeps a False value (only None and [] are dropped), so a probe sees
+    # an explicit false, while None (caller may not see the posture) is omitted.
 
     def compact_dump(self) -> dict[str, object]:
         """Token-lean kb_health (issue #65). Keeps the core snapshot fields a

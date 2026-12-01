@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import logging
 import time
 from typing import TYPE_CHECKING, Annotated, Any
@@ -28,6 +29,7 @@ from data_olympus.auth import PathBlocklist
 from data_olympus.config import (
     PATH_SOURCE_DEFAULT,
     Config,
+    check_auth_required,
     corpus_path_problem,
     load_config,
 )
@@ -496,6 +498,7 @@ def build_app(
     kb_git_branch: str = "main",
     auth_token: str = "",
     auth_principals: list[dict[str, Any]] | None = None,
+    auth_required: bool = False,
     audit_hmac_key: str = "",
     audit_max_bytes: int = 0,
     ledger_path: str | None = None,
@@ -531,6 +534,12 @@ def build_app(
     # Before anything large is allocated: keep worker-thread arenas giving back
     # the free memory a rebuild leaves behind (issue #284).
     configure_allocator()
+    if auth_required or (loaded_config is not None and loaded_config.auth_required):
+        src = loaded_config if loaded_config is not None else None
+        check_auth_required(
+            src.auth_token if src else auth_token,
+            src.auth_principals if src else (auth_principals or []),
+        )
     config_kwargs: dict[str, object] = dict(
         kb_main_path=kb_main_path,
         kb_index_path=kb_index_path,
@@ -559,6 +568,7 @@ def build_app(
         git_key_path=git_key_path,
         auth_token=auth_token,
         auth_principals=auth_principals or [],
+        auth_required=auth_required,
         audit_hmac_key=audit_hmac_key,
         audit_max_bytes=audit_max_bytes,
         session_idle_timeout_sec=session_idle_timeout_sec,
@@ -589,6 +599,10 @@ def build_app(
     # remains only for direct callers that construct the app from arguments.
     if loaded_config is not None:
         config = loaded_config
+        if auth_required and not config.auth_required:
+            # The startup check above enforced the explicit flag, so health
+            # must report it too.
+            config = dataclasses.replace(config, auth_required=True)
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
     # #38, KB_SYNONYMS / KB_SYNONYMS_MODE) composed with corpus co-occurrence
     # expansion (issue #40, KB_COOCCURRENCE_*). Synonyms run FIRST, then
@@ -811,7 +825,11 @@ def build_app(
         # auth is configured (issue #270), matching the REST /health redaction.
         principal = _current_principal.get()
         authorized = (not registry.auth_configured) or principal.authenticated
-        resp = resp.redact_path_locks(authorized=authorized)
+        resp = resp.redact_path_locks(authorized=authorized).with_auth_state(
+            required=state.config.auth_required,
+            configured=registry.auth_configured,
+            authorized=authorized,
+        )
         return shape_response(resp, verbose=verbose)
 
     @app.tool(title="KB Outline", annotations=READ_ONLY_TOOL)
@@ -1537,6 +1555,7 @@ def build_app_from_config(config: Config, *, bootstrap_now: bool = True) -> Fast
         kb_git_branch=config.kb_git_branch,
         auth_token=config.auth_token,
         auth_principals=list(config.auth_principals),
+        auth_required=config.auth_required,
         audit_hmac_key=config.audit_hmac_key,
         audit_max_bytes=config.audit_max_bytes,
         ledger_path=config.ledger_path,
