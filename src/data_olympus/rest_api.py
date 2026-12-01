@@ -924,7 +924,8 @@ def register_routes(
                 body: dict[str, object] = {"ok": True, "first_broken_index": -1}
                 if against == "git":
                     body["git"] = {"ok": True, "checked": 0,
-                                   "missing_commits": [], "mismatches": []}
+                                   "missing_commits": [], "mismatches": [],
+                                   "malformed": []}
                 return JSONResponse(body)
             ok, idx = await _offload(state.audit_log.verify)
             body = {"ok": ok, "first_broken_index": idx}

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import hashlib
 import logging
 import os
 import re
@@ -483,11 +482,19 @@ def _classify(target_path: str) -> tuple[str, str]:
     return _classify_by_path(target_path)
 
 
-def _blob_sha(postimage: str) -> str:
-    """The git blob id of ``postimage`` as written (UTF-8), as ``git hash-object``."""
-    data = postimage.encode("utf-8")
-    return hashlib.sha1(  # noqa: S324 - git object id, not a security hash
-        b"blob %d\0" % len(data) + data).hexdigest()
+def _committed_blob(worktree_path: str, sha: str, target_path: str) -> str | None:
+    """The blob id git recorded for ``target_path`` in commit ``sha``, or None.
+
+    Read from the commit itself (not recomputed from the postimage), so the audit
+    event carries what git actually committed (issue #516).
+    """
+    try:
+        return subprocess.check_output(
+            ["git", "-C", worktree_path, "rev-parse", f"{sha}:{target_path}"],
+            text=True, timeout=30,
+        ).strip() or None
+    except Exception:  # noqa: BLE001 - the event then simply has no blob_sha
+        return None
 
 
 def _emit_audit(
@@ -754,12 +761,12 @@ def _commit_in_worktree(
     writing_rules: WritingRulesPolicy | None = None,
     writing_rule_sink: list[str] | None = None,
     principal: str = "",
-) -> tuple[str, str, SecretMatch | None]:
+) -> tuple[str, str, SecretMatch | None, str | None]:
     """Serialized write -> git add -> commit -> enqueue critical section.
 
     Shared by the auto-commit (propose) path and the operator-resolve path so both
     honor identical integrity gates (scope items 1, 3, 4, 8, and the issue #71
-    secret-scanning gate). Returns ``(commit_sha, push_state, secret_override)``
+    secret-scanning gate). Returns ``(commit_sha, push_state, secret_override, blob_sha)``
     where push_state is ``"queued"`` or ``"enqueue_failed_recovery_pending"``
     (see _enqueue_after_commit), and ``secret_override`` is the
     :class:`~data_olympus.write_gate.SecretMatch` the scanner found IF
@@ -1092,7 +1099,8 @@ def _commit_in_worktree(
             # pass on THIS worktree re-enqueues the orphan so the running push loop
             # picks it up without waiting for a restart.
             push_state = _enqueue_after_commit(push_queue, sha, wt.path, push_meta)
-            return sha, push_state, secret_override
+            return sha, push_state, secret_override, _committed_blob(
+                wt.path, sha, target_path)
 
 
 def _classify_commit_error(exc: subprocess.CalledProcessError) -> str:
@@ -1757,7 +1765,7 @@ def kb_propose_memory_fn(
     # High confidence: serialized commit + enqueue push (items 1, 4, 8).
     rule_warnings: list[str] = []
     try:
-        sha, push_state, _secret_override = _commit_in_worktree(
+        sha, push_state, _secret_override, blob = _commit_in_worktree(
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
             source_session=source_session, agent_identity=agent_identity,
@@ -1782,7 +1790,7 @@ def kb_propose_memory_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
-                               "blob_sha": _blob_sha(postimage),
+                               "blob_sha": blob,
                                "evidence": _redact_evidence(evidence) or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned"),
@@ -2205,7 +2213,7 @@ def kb_propose_edit_fn(
     # on; a _WriteDemoted raised there parks the proposal below.
     rule_warnings: list[str] = []
     try:
-        sha, push_state, _secret_override = _commit_in_worktree(
+        sha, push_state, _secret_override, blob = _commit_in_worktree(
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
             source_session=source_session, agent_identity=agent_identity,
@@ -2235,7 +2243,7 @@ def kb_propose_edit_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
-                               "blob_sha": _blob_sha(postimage),
+                               "blob_sha": blob,
                                "evidence": safe_evidence or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned")})
@@ -2388,7 +2396,7 @@ def kb_resolve_pending_fn(
     )
     rule_warnings: list[str] = []
     try:
-        sha, push_state, secret_override = _commit_in_worktree(
+        sha, push_state, secret_override, blob = _commit_in_worktree(
             claim_recorder=recorder,
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
@@ -2472,7 +2480,7 @@ def kb_resolve_pending_fn(
         audit_extra["writing_rules"] = _rule_audit(rule_warnings, "warned")
     _emit_audit(audit_log, **{**audit_base, "status": "committed",
                                "commit_sha": sha,
-                               "blob_sha": _blob_sha(resolved.postimage),
+                               "blob_sha": blob,
                                **audit_extra})
     return ResolvePendingResponse(status="committed", commit_sha=sha,
                                   push_state=push_state,

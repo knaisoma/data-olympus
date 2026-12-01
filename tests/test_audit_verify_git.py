@@ -1,12 +1,11 @@
 """Audit verify against git (issue #516)."""
 from __future__ import annotations
 
-import hashlib
 import subprocess
 from typing import TYPE_CHECKING
 
 from data_olympus.audit_log import AuditLog
-from data_olympus.tools_write import _blob_sha, _emit_audit
+from data_olympus.tools_write import _committed_blob, _emit_audit
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,18 +33,19 @@ def _commit(repo: Path, path: str, text: str) -> tuple[str, str]:
     return _git(repo, "rev-parse", "HEAD"), _git(repo, "rev-parse", f"HEAD:{path}")
 
 
-def test_blob_sha_matches_git(tmp_path: Path) -> None:
+def test_committed_blob_is_read_from_the_commit(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
-    _, blob = _commit(repo, "a.md", "héllo\n")
-    assert _blob_sha("héllo\n") == blob
+    sha, blob = _commit(repo, "a.md", "héllo\n")
+    assert _committed_blob(str(repo), sha, "a.md") == blob
+    assert _committed_blob(str(repo), sha, "nope.md") is None
 
 
 def test_committed_event_carries_blob_sha(tmp_path: Path) -> None:
     log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    blob = "a" * 40
     _emit_audit(log, event_type="propose_memory", status="committed",
-                target_path="a.md", commit_sha="abc", blob_sha=_blob_sha("x\n"))
-    ev = next(log.iter_filtered())
-    assert ev["blob_sha"] == hashlib.sha1(b"blob 2\0x\n").hexdigest()  # noqa: S324
+                target_path="a.md", commit_sha="abc", blob_sha=blob)
+    assert next(log.iter_filtered())["blob_sha"] == blob
 
 
 def test_emit_failure_is_counted(tmp_path: Path) -> None:
@@ -97,6 +97,39 @@ def test_verify_git_reports_rewritten_commit(tmp_path: Path) -> None:
     _git(repo, "gc", "-q", "--prune=now")
     res = log.verify_against_git(str(repo))
     assert len(res["missing_commits"]) == 1
+
+
+def test_verify_git_reports_rewritten_commit_object_still_present(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, sha, "a.md", blob)
+    _git(repo, "commit", "-q", "--amend", "-m", "rewritten")
+    _git(repo, "reflog", "expire", "--expire=now", "--all")  # no gc: object stays
+    assert _git(repo, "cat-file", "-t", sha) == "commit"
+    res = log.verify_against_git(str(repo))
+    eid = next(log.iter_filtered())["event_id"]
+    assert res["ok"] is False
+    assert [m["event_id"] for m in res["missing_commits"]] == [eid]
+
+
+def test_verify_git_reports_malformed_committed_events(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    base = {"ts": 1.0, "event_type": "propose_memory", "status": "committed"}
+    log.append({**base, "target_path": "a.md"})                    # no commit_sha
+    log.append({**base, "commit_sha": sha})                        # no target_path
+    log.append({**base, "commit_sha": "--bad", "target_path": "a.md"})
+    log.append({**base, "commit_sha": sha, "target_path": "a.md",
+                "blob_sha": "zz"})
+    res = log.verify_against_git(str(repo))
+    assert res["ok"] is False
+    assert res["checked"] == 4
+    assert len(res["malformed"]) == 4
+    assert all(m["event_id"] for m in res["malformed"])
+    assert blob
 
 
 def test_verify_git_blob_mismatch_and_untouched_path(tmp_path: Path) -> None:

@@ -79,8 +79,10 @@ curl -s "http://<host>/api/v1/audit/verify?against=git"
 ```
 
 The usual `ok` and `first_broken_index` still describe the chain. A `git` object
-adds `ok`, `checked`, `missing_commits` (the commit is not in the repository, for
-example after a rewrite) and `mismatches` (the commit did not touch the path, or
+adds `ok`, `checked`, `missing_commits` (the commit is not in the repository or no
+longer reachable from any ref, for example after a rewrite), `malformed` (a committed
+event with no usable `commit_sha` or `target_path`, a bad `blob_sha`, or an
+unparseable log line) and `mismatches` (the commit did not touch the path, or
 the blob at that commit differs from the event's `blob_sha`). Each entry names the
 `event_id`. Events written before `blob_sha` existed skip the blob comparison.
 
