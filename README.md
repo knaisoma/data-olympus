@@ -63,12 +63,15 @@ needs Python below 3.15 until `onnxruntime` publishes Python 3.15 wheels. On
 Python 3.15 the extra installs nothing, so leave `KB_EMBEDDINGS_MODE` unset
 there; everything else, including the container image, runs on 3.15.
 
-See `docs/adoption.md` for the full bundle authoring guide.
+See `docs/adoption.md` for the full bundle authoring guide. For a single person
+keeping personal or scientific notes, start with
+[`docs/personal-knowledge-base.md`](docs/personal-knowledge-base.md).
 
 ## Documentation
 
 - [`SPEC.md`](SPEC.md): format specification (bundle layout, frontmatter schema, serving contracts).
 - [`docs/quickstart.md`](docs/quickstart.md): verified local-run procedure.
+- [`docs/personal-knowledge-base.md`](docs/personal-knowledge-base.md): getting started for one person with personal or scientific notes (files first, optional server, human-only approval).
 - [`docs/adoption.md`](docs/adoption.md): bring-your-own-KB guide (author, lint, index, serve, wire an agent).
 - [`docs/serving.md`](docs/serving.md): single-replica serving model, read-only replicas, git pull loop, health/readiness/liveness split, proxy headers, audit-log rotation.
 - [`docs/operations.md`](docs/operations.md): production runbook: backup, upgrade, recovery playbooks (degraded/fetch-failed, history rewrite, frozen/demoted push entries, orphaned locks), the health/alerting model, and release channels (stable and candidate, verification, rollback).

@@ -2,7 +2,9 @@
 
 This guide installs Data Olympus from PyPI, starts the MCP server against a
 local bundle, checks readiness, and connects coding agents. Python 3.13 and
-[`uv`](https://docs.astral.sh/uv/) are required.
+[`uv`](https://docs.astral.sh/uv/) are required. Keeping personal or scientific
+notes on your own? See the
+[personal knowledge base guide](personal-knowledge-base.md).
 
 ## 1. Install
 
