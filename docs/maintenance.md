@@ -23,29 +23,21 @@ candidate passed the required checks). Age alone does not make an upgrade
 eligible: check support, required integrations, migration guidance and known
 blockers.
 
-## Dependabot
+## Dependency refresh
 
-`.github/dependabot.yml` proposes version updates weekly for GitHub Actions,
-`uv` and the Docker base image in `deploy/docker/Dockerfile`.
+Dependabot opens no pull requests in this repository (operator decision,
+2026-12-01): version updates are not configured and security updates are off.
+Dependabot alerts stay on, and the release gate still requires zero open
+alerts.
 
-- `uv` uses per-SemVer cooldown: majors 60 days, minors 14 days; no patch
-  cooldown is set.
-- GitHub Actions and Docker accept only one `default-days` value, with a
-  minimum of 1. Actions use 14 days; a major proposed after 14 days is not
-  merged before its assessment issue is Eligible. Docker uses 1 day, the
-  closest available value to "no wait" for digest refreshes.
-- Docker version bumps of the `python` image (a new feature line) are ignored:
-  that is a runtime upgrade handled through an assessment issue below.
-- Security updates ignore cooldown.
-
-### Dependabot target branch
-
-Version updates target `main`, like the other maintainer pull requests at
-present. `release/new` is not used yet because the release tooling deletes and
-recreates it after every release (`scripts/sdlc_recut.py`), which closes every
-pull request based on it, and because it does not yet carry every change on
-`main`. Retarget version updates to `release/new` once it is permanent.
-Security updates always target the default branch whatever this setting says.
+Instead, every weekly grooming of the agent lifecycle runtime files or updates
+one standing issue titled `Dependency refresh`, listing the open Dependabot
+alerts. Once an operator approves it, the development cycle updates every
+dependency outside `.github/` to its latest release allowed by the waiting
+periods above, regenerates `uv.lock`, and lists major steps it does not take,
+and available GitHub Actions updates, as follow-ups in its pull request.
+Changes under `.github/` stay with the maintainers. Security fixes take the
+expedited path above and ignore the waiting periods.
 
 ## Weekly inventory
 
@@ -56,8 +48,8 @@ runner with `contents: read` and `issues: write`, and runs
 - The Python feature line in use (base image tag) and the official lifecycle
   data at <https://endoflife.date/python>.
 - The pinned base image digest against the registry's current digest for the
-  same tag. A refresh is a patch handled by Dependabot, so it appears only in
-  the run summary.
+  same tag. A refresh is a patch handled by the dependency refresh, so it
+  appears only in the run summary.
 - The direct dependencies locked in `uv.lock`, against the next major on PyPI.
   Calendar-versioned packages are skipped.
 - Every action pinned by SHA with a `# vN` comment, against its next major
