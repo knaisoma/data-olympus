@@ -103,8 +103,10 @@ is not a statement about scientific validity.
 | `meta` | Tooling and housekeeping | Notes about the notes |
 
 You do not need all of them. A small knowledge base can use only `T3`. To record
-how reliable a result is, use `status` (for example `draft` or `active`) or
-write it in the note body.
+how reliable a result is, write it in the note body or add a tag of your own,
+such as `replicated` or `unreviewed`. The `status` field is about the life of
+the note (`draft`, `active`, `deprecated` and so on), so do not use it as a
+measure of scientific reliability either.
 
 ### Links
 
@@ -221,20 +223,71 @@ so an assistant can approve its own work. To make approval human only:
    `auto_commit`. This is also what an entry gets if you leave `capabilities`
    out. Without `auto_commit`, an assistant's proposals are always parked as
    pending, whatever confidence it claims.
-3. Resolve pending proposals yourself with the operator token. List them with
-   `GET /api/v1/pending`, then approve or reject one with
-   `POST /api/v1/resolve/<pending_id>` and a body such as
-   `{"decision": "approve"}`, sending `Authorization: Bearer <your operator token>`.
+3. Resolve pending proposals yourself with the operator token (shown below).
+
+Proposals need a write-capable server, and the server only accepts writes when
+`KB_REMOTE_URL` is set (the search example above leaves it empty, so it is read
+only). For a purely local setup, make a bare git repository as the remote and
+push your bundle to it once:
+
+```bash
+git init --bare my-notes-remote.git
+git -C my-notes remote add origin "$PWD/my-notes-remote.git"
+git -C my-notes push origin main
+```
+
+Stop the earlier server, then start it again with the remote and the tokens.
+Everything is the same as in step 4 except `KB_REMOTE_URL` and the two auth
+variables:
 
 ```bash
 export KB_AUTH_TOKEN="a-long-random-secret-only-you-know"
 export KB_AUTH_PRINCIPALS='[{"name":"notes-assistant","token":"another-long-random-secret","capabilities":["read","propose"]}]'
+KB_MAIN_PATH="$PWD/my-notes" \
+KB_INDEX_PATH="$PWD/.data-olympus/kb.db" \
+KB_REMOTE_URL="$PWD/my-notes-remote.git" \
+KB_WORKTREE_ROOT="$PWD/.data-olympus/worktrees" \
+KB_PENDING_ROOT="$PWD/.data-olympus/pending" \
+KB_PUSH_QUEUE_ROOT="$PWD/.data-olympus/push-queue" \
+KB_AUDIT_LOG_PATH="$PWD/.data-olympus/audit.log" \
+data-olympus-mcp
 ```
 
-Set these in the same environment as the server command above. Read routes stay
-open when authentication is on, so keep the server on a trusted network. The
-full model is in [serving.md](serving.md#authentication-and-network-security)
-and `SECURITY.md`.
+In a second terminal, act as the assistant and propose a note. Even with a
+confidence of 0.99 the proposal is parked, because this principal has no
+`auto_commit`:
+
+```bash
+curl -sS -X POST http://localhost:8080/api/v1/propose/memory \
+  -H "Authorization: Bearer another-long-random-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Tris drifted 5 percent in an hour.","tags":["domain-experiment"],"source_session":"s1","agent_identity":"assistant","confidence":0.99}'
+```
+
+The response has `"status":"pending_confirmation"` and a `pending_id`. Now check
+that the assistant cannot approve it (this returns HTTP 403, and the message
+says the principal lacks `resolve`):
+
+```bash
+curl -sS -X POST http://localhost:8080/api/v1/resolve/<pending_id> \
+  -H "Authorization: Bearer another-long-random-secret" \
+  -H "Content-Type: application/json" -d '{"decision":"approve"}'
+```
+
+Then approve it yourself with the operator token. The response has
+`"status":"committed"`:
+
+```bash
+curl -sS -X POST http://localhost:8080/api/v1/resolve/<pending_id> \
+  -H "Authorization: Bearer a-long-random-secret-only-you-know" \
+  -H "Content-Type: application/json" -d '{"decision":"approve"}'
+```
+
+To list what is waiting, use `GET /api/v1/pending` with either token. Use
+`{"decision": "reject"}` to throw a proposal away. Read routes stay open when
+authentication is on, so keep the server on a trusted network. The full model
+is in [serving.md](serving.md#authentication-and-network-security) and
+`SECURITY.md`.
 
 ## Visualization today, editing UI later
 
