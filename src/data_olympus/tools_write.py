@@ -493,7 +493,10 @@ def _committed_blob(worktree_path: str, sha: str, target_path: str) -> str | Non
             ["git", "-C", worktree_path, "rev-parse", f"{sha}:{target_path}"],
             text=True, timeout=30,
         ).strip() or None
-    except Exception:  # noqa: BLE001 - the event then simply has no blob_sha
+    except Exception:  # noqa: BLE001 - never fail a commit that already happened
+        # The audit event then records ``blob_sha: null`` and verify reports it.
+        _log.warning("could not read blob sha for %s in %s", target_path, sha,
+                     exc_info=True)
         return None
 
 
@@ -544,7 +547,9 @@ def _emit_audit(
             "confidence": confidence,
             "pending_id": pending_id,
             "commit_sha": commit_sha,
-            **({"blob_sha": blob_sha} if blob_sha else {}),
+            # A committed write always records the key; null marks a failed lookup.
+            **({"blob_sha": blob_sha or None}
+               if blob_sha or (status == "committed" and commit_sha) else {}),
             "reason": reason,
             "remote_addr": remote_addr,
             "matching_pattern": matching_pattern,

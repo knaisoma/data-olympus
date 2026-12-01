@@ -151,3 +151,30 @@ def test_chain_only_verify_unchanged(tmp_path: Path) -> None:
     log = AuditLog(log_path=str(tmp_path / "audit.log"))
     _event(log, sha, "a.md", blob)
     assert log.verify() == (True, -1)
+
+
+def test_verify_git_handles_non_ascii_path_and_nul_path(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "d/é ü.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, sha, "d/é ü.md", blob)
+    _event(log, sha, "a\0b.md", blob)   # must not abort the report
+    res = log.verify_against_git(str(repo))
+    assert res["checked"] == 2
+    assert res["mismatches"] == []
+    assert [m["reason"] for m in res["malformed"]] == ["bad_commit_or_path"]
+
+
+def test_verify_git_git_failure_is_reported_not_raised(
+        tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, sha, "a.md", blob)
+
+    def boom(*_a, **_k):
+        raise subprocess.TimeoutExpired("git", 30)
+    monkeypatch.setattr("data_olympus.audit_log.subprocess.run", boom)
+    res = log.verify_against_git(str(repo))
+    assert res["ok"] is False
+    assert [m["reason"] for m in res["malformed"]] == ["git_error"]

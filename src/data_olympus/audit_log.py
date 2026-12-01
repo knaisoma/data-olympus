@@ -238,10 +238,12 @@ class AuditLog:
         malformed: list[dict[str, Any]] = []
         checked = 0
 
-        def git(*args: str) -> subprocess.CompletedProcess[str]:
+        def git(*args: str) -> subprocess.CompletedProcess[bytes]:
+            # Bytes, not text: NUL-delimited paths must not go through newline
+            # translation or strict decoding.
             return subprocess.run(
                 ["git", "-C", repo_path, *args],
-                check=False, capture_output=True, text=True, timeout=30,
+                check=False, capture_output=True, timeout=30,
             )
 
         for n, raw in enumerate(lines):
@@ -260,39 +262,65 @@ class AuditLog:
             ref = {"event_id": ev.get("event_id"), "commit_sha": sha,
                    "target_path": tpath}
             if (not isinstance(sha, str) or not _SHA_RE.fullmatch(sha)
-                    or not isinstance(tpath, str) or not tpath):
+                    or not isinstance(tpath, str) or not tpath or "\0" in tpath
+                    or tpath.startswith("-")):
                 malformed.append({**ref, "reason": "bad_commit_or_path"})
                 continue
             want = ev.get("blob_sha")
+            if "blob_sha" in ev and want is None:
+                # A new write event always records the blob; an explicit null
+                # means the lookup failed at write time. Never treat it as legacy.
+                malformed.append({**ref, "reason": "missing_blob_sha"})
+                continue
             if want is not None and not (
                     isinstance(want, str) and _SHA_RE.fullmatch(want)):
                 malformed.append({**ref, "reason": "bad_blob_sha"})
                 continue
-            # The commit must exist AND still be reachable from a ref. A commit
-            # that was amended or rebased away can linger as an unreferenced
-            # object until gc, so existence alone does not prove the history
-            # still holds it.
-            if (git("cat-file", "-e", f"{sha}^{{commit}}").returncode
-                    or not git("for-each-ref", "--count=1", "--contains",
-                               sha).stdout.strip()):
+            try:
+                result = self._check_commit(git, sha, tpath, want)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                malformed.append({**ref, "reason": "git_error"})
+                continue
+            if result is None:
+                continue
+            kind, detail = result
+            if kind == "missing":
                 missing.append(ref)
-                continue
-            touched = git("diff-tree", "--root", "--no-commit-id", "-r",
-                          "--name-only", "-z", sha)
-            if tpath not in touched.stdout.split("\0"):
-                mismatches.append({**ref, "reason": "path_not_touched"})
-                continue
-            if want is None:
-                continue  # written before blob_sha existed
-            got = git("rev-parse", f"{sha}:{tpath}")
-            actual = got.stdout.strip() if got.returncode == 0 else None
-            if actual != want:
-                mismatches.append({**ref, "reason": "blob_mismatch",
-                                   "expected_blob_sha": want,
-                                   "actual_blob_sha": actual})
+            else:
+                mismatches.append({**ref, **detail})
         return {"ok": not missing and not mismatches and not malformed,
                 "checked": checked, "missing_commits": missing,
                 "mismatches": mismatches, "malformed": malformed}
+
+    @staticmethod
+    def _check_commit(
+        git: Any, sha: str, tpath: str, want: str | None,
+    ) -> tuple[str, dict[str, Any]] | None:
+        """One event against git: None when fine, else ``(kind, detail)``."""
+        # The commit must exist AND still be reachable from a ref. A commit
+        # that was amended or rebased away can linger as an unreferenced
+        # object until gc, so existence alone does not prove the history
+        # still holds it.
+        if (git("cat-file", "-e", f"{sha}^{{commit}}").returncode
+                or not git("for-each-ref", "--count=1", "--contains",
+                           sha).stdout.strip()):
+            return ("missing", {})
+        touched = git("diff-tree", "--root", "--no-commit-id", "-r",
+                      "--name-only", "-z", sha)
+        if touched.returncode:
+            raise OSError("git diff-tree failed")
+        if tpath.encode("utf-8", "surrogateescape") not in touched.stdout.split(b"\0"):
+            return ("mismatch", {"reason": "path_not_touched"})
+        if want is None:
+            return None  # written before blob_sha existed
+        got = git("rev-parse", f"{sha}:{tpath}")
+        actual = got.stdout.decode("ascii", "replace").strip() \
+            if got.returncode == 0 else None
+        if actual != want:
+            return ("mismatch", {"reason": "blob_mismatch",
+                                 "expected_blob_sha": want,
+                                 "actual_blob_sha": actual})
+        return None
 
     def iter_filtered(
         self,
