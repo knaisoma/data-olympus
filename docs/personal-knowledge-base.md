@@ -3,8 +3,8 @@
 This guide is for one person who wants a small, searchable set of notes, such as
 lab notes, experiment results or reading notes. You do not need a team, a
 governance process or an agent workforce. You need a folder of markdown files,
-git, and a few commands. Every command below was run against the current stable
-release.
+git, and a few commands. The CLI commands below were run with data-olympus 0.11.4. Later
+releases (0.12.x) are expected to behave the same; tell us if they do not.
 
 You need Python 3.13, [`uv`](https://docs.astral.sh/uv/) and git. Install the
 tool once (see [the quickstart](quickstart.md#1-install) for other options):
@@ -258,18 +258,25 @@ confidence of 0.99 the proposal is parked, because this principal has no
 `auto_commit`:
 
 ```bash
-curl -sS -X POST http://localhost:8080/api/v1/propose/memory \
+curl -sS -X POST "http://localhost:8080/api/v1/propose/memory" \
   -H "Authorization: Bearer another-long-random-secret" \
   -H "Content-Type: application/json" \
   -d '{"text":"Tris drifted 5 percent in an hour.","tags":["domain-experiment"],"source_session":"s1","agent_identity":"assistant","confidence":0.99}'
 ```
 
-The response has `"status":"pending_confirmation"` and a `pending_id`. Now check
+The response has `"status":"pending_confirmation"` and a `pending_id`. Copy
+the id into a shell variable (replace the example value with your own):
+
+```bash
+PENDING_ID="paste-the-pending-id-here"
+```
+
+Now check
 that the assistant cannot approve it (this returns HTTP 403, and the message
 says the principal lacks `resolve`):
 
 ```bash
-curl -sS -X POST http://localhost:8080/api/v1/resolve/<pending_id> \
+curl -sS -X POST "http://localhost:8080/api/v1/resolve/${PENDING_ID}" \
   -H "Authorization: Bearer another-long-random-secret" \
   -H "Content-Type: application/json" -d '{"decision":"approve"}'
 ```
@@ -278,7 +285,7 @@ Then approve it yourself with the operator token. The response has
 `"status":"committed"`:
 
 ```bash
-curl -sS -X POST http://localhost:8080/api/v1/resolve/<pending_id> \
+curl -sS -X POST "http://localhost:8080/api/v1/resolve/${PENDING_ID}" \
   -H "Authorization: Bearer a-long-random-secret-only-you-know" \
   -H "Content-Type: application/json" -d '{"decision":"approve"}'
 ```
