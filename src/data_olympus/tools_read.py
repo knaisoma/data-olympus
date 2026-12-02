@@ -100,6 +100,8 @@ def kb_health_fn(
         latest_version=latest_version,
         update_available=update_available,
     )
+    maintenance = getattr(idx, "maintenance_state", None)
+    exempt_paths = list(maintenance.status_exempt_paths) if maintenance else []
     return HealthResponse(
         kb_commit=state.kb_commit,
         index_built_at=state.index_built_at,
@@ -130,6 +132,8 @@ def kb_health_fn(
         latest_version=state.latest_version,
         update_available=state.update_available,
         pending_actions=pending_actions_for(getattr(idx, "maintenance_state", None)),
+        status_exempt=len(exempt_paths),
+        status_exempt_paths=exempt_paths,
     )
 
 
