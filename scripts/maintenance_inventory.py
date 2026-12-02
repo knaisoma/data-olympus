@@ -12,8 +12,9 @@ Sources:
 - Python lifecycle: the feature line in use (the Dockerfile base image tag)
   against https://endoflife.date/api/python.json.
 - Base image: the pinned `FROM` digest against the registry's current digest
-  for the same tag. A digest refresh is a patch: Dependabot proposes it, so it
-  is reported in the summary only and never opens an assessment.
+  for the same tag. A digest refresh is a patch: the lifecycle dependency
+  refresh takes it, so it is reported in the summary only and never opens an
+  assessment.
 - Direct dependencies in `uv.lock`: the next major release on PyPI.
   Calendar-versioned packages are skipped.
 - GitHub Actions: each action pinned by SHA with a `# vN` comment against its

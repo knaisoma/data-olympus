@@ -63,7 +63,7 @@ from data_olympus.trigram import (
 
 if TYPE_CHECKING:
     import builtins
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 _SCHEMA = """
@@ -705,6 +705,7 @@ class Index:
         maintenance_recently_expired_days: int = DEFAULT_RECENTLY_EXPIRED_DAYS,
         maintenance_expiring_soon_days: int = DEFAULT_EXPIRING_SOON_DAYS,
         status_autofill: bool = True,
+        status_exempt_paths: Sequence[str] = (),
     ) -> None:
         self._db_path = db_path
         # Virtual status autofill (issue #147 / KNA-69). When True (default), a
@@ -803,6 +804,9 @@ class Index:
         self._maintenance_recently_expired_days = maintenance_recently_expired_days
         self._maintenance_expiring_soon_days = maintenance_expiring_soon_days
         self._maintenance_state: MaintenanceState | None = None
+        # Globs of status-less files kb_health reports as status_exempt, not
+        # missing_status (issue #523). Files stay indexed and are never edited.
+        self._status_exempt_paths = tuple(status_exempt_paths)
         # In-process memo of the last MaintenanceState the maintenance-ledger
         # commit hook successfully committed (set by
         # maintenance.maybe_update_ledger, never by build()). This is the loop
@@ -1334,6 +1338,7 @@ class Index:
                 ledger_path=self._maintenance_ledger_path,
                 recently_expired_days=self._maintenance_recently_expired_days,
                 expiring_soon_days=self._maintenance_expiring_soon_days,
+                status_exempt_paths=self._status_exempt_paths,
             )
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('source_commit', ?)",

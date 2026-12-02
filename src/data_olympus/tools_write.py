@@ -503,12 +503,17 @@ def _emit_audit(
     injection_suspect: bool | None = None,
     writing_rules: str | None = None,
     capture: dict[str, str] | None = None,
+    principal: str | None = None,
 ) -> None:
     if audit_log is None:
         return
     # Capture provenance (issue #141) is added only when present, so an event
     # without an envelope keeps exactly the shape it had before.
     extra: dict[str, Any] = {} if capture is None else {"capture": capture}
+    # The authenticated principal is the trusted attribution; ``agent_identity``
+    # is the caller's own claim and is recorded as a label only (issue #517).
+    if principal:
+        extra["principal"] = principal
     # audit emission is best-effort; don't fail the write
     with contextlib.suppress(Exception):
         audit_log.append({
@@ -733,6 +738,7 @@ def _commit_in_worktree(
     claim_recorder: _ClaimRecorder | None = None,
     writing_rules: WritingRulesPolicy | None = None,
     writing_rule_sink: list[str] | None = None,
+    principal: str = "",
 ) -> tuple[str, str, SecretMatch | None]:
     """Serialized write -> git add -> commit -> enqueue critical section.
 
@@ -840,6 +846,7 @@ def _commit_in_worktree(
                 pending_id=(
                     claim_recorder.pending_id if claim_recorder else None
                 ),
+                principal=principal or None,
             )
 
             # 3. Symlink-escape containment.
@@ -1507,6 +1514,7 @@ def kb_propose_memory_fn(
     target_path = f"{_memory_inbox_prefix()}{today}-{slug}-{uniq}.md"
     audit_base: dict[str, Any] = {
         "event_type": "propose_memory",
+        "principal": proposer_principal or None,
         "agent_identity": agent_identity,
         "source_session": source_session,
         "target_path": target_path,
@@ -1741,7 +1749,7 @@ def kb_propose_memory_fn(
             target_path=target_path, postimage=postimage,
             proposal_type="memory", subject=f"propose: {target_path}",
             target_tier=target_tier, confidence=confidence,
-            operator_confirmed=False,
+            operator_confirmed=False, principal=proposer_principal,
             push_meta={"source_session": source_session,
                        "agent_identity": agent_identity},
             writing_rules=writing_rules, writing_rule_sink=rule_warnings,
@@ -1925,6 +1933,7 @@ def kb_propose_edit_fn(
                        f"detected in target_path")
         _emit_audit(audit_log, event_type="propose_edit",
                     status="rejected_secret_detected",
+                    principal=proposer_principal or None,
                     agent_identity=agent_identity,
                     source_session=source_session,
                     target_path=_REDACTED_PATH, confidence=confidence,
@@ -1956,6 +1965,7 @@ def kb_propose_edit_fn(
 
     audit_base: dict[str, Any] = {
         "event_type": "propose_edit",
+        "principal": proposer_principal or None,
         "agent_identity": agent_identity,
         "source_session": source_session,
         "target_path": target_path,
@@ -2186,7 +2196,7 @@ def kb_propose_edit_fn(
             target_path=target_path, postimage=postimage,
             proposal_type="edit", subject=f"edit: {target_path}",
             target_tier=target_tier, confidence=confidence,
-            operator_confirmed=False,
+            operator_confirmed=False, principal=proposer_principal,
             base_commit=base_commit, base_blob_sha=base_blob_sha,
             target_file_hash=target_file_hash,
             push_meta={"source_session": source_session,
@@ -2232,6 +2242,7 @@ def kb_resolve_pending_fn(
     idx: Index | None = None,
     override_secret_scan: bool = False,
     writing_rules: WritingRulesPolicy | None = None,
+    principal: str = "",
 ) -> ResolvePendingResponse:
     """Resolve a pending proposal. ``override_secret_scan`` (default False) is
     the operator's explicit, conscious override of the issue #71 secret-
@@ -2261,6 +2272,7 @@ def kb_resolve_pending_fn(
 
     audit_base: dict[str, Any] = {
         "event_type": "resolve",
+        "principal": principal or None,
         "agent_identity": agent_identity,
         "source_session": source_session,
         "pending_id": pending_id,
@@ -2370,7 +2382,7 @@ def kb_resolve_pending_fn(
             subject=f"resolve: {resolved.target_path}",
             target_tier=target_tier,
             confidence=float(resolved.meta.get("confidence", 0.0)),
-            operator_confirmed=True,
+            operator_confirmed=True, principal=principal,
             base_commit=resolved.base_commit,
             base_blob_sha=resolved.base_blob_sha,
             target_file_hash=resolved.target_file_hash,

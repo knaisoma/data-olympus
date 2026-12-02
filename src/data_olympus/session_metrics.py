@@ -199,16 +199,17 @@ class SessionActivityMiddleware:
     """ASGI middleware that stamps :class:`SessionActivityTracker` on each request
     carrying an ``mcp-session-id`` header.
 
-    The ``GET /mcp`` Server-Sent-Events stream is a *single* long-lived request
-    that emits no further ASGI events while the session is quiet. Stamping only
-    at request start would let the idle reaper evict a still-connected client
-    after the idle window (forcing a reconnect, the exact churn that piles up
-    transports server-side and leaks listeners in a persistent client like
-    ``opencode serve``). So for an in-flight GET stream this middleware re-stamps
-    the session every ``touch_interval_sec`` for as long as the stream stays open;
-    when the client disconnects the request completes, re-stamping stops, and only
-    then does the session go idle and become reap-eligible. Short GET/POST
-    requests finish before the first tick, so they pay only the initial stamp.
+    A request can outlive the idle window while emitting no ASGI events: the
+    ``GET /mcp`` Server-Sent-Events stream, or a slow tool call over ``POST``
+    with no GET stream open. Stamping only at request start would let the idle
+    reaper evict a session that is still in use (forcing a reconnect, the exact
+    churn that piles up transports server-side and leaks listeners in a
+    persistent client like ``opencode serve``, or closing a session under a
+    running tool call). So this middleware re-stamps the session every
+    ``touch_interval_sec`` for as long as any request stays in flight; when the
+    request completes, re-stamping stops, and only then does the session go idle
+    and become reap-eligible. Short requests finish before the first tick, so
+    they pay only the initial stamp.
     """
 
     def __init__(
@@ -235,10 +236,8 @@ class SessionActivityMiddleware:
             await self.app(scope, receive, send)
             return
         self._tracker.touch(session_id)
-        # Only the long-lived GET SSE stream needs keep-alive re-stamping.
-        if scope.get("method") != "GET":
-            await self.app(scope, receive, send)
-            return
+        # Any request can outlive the idle window (a GET SSE stream, or a slow
+        # POST tool call), so re-stamp every in-flight request until it ends.
 
         async def _keep_active() -> None:
             while True:

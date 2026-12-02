@@ -136,3 +136,23 @@ def test_commit_message_rejects_unicode_line_separators() -> None:
                 target_tier="T1",
                 target_path=f"decisions/innocent{chr(codepoint)}evil.md",
             )
+
+
+def test_principal_trailer_is_recorded_next_to_the_claimed_identity() -> None:
+    msg = build_commit_message(
+        subject="s", source_session="x", agent_identity="operator",
+        confidence_original=0.9, operator_confirmed=False,
+        proposal_type="memory", target_tier="memory", target_path="a.md",
+        principal="agent-a",
+    )
+    assert "KB-Principal: agent-a" in msg
+    assert "KB-Agent-Identity: operator" in msg
+
+
+def test_principal_trailer_is_omitted_without_a_principal() -> None:
+    msg = build_commit_message(
+        subject="s", source_session="x", agent_identity="claude",
+        confidence_original=0.9, operator_confirmed=False,
+        proposal_type="memory", target_tier="memory", target_path="a.md",
+    )
+    assert "KB-Principal" not in msg
