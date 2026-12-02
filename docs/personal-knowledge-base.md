@@ -128,7 +128,7 @@ data-olympus lint my-notes
 Expected output:
 
 ```
-0 errors across 0 files (10 linted)
+0 errors across 0 files (9 linted)
 ```
 
 The first number counts errors, and the count in brackets is the number of notes
