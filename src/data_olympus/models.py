@@ -716,6 +716,10 @@ class AuditEvent(BaseModel):
     # propose_memory events only. Identifiers, hashes and enums. Typed loosely
     # so a damaged log line cannot fail a whole audit query.
     capture: dict[str, Any] | None = None
+    # The authenticated principal that made the call (issue #535). None on a
+    # line written before the log recorded it. It is not part of the chain
+    # logic: the hash covers the raw line, whatever fields it has.
+    principal: str | None = None
     # Tamper-evident chain fields (present on events appended with chaining).
     event_id: str | None = None
     prev_hash: str | None = None

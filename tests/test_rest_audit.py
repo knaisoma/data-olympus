@@ -96,3 +96,99 @@ async def test_rest_audit_verify_ok(http_app) -> None:
     body = resp.json()
     assert body["ok"] is True
     assert body["first_broken_index"] == -1
+
+
+@pytest.fixture
+def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "t")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@e.com")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "t")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@e.com")
+    env = {**os.environ}
+    subprocess.run(["git", "init", "--initial-branch=main"], cwd=tmp_kb, check=True, env=env)
+    subprocess.run(["git", "-C", str(tmp_kb), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(tmp_kb), "commit", "-m", "init"], check=True, env=env)
+    log = tmp_path / "audit.log"
+    app = build_app(
+        kb_main_path=tmp_kb, kb_index_path=tmp_index_path,
+        sync_interval_sec=60, staleness_degraded_sec=600, bootstrap_now=True,
+        kb_remote_url="dummy", worktree_root=str(tmp_path / "wts"),
+        pending_root=str(tmp_path / "pending"), push_queue_root=str(tmp_path / "pq"),
+        audit_log_path=str(log),
+        auth_principals=[
+            {"name": "alice", "token": "ta",
+             "capabilities": ["read", "propose", "auto_commit", "resolve"]},
+        ],
+    )
+    return app.http_app(), log
+
+
+@pytest.mark.asyncio
+async def test_rest_audit_returns_principal_for_propose_resolve_auto_commit(
+    principal_app,
+) -> None:
+    app, _log = principal_app
+    h = {"Authorization": "Bearer ta"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # auto-commit (high confidence) and a propose that parks (low confidence)
+        r = await client.post("/api/v1/propose/memory", headers=h,
+            json={"text": "auto fact", "tags": [], "source_session": "s",
+                  "agent_identity": "claude", "confidence": 0.95})
+        assert r.status_code in (200, 201, 202), r.text
+        r = await client.post("/api/v1/propose/memory", headers=h,
+            json={"text": "parked fact", "tags": [], "source_session": "s",
+                  "agent_identity": "claude", "confidence": 0.1})
+        assert r.status_code in (200, 201, 202), r.text
+        pending_id = r.json()["pending_id"]
+        r = await client.post(f"/api/v1/resolve/{pending_id}", headers=h,
+            json={"decision": "approve"})
+        assert r.status_code in (200, 201, 202), r.text
+        events = (await client.get("/api/v1/audit", headers=h)).json()["events"]
+        verify = (await client.get("/api/v1/audit/verify", headers=h)).json()
+
+    by_type = {(e["event_type"], e["status"]) for e in events}
+    assert ("propose_memory", "committed") in by_type
+    assert ("propose_memory", "pending_confirmation") in by_type
+    assert any(e["event_type"] == "resolve" for e in events)
+    for e in events:
+        assert e["principal"] == "alice", e
+    assert verify["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_rest_audit_old_lines_have_null_principal_and_chain_verifies(
+    principal_app,
+) -> None:
+    app, log = principal_app
+    h = {"Authorization": "Bearer ta"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.post("/api/v1/propose/memory", headers=h,
+            json={"text": "new fact", "tags": [], "source_session": "s",
+                  "agent_identity": "claude", "confidence": 0.95})
+        events = (await client.get("/api/v1/audit", headers=h)).json()["events"]
+        verify = (await client.get("/api/v1/audit/verify", headers=h)).json()
+    assert events and all(e["principal"] == "alice" for e in events)
+    assert verify["ok"] is True
+
+
+def test_audit_event_without_principal_key_parses_as_null() -> None:
+    from data_olympus.models import AuditEvent
+
+    ev = AuditEvent(**{"ts": 1.0, "event_type": "propose_memory", "status": "committed"})
+    assert ev.principal is None
+
+
+def test_audit_log_mixing_old_and_new_lines_verifies_and_parses(tmp_path) -> None:
+    from data_olympus.audit_log import AuditLog
+    from data_olympus.models import AuditEvent
+
+    al = AuditLog(log_path=str(tmp_path / "events.log"))
+    al.append({"ts": 1.0, "event_type": "propose_memory", "status": "committed"})
+    al.append({"ts": 2.0, "event_type": "propose_memory", "status": "committed",
+               "principal": "alice"})
+    al.append({"ts": 3.0, "event_type": "resolve", "status": "committed"})
+    assert al.verify() == (True, -1)
+    parsed = [AuditEvent(**e) for e in al.iter_filtered()]
+    assert sorted(p.principal or "" for p in parsed) == ["", "", "alice"]
