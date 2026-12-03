@@ -117,7 +117,7 @@ def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
         audit_log_path=str(log),
         auth_principals=[
             {"name": "alice", "token": "ta",
-             "capabilities": ["read", "propose", "auto_commit", "resolve"]},
+             "capabilities": ["read", "propose", "auto_commit", "resolve", "bootstrap"]},
         ],
     )
     return app.http_app(), log
@@ -144,6 +144,15 @@ async def test_rest_audit_returns_principal_for_propose_resolve_auto_commit(
         r = await client.post(f"/api/v1/resolve/{pending_id}", headers=h,
             json={"decision": "approve"})
         assert r.status_code in (200, 201, 202), r.text
+        r = await client.post("/api/v1/onboarding/bootstrap", headers=h,
+            json={"workspace": "demo", "component": None,
+                  "workspace_remote_url": None, "component_remote_url": None,
+                  "source_session": "s", "agent_identity": "claude",
+                  "confidence": 0.4,
+                  "files": [{"target_path": "projects/demo/README.md",
+                             "postimage": "---\nid: DEMO-1\ntype: standard\n"
+                                          "status: active\ntier: T3\n---\n\nbody\n"}]})
+        assert r.status_code < 500, r.text
         events = (await client.get("/api/v1/audit", headers=h)).json()["events"]
         verify = (await client.get("/api/v1/audit/verify", headers=h)).json()
 
@@ -151,26 +160,38 @@ async def test_rest_audit_returns_principal_for_propose_resolve_auto_commit(
     assert ("propose_memory", "committed") in by_type
     assert ("propose_memory", "pending_confirmation") in by_type
     assert any(e["event_type"] == "resolve" for e in events)
+    assert any(e["event_type"] == "bootstrap" for e in events), events
     for e in events:
         assert e["principal"] == "alice", e
     assert verify["ok"] is True
 
 
 @pytest.mark.asyncio
-async def test_rest_audit_old_lines_have_null_principal_and_chain_verifies(
+async def test_rest_audit_legacy_line_is_null_and_mixed_log_verifies(
     principal_app,
 ) -> None:
+    import json
+
     app, log = principal_app
     h = {"Authorization": "Bearer ta"}
+    # A line written before the change: no principal key, no chain fields.
+    log.write_text(json.dumps(
+        {"ts": 1.0, "event_type": "propose_memory", "status": "committed",
+         "agent_identity": "legacy-agent"}) + "\n")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        await client.post("/api/v1/propose/memory", headers=h,
+        r = await client.post("/api/v1/propose/memory", headers=h,
             json={"text": "new fact", "tags": [], "source_session": "s",
                   "agent_identity": "claude", "confidence": 0.95})
+        assert r.status_code in (200, 201, 202), r.text
         events = (await client.get("/api/v1/audit", headers=h)).json()["events"]
         verify = (await client.get("/api/v1/audit/verify", headers=h)).json()
-    assert events and all(e["principal"] == "alice" for e in events)
-    assert verify["ok"] is True
+    legacy = [e for e in events if e["agent_identity"] == "legacy-agent"]
+    assert len(legacy) == 1 and legacy[0]["principal"] is None
+    assert any(e["principal"] == "alice" for e in events)
+    lines = log.read_text().splitlines()
+    assert '"principal"' not in lines[0] and '"principal"' in lines[-1]
+    assert verify["ok"] is True and verify["first_broken_index"] == -1
 
 
 def test_audit_event_without_principal_key_parses_as_null() -> None:

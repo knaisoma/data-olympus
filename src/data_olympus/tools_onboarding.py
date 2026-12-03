@@ -172,6 +172,9 @@ def kb_bootstrap_project_fn(
                     "commit_sha": resp.commit_sha,
                     "remote_addr": remote_addr,
                     "demotion_reason": resp.demotion_reason,
+                    # The authenticated principal (issue #535); omitted when
+                    # there is none, so the line keeps its earlier shape.
+                    **({"principal": proposer_principal} if proposer_principal else {}),
                 })
         return resp
 
