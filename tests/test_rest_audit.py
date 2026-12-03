@@ -98,8 +98,7 @@ async def test_rest_audit_verify_ok(http_app) -> None:
     assert body["first_broken_index"] == -1
 
 
-@pytest.fixture
-def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+def _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch, seed=None):
     monkeypatch.setenv("GIT_AUTHOR_NAME", "t")
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@e.com")
     monkeypatch.setenv("GIT_COMMITTER_NAME", "t")
@@ -109,6 +108,12 @@ def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(tmp_kb), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(tmp_kb), "commit", "-m", "init"], check=True, env=env)
     log = tmp_path / "audit.log"
+    if seed:
+        from data_olympus.audit_log import AuditLog
+
+        old = AuditLog(log_path=str(log))
+        for ev in seed:
+            old.append(ev)
     app = build_app(
         kb_main_path=tmp_kb, kb_index_path=tmp_index_path,
         sync_interval_sec=60, staleness_degraded_sec=600, bootstrap_now=True,
@@ -121,6 +126,23 @@ def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
         ],
     )
     return app.http_app(), log
+
+
+@pytest.fixture
+def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    return _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def legacy_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    # Hash chained lines written before the log recorded a principal.
+    seed = [
+        {"ts": 1.0, "event_type": "propose_memory", "status": "committed",
+         "agent_identity": "legacy-agent"},
+        {"ts": 2.0, "event_type": "resolve", "status": "committed",
+         "agent_identity": "legacy-agent"},
+    ]
+    return _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch, seed)
 
 
 @pytest.mark.asyncio
@@ -168,16 +190,10 @@ async def test_rest_audit_returns_principal_for_propose_resolve_auto_commit(
 
 @pytest.mark.asyncio
 async def test_rest_audit_legacy_line_is_null_and_mixed_log_verifies(
-    principal_app,
+    legacy_principal_app,
 ) -> None:
-    import json
-
-    app, log = principal_app
+    app, log = legacy_principal_app
     h = {"Authorization": "Bearer ta"}
-    # A line written before the change: no principal key, no chain fields.
-    log.write_text(json.dumps(
-        {"ts": 1.0, "event_type": "propose_memory", "status": "committed",
-         "agent_identity": "legacy-agent"}) + "\n")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         r = await client.post("/api/v1/propose/memory", headers=h,
@@ -187,11 +203,24 @@ async def test_rest_audit_legacy_line_is_null_and_mixed_log_verifies(
         events = (await client.get("/api/v1/audit", headers=h)).json()["events"]
         verify = (await client.get("/api/v1/audit/verify", headers=h)).json()
     legacy = [e for e in events if e["agent_identity"] == "legacy-agent"]
-    assert len(legacy) == 1 and legacy[0]["principal"] is None
+    assert len(legacy) == 2 and all(e["principal"] is None for e in legacy)
     assert any(e["principal"] == "alice" for e in events)
     lines = log.read_text().splitlines()
     assert '"principal"' not in lines[0] and '"principal"' in lines[-1]
+    assert '"hash"' in lines[0]
     assert verify["ok"] is True and verify["first_broken_index"] == -1
+
+
+@pytest.mark.asyncio
+async def test_rest_audit_principal_not_disclosed_without_token(principal_app) -> None:
+    app, _log = principal_app
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.get("/api/v1/audit")
+        assert r.status_code == 401
+        assert "principal" not in r.text
+        r = await client.get("/api/v1/audit", headers={"Authorization": "Bearer wrong"})
+        assert r.status_code == 401
 
 
 def test_audit_event_without_principal_key_parses_as_null() -> None:
