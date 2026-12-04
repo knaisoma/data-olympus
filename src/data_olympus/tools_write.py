@@ -1265,6 +1265,7 @@ def commit_multifile_in_worktree(
     writing_rule_sink: list[str] | None = None,
     writing_rule_exempt: bool = False,
     new_files_only: bool = False,
+    principal: str = "",
 ) -> tuple[str, str]:
     """Serialized multi-file write -> add -> ONE commit -> enqueue (Codex Blocker 2).
 
@@ -1296,6 +1297,10 @@ def commit_multifile_in_worktree(
     future in-tree misuse, not a control. Returns
     ``(commit_sha, push_state)``. Raises :class:`_WriteRejected` on a gate failure
     or :class:`PathLockBusyError` when any target path is already locked.
+    ``principal`` adds the ``KB-Principal`` trailer (issue #536): the
+    authenticated principal behind the write, so a bootstrap commit carries the
+    same trusted attribution as the single-file paths. Omitted when empty (the
+    maintenance ledger commit has no human principal).
     """
     with serializer, contextlib.ExitStack() as stack:
         owner = f"bootstrap:{source_session}"
@@ -1314,6 +1319,7 @@ def commit_multifile_in_worktree(
             agent_identity=agent_identity, confidence_original=confidence,
             operator_confirmed=False, proposal_type="edit",
             target_tier=target_tier, target_path=target_path_for_msg,
+            principal=principal or None,
         )
 
         # Rejection precedence (issue #259, explicit and tested):
