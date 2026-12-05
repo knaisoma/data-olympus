@@ -12,8 +12,13 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+* `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
+
 ### Changed
 
+* SPEC.md section 4.2 and docs/okf-profile.md now point to the current OKF discussion on relationship fields (open-knowledge-format#16) and mark the old knowledge-catalog threads (#148, #151, #159) as historical (#527).
 * Repository: documentation (`docs/`, except `docs/releases/`), tests (`tests/`, except the vendored `tests/okf/reference.json` that the pin workflow reads and the release-verification test `tests/test_rc_verify_and_publish.py`), `CHANGELOG.md` and `README.md` no longer need a code owner review. Every other path keeps the admins team as its code owner, and a test checks the effective ownership with last-match-wins semantics. The release-path workflows (candidate build and publication, promotion, recut and hotfix cut) no longer restore a shared cache: every setup-uv step sets `enable-cache: false`, the QEMU step sets `cache-image: false` and every Buildx step sets `cache-binary: false`, so a cache written on `main` by CI, which runs the unowned tests, can never reach a job that builds a candidate or holds a release credential. A test lists every action those workflows use and requires each cache that is on by default to be turned off explicitly.
 
 ### Security
@@ -24,6 +29,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).
+* REST: the propose and resolve status maps now fail closed. An unrecognised `rejected_*` status answers 400 on both routes instead of falling through to 200 on resolve, so a refusal added without a mapping can never read as applied.
 * `parse_frontmatter` now closes the block only on a `---` line at column zero. An indented `---` is YAML content, not a closer: `yaml.safe_dump` renders a value containing a newline followed by `---` (reachable through the server-rendered free-text fields `created_by`, `tags`, `evidence`, and `capture` values) as a quoted scalar whose continuation lines are indented, so the old `strip()` comparison ended the block inside the value and the document was refused as `invalid_frontmatter` for a reason the caller could not see. Trailing spaces and carriage returns on the closer stay tolerated, matching the pre-existing CRLF handling (issue #317).
 * Sessions: the idle-session reaper no longer closes a session while a request is in flight. A tool call over POST that ran longer than `KB_SESSION_IDLE_TIMEOUT_SEC` with no GET stream open could be reaped mid-call. Every in-flight request now keeps its session active until it finishes (#316).
 * The pull request title check accepts the breaking-change footer of a release pull request where the release notes put it: the notes keep each commit body indented by two spaces under its entry, so `lint-title` failed on every release whose source commits carry a breaking-change footer (it failed on the 0.12.0 release pull request). Only a `release: X.Y.Z` pull request from `release/new` or `hotfix/new` into `main` accepts that indentation; every other pull request still needs the footer at the start of a line.

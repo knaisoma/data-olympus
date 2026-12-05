@@ -137,6 +137,10 @@ class Config:
     # intentionally reverses the #114 "never guess status" stance: for the narrow
     # legacy-upgrade case, a seamless default beats conservative flagging.
     status_autofill: bool = True
+    # Globs (KB_STATUS_EXEMPT_PATHS, comma-separated) of indexed files that are
+    # exempt from the missing-status check, e.g. root files the write gate
+    # refuses and files tools read verbatim. Reported as status_exempt.
+    status_exempt_paths: list[str] = field(default_factory=list)
     # Where kb_main_path / kb_index_path came from: PATH_SOURCE_ENV when the
     # operator supplied a non-blank value, PATH_SOURCE_DEFAULT when the setting
     # was absent or blank. Used only to make a startup failure name the setting
@@ -599,6 +603,7 @@ def load_config() -> Config:
     # off/0/false/no restores the conservative behavior; any other value fails
     # startup rather than silently turning autofill off (#315).
     status_autofill = _env_bool_strict("KB_STATUS_AUTOFILL", default=True)
+    status_exempt_paths = _split_csv(os.getenv("KB_STATUS_EXEMPT_PATHS", ""))
     session_idle_timeout_sec = int(os.getenv("KB_SESSION_IDLE_TIMEOUT_SEC", "300"))
     session_reap_interval_sec = int(os.getenv("KB_SESSION_REAP_INTERVAL_SEC", "60"))
     session_touch_interval_sec = int(os.getenv("KB_SESSION_TOUCH_INTERVAL_SEC", "30"))
@@ -690,6 +695,7 @@ def load_config() -> Config:
         maintenance_expiring_soon_days=maintenance_expiring_soon_days,
         review_due_after_days=review_due_after_days,
         status_autofill=status_autofill,
+        status_exempt_paths=status_exempt_paths,
         session_idle_timeout_sec=session_idle_timeout_sec,
         session_reap_interval_sec=session_reap_interval_sec,
         session_touch_interval_sec=session_touch_interval_sec,

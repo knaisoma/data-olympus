@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fnmatch
 import logging
 import time as _time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from data_olympus.audit_log import AuditLog
     from data_olympus.index import Index
@@ -128,6 +129,10 @@ class MaintenanceState:
     recently_expired_count: int = 0
     expiring_soon: tuple[ExpiryItem, ...] = ()
     expiring_soon_count: int = 0
+    # Status-less files the operator declared exempt (KB_STATUS_EXEMPT_PATHS).
+    # They are not in ``missing_status_*``. Not capped: the list is declared by
+    # the operator, so it stays small, and kb_health(verbose=True) shows it all.
+    status_exempt_paths: tuple[str, ...] = ()
 
     @property
     def is_dirty(self) -> bool:
@@ -139,7 +144,7 @@ class MaintenanceState:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "status_present_in_all_kb_entries": self.status_present_in_all_kb_entries,
             "missing_status": {
                 "count": self.missing_status_count,
@@ -154,12 +159,21 @@ class MaintenanceState:
                 "items": [i.to_dict() for i in self.expiring_soon],
             },
         }
+        # Only written when an exemption matched, so a corpus with no exemption
+        # configured keeps a byte-identical ledger.
+        if self.status_exempt_paths:
+            out["status_exempt"] = {
+                "count": len(self.status_exempt_paths),
+                "paths": list(self.status_exempt_paths),
+            }
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MaintenanceState:
         missing = data.get("missing_status") or {}
         recently = data.get("recently_expired") or {}
         soon = data.get("expiring_soon") or {}
+        exempt = data.get("status_exempt") or {}
         return cls(
             status_present_in_all_kb_entries=bool(
                 data.get("status_present_in_all_kb_entries", True)
@@ -174,6 +188,7 @@ class MaintenanceState:
                 ExpiryItem.from_dict(i) for i in soon.get("items", [])
             ),
             expiring_soon_count=int(soon.get("count", 0)),
+            status_exempt_paths=tuple(str(p) for p in exempt.get("paths", [])),
         )
 
 
@@ -190,6 +205,7 @@ def compute_maintenance_state(
     recently_expired_days: int = DEFAULT_RECENTLY_EXPIRED_DAYS,
     expiring_soon_days: int = DEFAULT_EXPIRING_SOON_DAYS,
     cap: int = CAP,
+    status_exempt_paths: Sequence[str] = (),
 ) -> MaintenanceState:
     """Pure computation over a corpus snapshot (issue #113).
 
@@ -210,6 +226,7 @@ def compute_maintenance_state(
     from data_olympus.format.validate import is_expired
 
     missing_status: list[str] = []
+    status_exempt: list[str] = []
     recently_expired: list[ExpiryItem] = []
     expiring_soon: list[ExpiryItem] = []
     recently_cutoff = _add_days(today, -recently_expired_days)
@@ -218,7 +235,13 @@ def compute_maintenance_state(
         if row.path == ledger_path:
             continue
         if not row.is_reserved and not row.status:
-            missing_status.append(row.path)
+            # A path matching KB_STATUS_EXEMPT_PATHS is reported separately and
+            # never counted as missing (issue #523). Same fnmatch matching as
+            # KB_WRITE_BLOCK_PATHS.
+            if any(fnmatch.fnmatch(row.path, p) for p in status_exempt_paths):
+                status_exempt.append(row.path)
+            else:
+                missing_status.append(row.path)
         if not row.valid_until:
             continue
         if is_expired(row.valid_until, today):
@@ -231,6 +254,7 @@ def compute_maintenance_state(
                 ExpiryItem(id=row.id, path=row.path, valid_until=row.valid_until)
             )
     missing_status.sort()
+    status_exempt.sort()
     recently_expired.sort(key=lambda i: (i.valid_until, i.path))
     expiring_soon.sort(key=lambda i: (i.valid_until, i.path))
     return MaintenanceState(
@@ -241,6 +265,7 @@ def compute_maintenance_state(
         recently_expired_count=len(recently_expired),
         expiring_soon=tuple(expiring_soon[:cap]),
         expiring_soon_count=len(expiring_soon),
+        status_exempt_paths=tuple(status_exempt),
     )
 
 
@@ -286,6 +311,11 @@ def render_ledger_markdown(
         lines.append(
             f"- {state.missing_status_count} document(s) are missing a "
             f"`status` field (showing up to {len(state.missing_status_paths)})."
+        )
+    if state.status_exempt_paths:
+        lines.append(
+            f"- {len(state.status_exempt_paths)} document(s) without `status` "
+            "are exempt (KB_STATUS_EXEMPT_PATHS)."
         )
     if state.recently_expired_count:
         lines.append(f"- {state.recently_expired_count} document(s) recently expired.")

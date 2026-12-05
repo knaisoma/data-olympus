@@ -332,6 +332,8 @@ def _propose_status(status: str) -> int:
         # (issue #311) or a malformed capture envelope (issue #141), refused
         # before anything was claimed or written.
         return 400
+    # Fail closed: any other status, including an unmapped future rejected_*
+    # one, is an error code and never a 2xx.
     return 400
 
 
@@ -359,7 +361,12 @@ def _resolve_status(status: str) -> int:
         # committed, so it answers 400 here as it does on propose.
         return 400
     if status == "rejected":
+        # The caller's own "reject" decision was recorded: a successful outcome.
         return 200
+    if status.startswith("rejected_"):
+        # Fail closed: a refusal status with no mapping above must never read
+        # as success. It answers 400 until it is given a code on purpose.
+        return 400
     return 200
 
 

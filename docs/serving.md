@@ -92,6 +92,17 @@ trigram, auth, audit rotation):
 - `KB_WRITING_RULES_EXCLUDE_PATHS`: comma-separated `fnmatch` globs of target
   paths the writing-rule gate skips, matched like `KB_WRITE_BLOCK_PATHS`
   (default empty).
+- `KB_STATUS_EXEMPT_PATHS`: comma-separated `fnmatch` globs, matched against the
+  path relative to the bundle root, of indexed Markdown files that are exempt
+  from the missing-status check (default empty). A status-less file that
+  matches is not counted in `missing_status`; `kb_health` reports it in
+  `status_exempt` instead, and `kb_health(verbose=True)` lists every exempt
+  file in `status_exempt_paths`. Use it for files that cannot be given a
+  `status` through the write pipeline: root files such as `CLAUDE.md` (the
+  write gate refuses them with `rejected_path_not_indexable`, because they are
+  outside the indexed prefixes) and files that tools read verbatim and hash,
+  where adding front matter would change the hash. Exempt files stay indexed
+  and searchable and are never edited. See `docs/operations.md` section 5.2.
 - `KB_SECRET_SCAN_EXTRA_PATTERNS`: additional regexes the secret-scanning gate
   (issue #71) checks alongside its built-in pattern set (see "Write
   serialization and integrity gates" above). Write it either as a JSON array

@@ -114,22 +114,12 @@ class HealthResponse(BaseModel):
     # on only with operator confirmation. None (field omitted in compact mode)
     # when the computed maintenance state is clean -- token discipline.
     pending_actions: list[dict[str, object]] | None = None
-    # Authentication posture (KB_AUTH_REQUIRED). Set only for a caller that is
-    # authorized to see it (auth not configured, or a valid token), so an
-    # external probe can assert the state without sending a write. None, and so
-    # omitted in compact mode, otherwise.
-    auth_required: bool | None = None
-    auth_configured: bool | None = None
-
-    def with_auth_state(
-        self, *, required: bool, configured: bool, authorized: bool,
-    ) -> HealthResponse:
-        """Return a copy carrying the auth posture when the caller may see it."""
-        if not authorized:
-            return self
-        return self.model_copy(
-            update={"auth_required": required, "auth_configured": configured}
-        )
+    # Status-less files declared exempt by KB_STATUS_EXEMPT_PATHS (issue #523):
+    # the count, and the files themselves so the exemption stays visible. Compact
+    # mode omits both while nothing is exempt, and omits the file list (count
+    # only); kb_health(verbose=True) lists every exempt file.
+    status_exempt: int = 0
+    status_exempt_paths: list[str] = []
 
     # Health fields always present in compact mode even when falsy, because a
     # consumer branches on them (bin/kb and the REST 503 path read ``degraded``;
@@ -146,9 +136,6 @@ class HealthResponse(BaseModel):
         "push_queue_size",
         "last_index_build_status",
     )
-    # auth_required / auth_configured are deliberately not listed: the filter
-    # below keeps a False value (only None and [] are dropped), so a probe sees
-    # an explicit false, while None (caller may not see the posture) is omitted.
 
     def compact_dump(self) -> dict[str, object]:
         """Token-lean kb_health (issue #65). Keeps the core snapshot fields a
@@ -163,6 +150,10 @@ class HealthResponse(BaseModel):
         out: dict[str, object] = {}
         for k, v in full.items():
             if k == "latest_version" and not self.update_available:
+                continue
+            if k == "status_exempt_paths":
+                continue
+            if k == "status_exempt" and not v:
                 continue
             if k in always or (v is not None and v != []):
                 out[k] = v
@@ -725,6 +716,10 @@ class AuditEvent(BaseModel):
     # propose_memory events only. Identifiers, hashes and enums. Typed loosely
     # so a damaged log line cannot fail a whole audit query.
     capture: dict[str, Any] | None = None
+    # The authenticated principal that made the call (issue #535). None on a
+    # line written before the log recorded it. It is not part of the chain
+    # logic: the hash covers the raw line, whatever fields it has.
+    principal: str | None = None
     # Tamper-evident chain fields (present on events appended with chaining).
     event_id: str | None = None
     prev_hash: str | None = None

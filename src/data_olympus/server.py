@@ -516,6 +516,7 @@ def build_app(
     maintenance_expiring_soon_days: int = 30,
     review_due_after_days: int | None = None,
     status_autofill: bool = True,
+    status_exempt_paths: list[str] | None = None,
     kb_main_path_source: str = PATH_SOURCE_DEFAULT,
     kb_index_path_source: str = PATH_SOURCE_DEFAULT,
     loaded_config: Config | None = None,
@@ -585,6 +586,7 @@ def build_app(
         maintenance_expiring_soon_days=maintenance_expiring_soon_days,
         review_due_after_days=review_due_after_days,
         status_autofill=status_autofill,
+        status_exempt_paths=list(status_exempt_paths or []),
         kb_main_path_source=kb_main_path_source,
         kb_index_path_source=kb_index_path_source,
         kb_git_branch=kb_git_branch,
@@ -639,6 +641,7 @@ def build_app(
         maintenance_recently_expired_days=config.maintenance_recently_expired_days,
         maintenance_expiring_soon_days=config.maintenance_expiring_soon_days,
         status_autofill=config.status_autofill,
+        status_exempt_paths=config.status_exempt_paths,
     )
     synonym_expander = default_query_expander()
     cooc_expander = idx.cooccurrence_expander() if cooccurrence_enabled() else None
@@ -1573,6 +1576,7 @@ def build_app_from_config(config: Config, *, bootstrap_now: bool = True) -> Fast
         maintenance_expiring_soon_days=config.maintenance_expiring_soon_days,
         review_due_after_days=config.review_due_after_days,
         status_autofill=config.status_autofill,
+        status_exempt_paths=config.status_exempt_paths,
         kb_main_path_source=config.kb_main_path_source,
         kb_index_path_source=config.kb_index_path_source,
         loaded_config=config,
