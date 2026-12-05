@@ -499,7 +499,11 @@ do two new things:
   add`, `npm install`, `apt install`, `brew install`, `go get`, `cargo add`,
   and similar) in `action_diff` are recognized as governed. This lets the
   classifier handle Bash/shell governed actions, which carry their intent in the
-  command rather than a file path.
+  command rather than a file path. Like the keyword net, the command net scans
+  `action_diff` only when the action carries no `action_path` (issue #453): a
+  write to a concrete file is classified by its path, so a doc edit that quotes
+  an install command as prose is not governed, while a write to a governed path
+  (`pyproject.toml` and the other manifest globs) still is.
 
 To exercise this, Codex and Claude now also gate the `Bash` tool (added to the
 PreToolUse matcher alongside the edit tools).
