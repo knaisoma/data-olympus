@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.knaisoma/data-olympus",
   "title": "Data Olympus",
-  "description": "Governance-grade knowledge-base format (OKF-compatible) plus CLI and single-writer MCP server",
+  "description": "Self-hosted, git-backed knowledge-base MCP server: read-only lookup plus governed proposals",
   "version": "0.11.0",
   "websiteUrl": "https://github.com/knaisoma/data-olympus",
   "repository": {
@@ -22,7 +22,8 @@
       "environmentVariables": [
         {
           "name": "KB_MAIN_PATH",
-          "description": "Path to the git-backed knowledge bundle this server indexes and serves."
+          "description": "Path to the git-backed knowledge bundle this server indexes and serves. The bundle must be a git repository.",
+          "isRequired": true
         },
         {
           "name": "KB_INDEX_PATH",
@@ -31,8 +32,27 @@
         {
           "name": "KB_HTTP_PORT",
           "description": "Port the streamable HTTP MCP server listens on. Defaults to 8080."
+        },
+        {
+          "name": "KB_REMOTE_URL",
+          "description": "Optional git remote the server pushes accepted writes to. Without it the server is read-only and the write tools return write_pipeline_disabled."
         }
       ]
     }
-  ]
+  ],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "io.github.knaisoma/data-olympus": {
+        "deployment": "self-hosted",
+        "hostedService": false,
+        "requiresGitBackedBundle": true,
+        "capabilities": [
+          "lookup",
+          "propose",
+          "resolve"
+        ],
+        "readOnlyWithoutRemote": true
+      }
+    }
+  }
 }

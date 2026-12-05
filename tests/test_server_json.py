@@ -170,3 +170,58 @@ def test_version_fields_are_concrete_releases() -> None:
     semver = re.compile(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.]+)?$")
     assert semver.match(entry["version"])
     assert semver.match(entry["packages"][0]["version"])
+
+
+_PUBLISHER_KEY = "io.modelcontextprotocol.registry/publisher-provided"
+
+
+def _extension() -> dict:
+    return _server_json()["_meta"][_PUBLISHER_KEY]["io.github.knaisoma/data-olympus"]
+
+
+def _adoption() -> str:
+    return (REPO_ROOT / "docs" / "adoption.md").read_text(encoding="utf-8")
+
+
+def test_metadata_states_self_hosted_not_a_hosted_service() -> None:
+    ext = _extension()
+    assert ext["deployment"] == "self-hosted"
+    assert ext["hostedService"] is False
+    assert "Self-hosted" in _server_json()["description"]
+    assert len(_server_json()["description"]) <= 100
+
+
+def test_transport_matches_the_setup_documentation() -> None:
+    transport = _server_json()["packages"][0]["transport"]
+    assert transport["type"] == "streamable-http"
+    # The default endpoint must be the one adoption.md documents.
+    assert transport["url"] == "http://localhost:8080/mcp"
+    assert transport["url"] in _adoption()
+
+
+def test_metadata_requires_a_git_backed_bundle_path() -> None:
+    assert _extension()["requiresGitBackedBundle"] is True
+    env = {e["name"]: e for e in _server_json()["packages"][0]["environmentVariables"]}
+    assert env["KB_MAIN_PATH"]["isRequired"] is True
+    assert "git repository" in env["KB_MAIN_PATH"]["description"]
+    assert "must be a git repository" in _adoption()
+
+
+def test_metadata_states_lookup_propose_and_resolve() -> None:
+    assert {"lookup", "propose", "resolve"} <= set(_extension()["capabilities"])
+    assert _extension()["readOnlyWithoutRemote"] is True
+    assert "read-only mode" in _adoption()
+
+
+def test_every_declared_variable_is_documented_and_known_to_the_server() -> None:
+    docs = _adoption() + (REPO_ROOT / "docs" / "serving.md").read_text(encoding="utf-8")
+    config = (REPO_ROOT / "src" / "data_olympus" / "config.py").read_text(encoding="utf-8")
+    for var in _server_json()["packages"][0]["environmentVariables"]:
+        assert var["name"] in docs, var["name"]
+        assert var["name"] in config, var["name"]
+    optional = {
+        e["name"]
+        for e in _server_json()["packages"][0]["environmentVariables"]
+        if not e.get("isRequired")
+    }
+    assert "KB_REMOTE_URL" in optional

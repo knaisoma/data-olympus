@@ -36,6 +36,12 @@ a list of servers to browse the registry rather than that repository.
   defect; the rule is in
   [`docs/releases/placeholder-version.md`](./releases/placeholder-version.md).
 
+- `description` and the publisher-provided `_meta` block say the server is self-hosted
+  (`hostedService: false`), needs a git-backed bundle at `KB_MAIN_PATH` (required),
+  and offers `lookup`, `propose` and `resolve`. Without the optional `KB_REMOTE_URL`
+  it is read-only. `tests/test_server_json.py` fails if these disagree with
+  [`adoption.md`](./adoption.md).
+
 `README.md` carries `<!-- mcp-name: io.github.knaisoma/data-olympus -->` below the
 badges. That string is how the registry verifies package ownership: it looks for
 `mcp-name: $SERVER_NAME` in the README that PyPI serves as the package description.
