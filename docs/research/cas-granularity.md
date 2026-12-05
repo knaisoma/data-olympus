@@ -118,6 +118,6 @@ criteria and test pair:
 
 No follow-up issue is opened now, because the recommendation is not to change
 the behaviour. The current behaviour is pinned by the tests in
-`tests/test_write_gate.py` (`test_cas_whitespace_only_edit_rejected_as_stale`,
-`test_cas_real_content_change_rejected_as_stale`,
-`test_cas_change_in_unrelated_section_rejected_as_stale`).
+`tests/test_write_gate.py` (`test_cas_whole_file_compare_per_marker`, which
+runs each marker (blob id, file hash, base commit) against an unchanged file,
+a whitespace edit, a frontmatter reflow, a real change and an unrelated-section edit).
