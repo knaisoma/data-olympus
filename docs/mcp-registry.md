@@ -36,9 +36,36 @@ a list of servers to browse the registry rather than that repository.
   defect; the rule is in
   [`docs/releases/placeholder-version.md`](./releases/placeholder-version.md).
 
+- `description` and the publisher-provided `_meta` block say the server is self-hosted
+  (`hostedService: false`), needs a git-backed bundle at `KB_MAIN_PATH` (required),
+  and offers `lookup`, `propose` and `resolve`. Without the optional `KB_REMOTE_URL`
+  it is read-only. `tests/test_server_json.py` fails if these disagree with
+  [`adoption.md`](./adoption.md).
+
 `README.md` carries `<!-- mcp-name: io.github.knaisoma/data-olympus -->` below the
 badges. That string is how the registry verifies package ownership: it looks for
 `mcp-name: $SERVER_NAME` in the README that PyPI serves as the package description.
+
+## Research answers (issue #111)
+
+- **Canonical format:** the official MCP Registry `server.json` at the repository root.
+  It is the single source of truth. Data Olympus-specific facts (self-hosted, git-backed
+  bundle required, capabilities) live in its publisher-provided `_meta` block, and
+  `tests/test_server_json.py` fails when it disagrees with `docs/adoption.md`. No
+  second catalog file exists, so there is nothing else to keep in step.
+- **Minimum fields the registry needs:** `name` in a namespace the publisher can prove
+  (`io.github.knaisoma/data-olympus`), `description`, `version`, and a `packages` entry
+  with `registryType`, `identifier`, `version` and `transport`. For a PyPI package the
+  README that PyPI serves must also carry `mcp-name: <name>`.
+- **Local-first:** the transport URL is the local default `http://localhost:8080/mcp`
+  and `hostedService` is `false`, so nothing implies a SaaS endpoint.
+- **Write capability:** it is first-class. `capabilities` lists `lookup`, `propose` and
+  `resolve`, and `readOnlyWithoutRemote` says that without `KB_REMOTE_URL` the write
+  tools are disabled.
+- **Other catalogs:** directory snippets and Copilot, Codex or Claude Code packaging
+  should be generated from this file when they are added, not copied by hand.
+- **Non-goals kept:** no directory listing is submitted by this work and no hosted
+  service is created.
 
 ## What is not done, and why
 
