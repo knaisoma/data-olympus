@@ -40,13 +40,19 @@ supplied and the base refresh fails, the write is also rejected, because the
 marker cannot be checked against a stale base. With no marker the check is a
 no-op.
 
-## Whitespace edit and real change, now and under the options
+## Whitespace-only edit and real change, now and under the options
 
-| Concurrent change to the target | Current check | Normalised compare (YAML or Markdown AST) | Section or field unit |
+"Normalised compare" means the compare would ignore formatting that does not
+change meaning (YAML key order, quoting and indentation in frontmatter). The
+body would stay a byte-exact compare, because normalising prose re-opens the
+gap described in the answer to question 2.
+
+| Concurrent change to the target | Current check | Normalised compare, frontmatter only | Section or field unit |
 |---|---|---|---|
-| Whitespace only, such as a reflow or trailing spaces | Rejected as stale | Passes | Passes if the edit is outside the unit, else rejected |
+| Whitespace-only edit in frontmatter formatting | Rejected as stale | Passes | Passes if outside the unit, else rejected |
+| Whitespace-only edit in the body | Rejected as stale | Rejected (body is still compared byte for byte) | Passes if outside the unit, else rejected |
 | Real change in the field or section being written | Rejected as stale | Rejected | Rejected |
-| Real change in a different section or field | Rejected as stale | Rejected (the tree differs) | Passes |
+| Real change in a different section or field | Rejected as stale | Rejected | Passes |
 
 The only rows that gain are the ones where the author's edit and the other
 change do not touch the same content. Those are the writes where a merge, not a
@@ -96,17 +102,22 @@ than a patch.
 
 Data showing that benign `rejected_stale_base` rejections are common for real
 users, for example from the audit log or client reports. If that appears, open a
-follow-up issue for an opt-in compare (strict stays the default) limited to
-frontmatter, with these acceptance criteria and test pair:
+follow-up issue for an opt-in compare (strict stays the default). Its scope is
+frontmatter only: the body stays a byte-exact compare. Suggested acceptance
+criteria and test pair:
 
 - With the option on, a write whose base differs from the current file only by
-  frontmatter formatting (key order, quoting, whitespace) or by body whitespace
-  commits. Test: reflow the target after the base is read, then propose.
-- With the option on, a write whose base differs by a changed frontmatter value
-  is rejected as `rejected_stale_base`. Test: change a value after the base is
-  read, then propose.
+  frontmatter formatting (key order, quoting, whitespace) commits. Test: reflow
+  the target's frontmatter after the base is read, then propose (the reflow
+  that passes).
+- With the option on, a write whose base differs by a changed frontmatter value,
+  or by any body byte, is rejected as `rejected_stale_base`. Test: change a
+  value after the base is read, then propose (the real drift that fails).
 - With the option off, both cases are rejected exactly as today.
 - A failed base refresh with a marker supplied still rejects.
 
-No such follow-up is opened now, because the recommendation is not to change the
-behaviour.
+No follow-up issue is opened now, because the recommendation is not to change
+the behaviour. The current behaviour is pinned by the tests in
+`tests/test_write_gate.py` (`test_cas_whitespace_only_edit_rejected_as_stale`,
+`test_cas_real_content_change_rejected_as_stale`,
+`test_cas_change_in_unrelated_section_rejected_as_stale`).

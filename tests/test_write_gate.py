@@ -368,3 +368,36 @@ def test_cas_unknown_base_commit_rejected(tmp_path) -> None:
                   base_commit="0" * 40, base_blob_sha=None, target_file_hash=None)
     assert not r.ok
     assert "unknown" in r.reason.lower()
+
+
+# --- #305: whole-file CAS, whitespace edit versus real change -----------------
+
+_CAS_BASE = b"---\nid: A\nstatus: active\n---\nBody line one.\n"
+
+
+def _cas_with_edit(tmp_path, edited: bytes):
+    """Author reads _CAS_BASE, the file then changes to `edited`, author writes."""
+    (tmp_path / "f.md").write_bytes(edited)
+    return check_cas(worktree_path=str(tmp_path), target_path="f.md",
+                     base_commit=None, base_blob_sha=_blob_sha(_CAS_BASE),
+                     target_file_hash=hashlib.sha256(_CAS_BASE).hexdigest())
+
+
+def test_cas_unchanged_file_accepted(tmp_path) -> None:
+    assert _cas_with_edit(tmp_path, _CAS_BASE).ok is True
+
+
+def test_cas_whitespace_only_edit_rejected_as_stale(tmp_path) -> None:
+    """A reflow or trailing-space edit still changes the bytes, so it is stale."""
+    reflowed = _CAS_BASE.replace(b"Body line one.\n", b"Body line one.   \n")
+    assert _cas_with_edit(tmp_path, reflowed).ok is False
+
+
+def test_cas_real_content_change_rejected_as_stale(tmp_path) -> None:
+    changed = _CAS_BASE.replace(b"status: active", b"status: superseded")
+    assert _cas_with_edit(tmp_path, changed).ok is False
+
+
+def test_cas_change_in_unrelated_section_rejected_as_stale(tmp_path) -> None:
+    changed = _CAS_BASE + b"\n## Other section\nUnrelated edit.\n"
+    assert _cas_with_edit(tmp_path, changed).ok is False
