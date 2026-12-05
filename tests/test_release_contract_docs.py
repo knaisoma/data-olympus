@@ -119,3 +119,25 @@ def test_derived_from_is_documented_on_every_surface() -> None:
             assert field in text, (doc, field)
     serving = _read("docs/serving.md")
     assert "never filtered" in serving or "nothing is filtered" in serving.lower()
+
+
+def test_okf_profile_says_which_provenance_leaves_with_the_files() -> None:
+    text = " ".join(_read("docs/okf-profile.md").split())
+    section = text.split("**What provenance leaves with the files.**", 1)[1]
+    section = section.split("**Note on issue #112", 1)[0]
+
+    assert "`generated`" in section
+    for trailer in (
+        "KB-Agent-Identity",
+        "KB-Source-Session",
+        "KB-Operator-Confirmed",
+        "KB-Proposal-Type",
+        "KB-Target-Tier",
+        "KB-Target-Path",
+        "KB-Confidence",
+        "KB-Pending-Id",
+    ):
+        assert f"`{trailer}`" in section
+    assert "git history" in section
+    assert "open-knowledge-format/issues/28" in section
+    assert "—" not in section
