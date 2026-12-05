@@ -644,6 +644,9 @@ def _bootstrap_admitted(
                        "agent_identity": agent_identity, "bootstrap": True},
             writing_rules=writing_rules,
             new_files_only=True,
+            # Trusted attribution on the commit itself (issue #536), matching
+            # the audit event and the other write paths.
+            principal=proposer_principal,
         )
     except _WriteRejected as rej:
         resp = rej.response
