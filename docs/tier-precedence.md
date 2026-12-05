@@ -14,7 +14,8 @@ explicit edge is the only way the corpus itself may say otherwise.** In
 detail:
 
 1. **Retrieval does not decide.** `kb_consult` and `kb_search` return both
-   documents with their tiers. Nothing in the format or in retrieval orders
+   documents. The tier is a search facet and a listing key, and a hit does not
+   carry a tier field. Nothing in the format or in retrieval orders
    documents by tier. This stays true.
 2. **The default order for the reader is the company rule: broader tier wins**
    (`T1` over `T2` over `T3` over `T4`, most specific wins within a tier, see
