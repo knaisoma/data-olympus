@@ -19,7 +19,7 @@ It governs *decisions*, not code. When an agent is about to make a choice (a lib
 ## Why
 
 - **Portable, no lock-in.** The entire KB is a directory of markdown files in git. No database, no proprietary schema, no vendor.
-- **Git-native diffs and review.** Every change is a commit. Proposed edits go through a pending queue before commit; history is plain git log.
+- **Git-native diffs and review.** Every change is a commit. A proposal at or above `KB_CONFIDENCE_THRESHOLD` (default `0.85`) from a principal holding `auto_commit` is committed directly; a lower one, or one from a principal without that capability, is parked in a pending queue for review (see [docs/serving.md](docs/serving.md)). A committed write is not searchable at once: it is pushed to the remote (the push queue retries every 30 seconds), then the server's pull loop fast-forwards and rebuilds the index, so it becomes visible to other agents on the same server within about one `KB_SYNC_INTERVAL_SEC` (default 60s) after the push. History is plain git log.
 - **Agent and human readable.** Plain markdown with YAML frontmatter. No SDK required to read or author a document.
 - **Governed multi-agent writes.** The single-writer MCP pipeline (advisory locks, per-session worktrees, durable push queue) prevents concurrent write races without requiring distributed locking infrastructure.
 - **Queryable by status, tier, and type.** Filter by `status: accepted`, `tier: T1`, or `type: decision` without post-processing. The `supersedes` chain makes it possible to trace decision history across the graph.
