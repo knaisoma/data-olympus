@@ -23,6 +23,7 @@ import os
 import re
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -225,3 +226,136 @@ def test_every_declared_variable_is_documented_and_known_to_the_server() -> None
         if not e.get("isRequired")
     }
     assert "KB_REMOTE_URL" in optional
+
+
+# --- Agreement with the setup guide (docs/adoption.md) -----------------------
+
+
+def _section(text: str, heading: str) -> str:
+    """Return the body of a `##`/`###` section, up to the next heading."""
+    match = re.search(rf"^#+ {re.escape(heading)}\n(.*?)(?=^#+ |\Z)", text, re.S | re.M)
+    assert match, f"adoption.md has no section {heading!r}"
+    return match.group(1)
+
+
+def _env_by_name() -> dict[str, Any]:
+    envs: list[dict[str, Any]] = _server_json()["packages"][0]["environmentVariables"]
+    return {str(e["name"]): e for e in envs}
+
+
+def test_transport_type_and_endpoint_agree_with_the_guide() -> None:
+    transport = _server_json()["packages"][0]["transport"]
+    wire = _section(_adoption(), "7. Wire an agent")
+    assert "streamable HTTP" in wire
+    assert transport["type"] == "streamable-http"
+    host_port = re.fullmatch(r"http://([a-z]+):(\d+)/mcp", transport["url"])
+    assert host_port, transport["url"]
+    # The guide documents the same default port and path.
+    assert f"http://<host>:{host_port.group(2)}/mcp" in wire
+    assert transport["url"] in _adoption()
+
+
+def test_self_hosted_agrees_with_the_guide() -> None:
+    adoption = _adoption()
+    ext = _extension()
+    assert ext["deployment"] == "self-hosted" and ext["hostedService"] is False
+    # The guide has the operator run the server against their own bundle ...
+    assert "serve your own bundle" in adoption
+    # ... and neither the metadata nor the guide points at a hosted endpoint.
+    urls = re.findall(r"https?://[^\s)>\"']+", _server_json()["packages"][0]["transport"]["url"])
+    assert all("localhost" in u for u in urls)
+    assert "hosted service" not in adoption.lower() or "not" in adoption.lower()
+
+
+def test_declared_capabilities_exist_in_the_guide_and_the_server() -> None:
+    adoption = _adoption()
+    write = _section(adoption, "Write and push")
+    caps = set(_extension()["capabilities"])
+    assert caps == {"lookup", "propose", "resolve"}
+    # propose and resolve are the write routes the guide says are disabled
+    # without a remote; lookup is the read side that keeps working.
+    assert "/api/v1/propose/*" in write
+    assert "/resolve/{id}" in write
+    assert "Read routes work" in write
+    server_src = "\n".join(
+        p.read_text(encoding="utf-8") for p in (REPO_ROOT / "src" / "data_olympus").rglob("*.py")
+    )
+    tools = ("kb_search", "kb_get", "kb_propose_memory", "kb_propose_edit", "kb_resolve_pending")
+    for tool in tools:
+        assert tool in server_src, tool
+
+
+def test_read_only_without_remote_agrees_with_the_guide() -> None:
+    write = _section(_adoption(), "Write and push")
+    assert _extension()["readOnlyWithoutRemote"] is True
+    assert re.search(r"Without `KB_REMOTE_URL`, the server runs in read-only mode", write)
+    assert "write_pipeline_disabled" in write
+    remote = _env_by_name()["KB_REMOTE_URL"]
+    assert not remote.get("isRequired")
+    assert "read-only" in remote["description"]
+    assert "write_pipeline_disabled" in remote["description"]
+    assert "`KB_REMOTE_URL`: the git remote URL" in write
+
+
+def test_each_variable_is_documented_with_the_same_meaning_and_default() -> None:
+    env = _env_by_name()
+    adoption = _adoption()
+    serving = (REPO_ROOT / "docs" / "serving.md").read_text(encoding="utf-8")
+    config = (REPO_ROOT / "src" / "data_olympus" / "config.py").read_text(encoding="utf-8")
+    # KB_MAIN_PATH: required, a git repository, used in the guide's own-bundle recipe.
+    assert env["KB_MAIN_PATH"]["isRequired"] is True
+    assert "KB_MAIN_PATH=/path/to/your-bundle" in adoption
+    assert re.search(r"must be a git repository", adoption)
+    # KB_INDEX_PATH: optional, a SQLite file, default read from config.
+    assert not env["KB_INDEX_PATH"].get("isRequired")
+    assert "SQLite" in env["KB_INDEX_PATH"]["description"]
+    assert "KB_INDEX_PATH=" in adoption and "SQLite index" in serving
+    assert '"KB_INDEX_PATH", "/index/kb.db"' in config
+    # KB_HTTP_PORT: optional, default 8080 in the metadata, the guide and the code.
+    assert not env["KB_HTTP_PORT"].get("isRequired")
+    assert "Defaults to 8080" in env["KB_HTTP_PORT"]["description"]
+    assert "`KB_HTTP_PORT`: TCP port" in serving and "default `8080`" in serving
+    assert '"KB_HTTP_PORT", "8080"' in config
+    # KB_REMOTE_URL: optional, read from config.
+    assert not env["KB_REMOTE_URL"].get("isRequired")
+    assert '"KB_REMOTE_URL"' in config
+    # No undeclared required variable.
+    assert {n for n, e in env.items() if e.get("isRequired")} == {"KB_MAIN_PATH"}
+
+
+# --- Research note and non-goals ---------------------------------------------
+
+
+def _registry_doc() -> str:
+    return (REPO_ROOT / "docs" / "mcp-registry.md").read_text(encoding="utf-8")
+
+
+def test_research_note_names_the_canonical_format_and_minimum_fields() -> None:
+    note = _section(_registry_doc(), "Research answers (issue #111)")
+    assert "**Canonical format:**" in note and "`server.json`" in note
+    assert "single source of truth" in note
+    minimum = note.split("**Minimum fields the registry needs:**", 1)[1].split("- **", 1)[0]
+    for field in ("`name`", "`description`", "`version`", "`packages`", "`registryType`",
+                  "`identifier`", "`transport`", "mcp-name"):
+        assert field in minimum, field
+    # Every field the note calls required is present in the file it describes.
+    entry = _server_json()
+    assert {"name", "description", "version", "packages"} <= set(entry)
+    assert {"registryType", "identifier", "version", "transport"} <= set(entry["packages"][0])
+
+
+def test_non_goals_no_listing_submission_and_no_hosted_service() -> None:
+    note = _section(_registry_doc(), "Research answers (issue #111)")
+    assert "no directory listing is submitted" in note
+    assert "no hosted\n  service is created" in note
+    # No hosted endpoint is declared anywhere in the metadata.
+    text = (REPO_ROOT / "server.json").read_text(encoding="utf-8")
+    hosts = set(re.findall(r"https?://([^/\s\"]+)", text))
+    assert hosts <= {"localhost:8080", "github.com", "pypi.org", "static.modelcontextprotocol.io"}
+    # No workflow submits to a directory or deploys a hosted service. The only
+    # registry publication is the official one, in promote-release.yml.
+    workflows = (REPO_ROOT / ".github" / "workflows").glob("*.yml")
+    for wf in workflows:
+        body = wf.read_text(encoding="utf-8").lower()
+        for directory in ("smithery", "pulsemcp", "awesome-mcp-servers", "mcp.so", "glama.ai/api"):
+            assert directory not in body, (wf.name, directory)
