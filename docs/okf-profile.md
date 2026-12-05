@@ -271,7 +271,7 @@ None of the following are implemented. They are tracked against specific OKF
 ecosystem threads and are documented here so an adjacent implementer can see
 where data-olympus currently stands on each axis.
 
-- **Structured `relationships:` block** ([OKF #148](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/148)).
+- **Structured `relationships:` block** ([open-knowledge-format#16](https://github.com/GoogleCloudPlatform/open-knowledge-format/issues/16); earlier discussion: [historical knowledge-catalog #148](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/148)).
   Conditional: `SPEC.md` section 4.2 says a nested block (grouping
   `supersedes`/`superseded_by`/`contradicts` under one key, possibly with
   per-edge `reason`/`decided_at`/`source`) may be adopted in a future spec
@@ -279,11 +279,11 @@ where data-olympus currently stands on each axis.
   such change would land as a staged migration (the existing scalar-or-list
   normalization for `supersedes` already tolerates more than one authored
   shape), not a breaking removal of the flat fields.
-- **Version-keyed validity** ([OKF #159](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/159)).
+- **Version-keyed validity** ([historical knowledge-catalog #159](https://github.com/GoogleCloudPlatform/knowledge-catalog/pull/159)).
   Deferred per the #107 decision comment pending that thread settling; today's
   `validity` object is concept-level only, with no per-version validity
   windows.
-- **Confidence/reliability axis** ([OKF #151](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/151)).
+- **Confidence/reliability axis** ([historical knowledge-catalog #151](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/151)).
   Deferred per the #107 decision comment. data-olympus's public position on
   this thread (see the issue #108 context links) is that lifecycle/validity
   ("is this claim currently allowed to govern behavior") is a first-class
