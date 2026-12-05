@@ -377,3 +377,40 @@ def test_non_goals_no_listing_submission_and_no_hosted_service() -> None:
         body = wf.read_text(encoding="utf-8").lower()
         for directory in ("smithery", "pulsemcp", "awesome-mcp-servers", "mcp.so", "glama.ai/api"):
             assert directory not in body, (wf.name, directory)
+
+
+# --- Agreement with docs/quickstart.md and docs/mcp-registry.md (issue #111) ---
+
+
+def _doc(name: str) -> str:
+    return (REPO_ROOT / "docs" / name).read_text(encoding="utf-8")
+
+
+def test_endpoint_and_transport_agree_with_quickstart_and_registry_notes() -> None:
+    transport = _server_json()["packages"][0]["transport"]
+    match = re.fullmatch(r"http://localhost:(\d+)/mcp", transport["url"])
+    assert match, transport["url"]
+    # quickstart documents the same default port the metadata advertises.
+    assert f"http://localhost:{match.group(1)}" in _doc("quickstart.md")
+    registry = _doc("mcp-registry.md")
+    assert transport["url"] in registry
+    assert transport["type"] in registry
+
+
+def test_self_hosted_and_bundle_requirement_agree_with_quickstart_and_registry_notes() -> None:
+    ext = _extension()
+    assert ext["hostedService"] is False and ext["deployment"] == "self-hosted"
+    quickstart = _doc("quickstart.md")
+    assert "KB_MAIN_PATH" in quickstart
+    assert "must be a git repository" in quickstart
+    registry = _doc("mcp-registry.md")
+    assert "self-hosted" in registry and "hostedService: false" in registry
+    assert "git-backed bundle" in registry and "KB_MAIN_PATH" in registry
+    assert ext["requiresGitBackedBundle"] is True
+
+
+def test_capabilities_agree_with_registry_notes() -> None:
+    registry = _doc("mcp-registry.md")
+    for cap in _extension()["capabilities"]:
+        assert f"`{cap}`" in registry, cap
+    assert "KB_REMOTE_URL" in registry and "read-only" in registry
