@@ -232,10 +232,13 @@ def test_every_declared_variable_is_documented_and_known_to_the_server() -> None
 
 
 def _section(text: str, heading: str) -> str:
-    """Return the body of a `##`/`###` section, up to the next heading."""
-    match = re.search(rf"^#+ {re.escape(heading)}\n(.*?)(?=^#+ |\Z)", text, re.S | re.M)
+    """Return a section body, up to the next heading of the same or a higher level."""
+    match = re.search(rf"^(#+) {re.escape(heading)}\n", text, re.M)
     assert match, f"adoption.md has no section {heading!r}"
-    return match.group(1)
+    level = len(match.group(1))
+    rest = text[match.end():]
+    end = re.search(rf"^#{{1,{level}}} ", rest, re.M)
+    return rest[: end.start()] if end else rest
 
 
 def _env_by_name() -> dict[str, Any]:
@@ -262,9 +265,15 @@ def test_self_hosted_agrees_with_the_guide() -> None:
     # The guide has the operator run the server against their own bundle ...
     assert "serve your own bundle" in adoption
     # ... and neither the metadata nor the guide points at a hosted endpoint.
-    urls = re.findall(r"https?://[^\s)>\"']+", _server_json()["packages"][0]["transport"]["url"])
-    assert all("localhost" in u for u in urls)
-    assert "hosted service" not in adoption.lower() or "not" in adoption.lower()
+    assert "localhost" in _server_json()["packages"][0]["transport"]["url"]
+    serve = _section(adoption, "6. Serve to agents")
+    wire = _section(adoption, "7. Wire an agent")
+    for text in (serve, wire):
+        for url in re.findall(r"https?://(?:<host>|[^\s)>\"'`<])+[^\s)\"'`]*", text):
+            assert re.match(r"http://(localhost|<host>)(:\d+)?(/|$)", url), url
+    # The guide must not describe the server as hosted or as a SaaS product.
+    for word in ("saas", "hosted service", "hosted endpoint", "managed service"):
+        assert word not in adoption.lower(), word
 
 
 def test_declared_capabilities_exist_in_the_guide_and_the_server() -> None:
@@ -304,8 +313,17 @@ def test_each_variable_is_documented_with_the_same_meaning_and_default() -> None
     config = (REPO_ROOT / "src" / "data_olympus" / "config.py").read_text(encoding="utf-8")
     # KB_MAIN_PATH: required, a git repository, used in the guide's own-bundle recipe.
     assert env["KB_MAIN_PATH"]["isRequired"] is True
-    assert "KB_MAIN_PATH=/path/to/your-bundle" in adoption
-    assert re.search(r"must be a git repository", adoption)
+    serve = _section(adoption, "6. Serve to agents")
+    own = serve.split("To serve your own bundle instead", 1)[1]
+    # The own-bundle recipe sets KB_MAIN_PATH as a real, non-empty path ...
+    assert re.search(r"^KB_MAIN_PATH=/path/to/your-bundle \\$", own, re.M)
+    # ... and states the git requirement as a must, in the same recipe.
+    assert "Your bundle must be a git repository" in own
+    # Neither the recipe prose nor the variable's description calls it optional.
+    prose = re.sub(r"```.*?```", "", own, flags=re.S).lower()
+    assert "optional" not in prose and "not required" not in prose
+    assert not re.search(r"KB_MAIN_PATH[^.\n]*(optional|not required)", serve, re.I)
+    assert "optional" not in env["KB_MAIN_PATH"]["description"].lower()
     # KB_INDEX_PATH: optional, a SQLite file, default read from config.
     assert not env["KB_INDEX_PATH"].get("isRequired")
     assert "SQLite" in env["KB_INDEX_PATH"]["description"]
