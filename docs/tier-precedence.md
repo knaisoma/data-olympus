@@ -66,7 +66,8 @@ when no claim exists. It would land through `SPEC.md` as a staged migration,
 in the same way as the relationship fields in section 4.2, and the write
 path would hold a `narrows` claim from a lower tier to the governed lane.
 
-Follow-up issue, with its own acceptance criteria:
+Follow-up issue (to be filed from this text; it is the body of the issue),
+with its own acceptance criteria:
 
 - `SPEC.md` defines `narrows` (shape, normalization, lint errors and
   warnings, forward compatibility), and `docs/okf-profile.md` lists it.
