@@ -126,7 +126,11 @@ def test_okf_profile_says_which_provenance_leaves_with_the_files() -> None:
     section = text.split("**What provenance leaves with the files.**", 1)[1]
     section = section.split("**Note on issue #112", 1)[0]
 
-    assert "`generated`" in section
+    # `generated` is named as what travels; the trailers as what stays in git.
+    in_files, in_git = section.split("The write provenance stays in git history", 1)
+    assert "`generated`" in in_files
+    assert "KB-" not in in_files
+    assert "`generated`" not in in_git.split("A tarball", 1)[0]
     for trailer in (
         "KB-Agent-Identity",
         "KB-Source-Session",
@@ -137,7 +141,6 @@ def test_okf_profile_says_which_provenance_leaves_with_the_files() -> None:
         "KB-Confidence",
         "KB-Pending-Id",
     ):
-        assert f"`{trailer}`" in section
-    assert "git history" in section
+        assert f"`{trailer}`" in in_git
     assert "open-knowledge-format/issues/28" in section
-    assert "—" not in section
+    assert chr(0x2014) not in section
