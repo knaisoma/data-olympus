@@ -31,6 +31,10 @@ cleared.
 governed. Which explicit consults clear a governed action depends on
 `KB_GATE_CLEARANCE`, described in the next section.
 
+Command fragments such as `pip install` count only for actions with no file path
+(Bash, OpenCode `patch`). A `Write` or `Edit` is classified by its path, so a
+document that quotes an install command is not governed for that reason.
+
 ## Clearance is bound to the consulted intent (issue #296)
 
 Under `KB_GATE_CLEARANCE=intent`, the default, a fresh explicit consult clears

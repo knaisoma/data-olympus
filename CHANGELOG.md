@@ -26,6 +26,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` only when there is no `action_path`, as free-text keywords already do. A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
 * The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).
 * REST: the propose and resolve status maps now fail closed. An unrecognised `rejected_*` status answers 400 on both routes instead of falling through to 200 on resolve, so a refusal added without a mapping can never read as applied.
 * `parse_frontmatter` now closes the block only on a `---` line at column zero. An indented `---` is YAML content, not a closer: `yaml.safe_dump` renders a value containing a newline followed by `---` (reachable through the server-rendered free-text fields `created_by`, `tags`, `evidence`, and `capture` values) as a quoted scalar whose continuation lines are indented, so the old `strip()` comparison ended the block inside the value and the document was refused as `invalid_frontmatter` for a reason the caller could not see. Trailing spaces and carriage returns on the closer stay tolerated, matching the pre-existing CRLF handling (issue #317).

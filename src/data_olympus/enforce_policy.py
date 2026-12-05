@@ -155,9 +155,13 @@ class IntentClassifier:
         # commands and OpenCode's `patch` tool carry no action_path at all
         # (their action_diff IS the only content available), so the free-text
         # net still applies there - dropping it entirely would silently lose
-        # the only governed-decision signal for those two tool shapes.
+        # the only governed-decision signal for those two tool shapes. Command
+        # patterns follow the same rule for the same reason: a README quoting
+        # `pip install` is a write to an ungoverned file, not an install.
         text = intent.lower() if action_path else f"{intent} {action_diff}".lower()
-        signals = self._keyword_signals(text) + self._command_signals(action_diff)
+        signals = self._keyword_signals(text)
+        if not action_path:
+            signals += self._command_signals(action_diff)
         if action_path:
             path_signal = self._path_signal(action_path)
             if path_signal is not None:
