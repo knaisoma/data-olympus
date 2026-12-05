@@ -5,6 +5,7 @@ no behaviour changes. These tests pin that: a T1 and a T4 document that
 conflict are both returned by kb_consult, in the same order whatever their
 tier, and the position note exists and states its effect.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,7 +15,7 @@ from data_olympus.index import Index
 from data_olympus.tools_enforce import kb_consult_fn
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "precedence.md"
-EM_DASH = "—"
+EM_DASH = chr(0x2014)
 
 
 def _write(kb: Path, rel: str, *, id_: str, tier: str, body: str) -> None:
@@ -31,9 +32,15 @@ def _consult(kb: Path, db: Path) -> list[str]:
     idx = Index(db)
     idx.build(kb, source_commit="x")
     resp = kb_consult_fn(
-        idx=idx, classifier=IntentClassifier(), ledger=ConsultationLedger(),
-        workspace="ws", intent="schema convention for widget docs",
-        source_session="s1", agent_identity="tester", ttl_sec=3600, now=1000.0,
+        idx=idx,
+        classifier=IntentClassifier(),
+        ledger=ConsultationLedger(),
+        workspace="ws",
+        intent="schema convention for widget docs",
+        source_session="s1",
+        agent_identity="tester",
+        ttl_sec=3600,
+        now=1000.0,
     )
     return [h.id for h in resp.rules]
 
@@ -41,10 +48,20 @@ def _consult(kb: Path, db: Path) -> list[str]:
 def _conflicting_kb(root: Path, *, swap: bool) -> Path:
     kb = root / "kb"
     t1, t4 = ("T4", "T1") if swap else ("T1", "T4")
-    _write(kb, "universal/foundation/a.md", id_="DOC-A", tier=t1,
-           body="widget schema must always use tabs")
-    _write(kb, "universal/foundation/b.md", id_="DOC-B", tier=t4,
-           body="widget schema must never use tabs")
+    _write(
+        kb,
+        "universal/foundation/a.md",
+        id_="DOC-A",
+        tier=t1,
+        body="widget schema must always use tabs",
+    )
+    _write(
+        kb,
+        "universal/foundation/b.md",
+        id_="DOC-B",
+        tier=t4,
+        body="widget schema must never use tabs",
+    )
     return kb
 
 
@@ -66,3 +83,5 @@ def test_position_note_states_position_and_effect() -> None:
     assert "## Effect on existing corpora" in text
     assert "are unchanged" in text
     assert "recommends no change" in text
+    assert "The reader arbitrates" in text
+    assert "The agent's judgement is the default" in text
