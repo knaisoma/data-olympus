@@ -251,6 +251,21 @@ same scan that covers `reason`). `source_session` and `reason` were already
 persisted in pending meta and are now returned by `kb_list_pending`
 (`PendingEntry.source_session`, `PendingEntry.reason`).
 
+**What provenance leaves with the files.** Only the `generated` mapping
+(`{ by, at }`) is in the files. It records who or what produced the current
+content and when it last meaningfully changed, so once a person edits
+agent-written content it can no longer show the original producer. The write
+provenance stays in git history, in the commit trailers `KB-Agent-Identity`,
+`KB-Source-Session`, `KB-Operator-Confirmed`, `KB-Proposal-Type`,
+`KB-Target-Tier`, `KB-Target-Path` and `KB-Confidence`, plus `KB-Pending-Id`
+when the write went through review. A tarball, a vendored copy or a published
+subset of the corpus does not carry them. Whoever copies files out of the
+repository can still read `generated`, but cannot answer who wrote a change or
+whether an operator confirmed it unless they also keep the repository. No
+frontmatter field for production provenance is added here; that waits on the
+upstream `revised` proposal
+([open-knowledge-format#28](https://github.com/GoogleCloudPlatform/open-knowledge-format/issues/28)).
+
 **Note on issue #112 (governed-lane protection, shipped).** A
 non-operator-confirmed write may not set or change `status` into the in-force
 class, and any agent-proposed edit targeting an already in-force document is
