@@ -158,6 +158,10 @@ class IntentClassifier:
         # the only governed-decision signal for those two tool shapes. Command
         # patterns follow the same rule for the same reason: a README quoting
         # `pip install` is a write to an ungoverned file, not an install.
+        # No supported tool sends a path together with content it executes:
+        # Claude Code's file_path (Write/Edit/MultiEdit) and OpenCode's
+        # filePath/path (edit/write/multiedit) are only ever written, while
+        # Bash (command) and OpenCode patch (patch text) send no path.
         text = intent.lower() if action_path else f"{intent} {action_diff}".lower()
         signals = self._keyword_signals(text)
         if not action_path:
