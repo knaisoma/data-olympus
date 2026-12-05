@@ -159,7 +159,9 @@ across two slices (both merged to `release/0.4.0` as of this document):
   on both docs so an agent reconciles or escalates rather than silently
   picking a side.
 
-This decision directly answers OKF issue #148's typed-relationships thread:
+This decision directly answers the typed-relationships discussion
+([open-knowledge-format#16](https://github.com/GoogleCloudPlatform/open-knowledge-format/issues/16);
+the earlier thread, historical knowledge-catalog #148, is in section 4):
 data-olympus keeps the flat scalar/list shape (rather than adopting a nested
 `relationships:` block) until OKF settles one, precisely because the important
 property (the edge is *executable retrieval policy*, not just navigation
