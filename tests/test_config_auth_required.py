@@ -238,3 +238,30 @@ async def test_explicit_flag_is_reported_when_loaded_config_disagrees(
     )
     body = await _health(app, {"Authorization": f"Bearer {_TOKEN}"})
     assert body["auth_required"] is True
+
+
+@pytest.mark.parametrize("token", ["abc\n", "ab\ncd", "ab cd", "ab\tcd", "tökén"])
+def test_unsendable_operator_token_is_refused(token: str) -> None:
+    from data_olympus.config import check_auth_required
+    with pytest.raises(ValueError, match="KB_AUTH_TOKEN") as info:
+        check_auth_required(token, [])
+    assert token not in str(info.value)
+
+
+@pytest.mark.parametrize("token", ["ab\ncd", "ab cd"])
+def test_unsendable_principal_token_is_refused(token: str) -> None:
+    from data_olympus.config import check_auth_required
+    with pytest.raises(ValueError, match="KB_AUTH_PRINCIPALS"):
+        check_auth_required("", [{"name": "a", "token": token}])
+
+
+def test_principal_token_with_trailing_newline_is_usable() -> None:
+    # The registry strips principal tokens, so the stripped value is sendable.
+    from data_olympus.config import check_auth_required
+    check_auth_required("", [{"name": "a", "token": "abc\n"}])
+
+
+def test_operator_token_with_trailing_newline_beside_principal_is_refused() -> None:
+    from data_olympus.config import check_auth_required
+    with pytest.raises(ValueError, match="KB_AUTH_TOKEN"):
+        check_auth_required("abc\n", [{"name": "a", "token": "good"}])

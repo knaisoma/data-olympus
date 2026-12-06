@@ -500,17 +500,31 @@ def _load_secret_scan_extra_patterns(raw: str) -> tuple[str, ...]:
     return tuple(str(e) for e in entries)
 
 
+def _is_sendable_token(token: str) -> bool:
+    """True if every character is printable ASCII and not a space, so a client
+    can send the token exactly in an Authorization header."""
+    return all("!" <= ch <= "~" for ch in token)
+
+
 def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) -> None:
     """Raise ValueError unless a usable principal is configured (KB_AUTH_REQUIRED).
 
     A usable principal is a non-blank string token or a principal entry with a
-    non-blank string token. A blank token alongside a usable principal is
-    allowed (build_app then drops it). A token that is not a string is
+    non-blank string token made only of printable ASCII characters without
+    spaces (anything else cannot be sent in a header and is refused). A blank token alongside a
+    usable principal is allowed (build_app then drops it). A token that is not a string is
     refused, never coerced. Names the settings only; never prints a value.
     """
     if not isinstance(auth_token, str):
         raise ValueError("KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN is not a string")
-    usable = bool(auth_token.strip())
+    usable = False
+    if auth_token.strip():
+        if not _is_sendable_token(auth_token):
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN contains whitespace "
+                "or characters that cannot be sent in an Authorization header"
+            )
+        usable = True
     for number, spec in enumerate(auth_principals, start=1):
         token = spec.get("token") if isinstance(spec, dict) else None
         if not isinstance(token, str):
@@ -519,6 +533,13 @@ def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) 
                 f"{number} has no string 'token'"
             )
         if token.strip():
+            # The registry strips principal tokens before comparing them.
+            if not _is_sendable_token(token.strip()):
+                raise ValueError(
+                    "KB_AUTH_REQUIRED is set but KB_AUTH_PRINCIPALS entry "
+                    f"{number} has a token with whitespace or characters that "
+                    "cannot be sent in an Authorization header"
+                )
             usable = True
     if usable:
         return
