@@ -1583,6 +1583,27 @@ capability model, enforced on **both** the REST routes and the MCP write tools:
   applies, the entry number. The error never repeats the value. This holds
   whether or not `KB_AUTH_TOKEN` is also set.
 
+Set `KB_AUTH_REQUIRED=true` to make authentication a startup requirement. The
+server then refuses to start unless a usable principal is configured, so a
+blank, whitespace-only or mis-templated `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`
+(an empty secret, a missing environment variable) cannot silently turn
+authentication off. The error names the setting and never prints a value. A
+token must be made only of printable ASCII characters with no spaces, tabs or
+newlines (a trailing newline from a secret file is refused), because anything
+else cannot be sent in an `Authorization` header. The flag accepts the same
+values as `KB_READ_ONLY` (`1`, `true`, `yes`, `on` enable it; `0`, `false`,
+`no`, `off` disable it). A blank or unset value also leaves it off, and any
+other value fails startup. Unset keeps the default behavior.
+A blank `KB_AUTH_TOKEN` does not stop startup when `KB_AUTH_PRINCIPALS` supplies a
+usable principal. The check also runs when the app is built directly from a
+`Config` or from `build_app(auth_required=True)`.
+
+`GET /api/v1/health` and the `kb_health` tool report `auth_required` (whether
+`KB_AUTH_REQUIRED` is enabled, so `false` when it is unset, blank or false) and `auth_configured` (whether at least one
+principal is registered). Both are shown when auth is not configured or the
+caller sends a valid token, and are omitted for a caller without one. A probe
+can assert `auth_configured` without sending a write.
+
 When auth is configured, write, enforcement, and observability routes require a
 capable principal; read routes (`search`/`get`/`list`/`outline`/`health`) stay
 open. When it is unset (the default) every caller is fully trusted, which is only
