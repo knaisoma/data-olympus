@@ -27,6 +27,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Bootstrap attribution: a committed bootstrap's commit carries `KB-Principal: <name>` and its audit event records the authenticated principal, like the propose, resolve, and auto-commit paths. The bootstrap went through `commit_multifile_in_worktree`, which did not take the principal at all, so a bootstrap was the one write path whose commit was attributable only to the caller's self-claimed identity (issue #536).
 * Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` when there is no `action_path` or the tool is not a known file-write tool (missing or unrecognized tool names keep the command net). A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
 * The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).
 * REST: the propose and resolve status maps now fail closed. An unrecognised `rejected_*` status answers 400 on both routes instead of falling through to 200 on resolve, so a refusal added without a mapping can never read as applied.
