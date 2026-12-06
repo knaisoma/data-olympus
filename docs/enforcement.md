@@ -31,9 +31,12 @@ cleared.
 governed. Which explicit consults clear a governed action depends on
 `KB_GATE_CLEARANCE`, described in the next section.
 
-Command fragments such as `pip install` count only for actions with no file path
-(Bash, OpenCode `patch`). A `Write` or `Edit` is classified by its path, so a
-document that quotes an install command is not governed for that reason.
+Command fragments such as `pip install` count for actions with no file path
+(Bash, OpenCode `patch`) and for any action whose tool is not a known file-write
+tool (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `write_file`, `replace`),
+including a request with no tool name. A known file-write tool is classified by
+its path, so a document that quotes an install command is not governed for that
+reason.
 
 ## Clearance is bound to the consulted intent (issue #296)
 
