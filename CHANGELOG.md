@@ -59,6 +59,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * Dependencies: the locked `opentelemetry-api` moves from 1.45.1 to 1.45.2, which clears the published advisory on 1.45.1 (GHSA-mf5v-w3w3-f6cg, a denial of service through quadratic-time `traceparent` parsing, fixed in 1.45.2). opentelemetry-api is pulled in through `fastmcp`; data-olympus does not call it directly, so no application code changes. Only the `opentelemetry-api` stanza of `uv.lock` and this entry change.
 
+* Dependencies: the locked `filelock` moves from 4.2.1 to 4.3.3, which clears the 30 advisories published in the November 2026 wave on every version below 4.2.12 (four moderate: among them GHSA-22wc-j8c9-7gxg, where `ReadWriteLock` can overwrite victim-owned files through a directory swap, and GHSA-jcf5-mpj4-xfg8, where it can remove unrelated empty directories; the rest low: lock-holder overlaps, acquisition stalls past timeout, and recovery races on Unix and Windows). filelock is pulled in through `torch` and `huggingface-hub`, never called directly by the server. Lock paths on the served surface go through those packages' internal caches (huggingface hub downloads), so a co-tenant that creates a hostile lock tree is a plausible attacker on a shared host; the fix is direct. Only the `filelock` stanza of `uv.lock` and this entry change.
+
 * Release workflows: `pypa/gh-action-pypi-publish` moves from 1.14.2 to 1.14.3 in `promote-release.yml` and `rc-publish-stage.yml` (pinned by commit `7245906fb61fa33a13554f9d5fb856fe61758086`, the v1.14.3 tag). The release includes the fix for GHSA-5xjx-3w67-w9x9.
 
 ### Changed
