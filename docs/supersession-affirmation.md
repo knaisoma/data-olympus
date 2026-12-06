@@ -18,14 +18,21 @@ a person or process affirmed this particular retirement.
 
 Position: yes, as the default, for a corpus with one write path. Reasons:
 
-- In one repository, a `supersedes` line on the successor is a reviewed change.
-  The pull request that adds it is the attributed affirmation, and `git blame`
-  names the author and reviewer. A second recorded act would repeat what review
-  already records.
+- In a git-native corpus, a `supersedes` line on the successor is a recorded
+  change. Git history names who committed it and when, and where the repository
+  enforces review (branch protection, required approvals) the pull request also
+  records who approved it. Git does not guarantee any of that: `git blame` names
+  the commit author, not the reviewer, and a direct push, a squash or a rewritten
+  history can leave no review trace. So the history is evidence of who made the
+  edit, not an attributed affirmation of the retirement, and this position does
+  not rely on it being one. What it relies on is that the edit is visible and
+  reversible after the fact.
 - The failure the rule exists to close is the forgotten status flip: A replaces
   B, and nobody edits B. Requiring a second write on B reopens that gap. B would
   stay in force beside its own successor, which is the worse failure for an
-  enforcement product, because `kb_consult` would return both.
+  enforcement product, because `kb_consult` would return both. (A mandatory
+  field on the edge would not close this gap either: it adds a second thing the
+  author can forget, and the edge author is the one who fills it in.)
 - Safe direction: the guard only ever removes documents from `in_force=true`
   results. A wrong or forged retirement hides a rule, which is visible through
   `kb_get`, `superseded_by` and the `graph_excluded_docs` health counter. It never
@@ -47,8 +54,8 @@ cost an existing corpus.
 |---|---|---|---|
 | Attributed status change on the target (`status: deprecated` or `superseded`) | Not covered: the edge alone no longer excludes | Strong: the incumbent's own write governance decides, so another team's successor records lineage but cannot retire | Every edge-only retirement stops excluding until the target is edited |
 | Entry in a log (an append-only retirement log) | Not covered unless the log is also written | Weak: a new file with its own owner, and logs from two projects need merging | New file format, lint rules, write-gate rules |
-| Field on the edge (reason, `decided_by`, `decided_at`) | Not covered unless the field is mandatory, which breaks every existing edge | Weak: the field sits on the successor, so its author asserts their own affirmation | Needs per-edge metadata, which SPEC.md section 4.2 defers until the upstream OKF relationship discussion settles |
-| Scoped eligibility (the alternative raised in the issue discussion): only a successor in the same tier, path prefix or owner may exclude | Covered: a same-owner successor excludes with one write | Strong: a foreign successor is recorded as lineage but does not exclude | None for single-owner corpora, since every edge is already same-scope |
+| Field on the edge (reason, `decided_by`, `decided_at`) | Not covered: optional means unaffirmed edges still exist, and mandatory means a forgotten field stops the exclusion, which recreates the gap | Weak: the field sits on the successor, so its author asserts their own affirmation | Needs per-edge metadata, which SPEC.md section 4.2 defers until the upstream OKF relationship discussion settles |
+| Scoped eligibility (the alternative raised in the issue discussion): only a successor in the same tier, path prefix or owner may exclude | Covered: a same-owner successor excludes with one write | Strong: a foreign successor is recorded as lineage but does not exclude | Depends on scope data: `owner` is optional and unchecked today (SPEC.md section 4.2), so a corpus that leaves it blank has no scope to compare. Needs a rule for missing owners (treat as same scope) and a lint pass first |
 
 Position: if a change is made, prefer scoped eligibility over an affirmation. It
 is the only option that keeps the forgotten-flip case working and still answers
@@ -81,16 +88,24 @@ is right, because the retirement was never authorized.
 ## Compatibility effect on existing corpora
 
 - Recommended today (no change): none.
-- Requiring an affirmation (status change, log or edge field): breaking. Every
-  existing edge-only retirement would start returning the target in
-  `in_force=true` results and in `kb_consult`. The `graph_excluded_docs` counter
-  would drop to zero on upgrade, and the example bundle's STD-U-003 case (excluded
-  through the graph) would change. It would need a format version bump, a
-  migration lint that lists edge-only retirements, and a deprecation period.
-- Scoped eligibility: no change for a corpus where every successor has the same
-  owner (the common case). Only documents that name another owner's document in
-  `supersedes` change behavior, and `kb lint` can list them before the rule is
-  switched on. It should ship opt-in, off by default, for one release.
+- Requiring an affirmation (status change, log or edge field): breaking for
+  every edge-only retirement, meaning a target whose own `status` is still in
+  force and which is excluded only because an in-force document supersedes it.
+  Those targets would start returning in `in_force=true` results and in
+  `kb_consult`, and the `graph_excluded_docs` counter would fall by the number of
+  such targets (it reaches zero only for a corpus made up entirely of edge-only
+  retirements). Targets that already carry their own retired status are
+  unaffected: the example bundle's STD-U-003 has `status: superseded`, so it
+  stays excluded by its own status even without the graph rule. A change would
+  need a format version bump, a migration lint that lists edge-only retirements,
+  and a deprecation period.
+- Scoped eligibility: no change when scoping is off. When on, the effect depends
+  on the scope data. A corpus where every document has the same `owner`, or where
+  `owner` is blank on both sides and blank is treated as same scope, sees no
+  change. A corpus with mixed or partly filled owners could see edges stop
+  excluding, and `owner` is optional and unchecked today, so a lint pass must
+  list the affected edges before the rule is switched on. It should ship opt-in,
+  off by default, for one release.
 
 ## Invariants any change must keep
 
@@ -102,13 +117,13 @@ Each has a test that checks it today, or a test the change must add.
 | 2 | The forgotten-flip case still excludes with a single write (same owner) | `test_forgotten_flip_excluded_from_in_force` |
 | 3 | Exclusion applies only under `in_force=true`; default search still returns the target | `test_forgotten_flip_present_in_default_search` |
 | 4 | `kb_consult` never returns an excluded document | `test_kb_consult_never_returns_graph_excluded_doc` |
-| 5 | `kb_get` always resolves a retired document and reports `superseded_by` as own claim plus reverse edge | `test_kb_get_surfaces_computed_superseded_by_from_reverse_edge` |
+| 5 | `kb_get` always resolves a retired document and reports `superseded_by` as the union of own claim and reverse edge, without duplicates | Partial today: `test_kb_get_surfaces_computed_superseded_by_from_reverse_edge` covers a reverse edge alone, and `test_example_bundle_std_u_003_excluded_via_status_and_graph` covers an own claim that matches the reverse edge (one entry). New tests required for an own claim alone and for an own claim naming a different document than the reverse edge |
 | 6 | A dangling edge excludes nothing and does not crash | `test_dangling_edge_excludes_nothing_and_does_not_crash` |
 | 7 | The health counter and the retrieval filter use one definition | `test_graph_excluded_ids_matches_counter`, `test_graph_excluded_count_tracks_date_not_build_time` |
 | 8 | Validity windows are evaluated per query, including the boundary day | `test_boundary_day_source_still_excludes_target` |
 | 9 | Compact responses are unchanged for documents with no supersession | `test_compact_hit_omits_superseded_by_when_absent`, `test_kb_get_omits_superseded_by_contradicts_contradicted_by_when_absent` |
 | 10 | A cross-owner successor (if scoping is adopted) records lineage in `superseded_by` but does not exclude, and a same-owner successor still excludes | New test required with the change; none exists today |
-| 11 | With scoping off, behavior is identical to today on the example bundle | `test_example_bundle_std_u_003_excluded_via_status_and_graph` must pass unchanged |
+| 11 | With scoping off, behavior is identical to today | Partial today: `test_example_bundle_std_u_003_excluded_via_status_and_graph` must pass unchanged, but STD-U-003 is also excluded by its own status, so it cannot show the graph rule alone. New test required: with scoping off, a foreign-owner successor still excludes an edge-only target (the forgotten-flip fixture with differing `owner` values) |
 
 ## Related reports
 
