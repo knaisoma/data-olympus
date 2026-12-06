@@ -541,6 +541,13 @@ def build_app(
             src.auth_token if src else auth_token,
             src.auth_principals if src else (auth_principals or []),
         )
+    if auth_required or (loaded_config is not None and loaded_config.auth_required):
+        # Required mode: a blank token must not become a registered credential.
+        if loaded_config is not None:
+            if loaded_config.auth_token and not loaded_config.auth_token.strip():
+                loaded_config = dataclasses.replace(loaded_config, auth_token="")
+        elif not auth_token.strip():
+            auth_token = ""
     config_kwargs: dict[str, object] = dict(
         kb_main_path=kb_main_path,
         kb_index_path=kb_index_path,

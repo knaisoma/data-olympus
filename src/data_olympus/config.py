@@ -413,7 +413,9 @@ _STRICT_BOOL_TRUE = ("1", "true", "yes", "on")
 _STRICT_BOOL_FALSE = ("0", "false", "no", "off")
 
 
-def _env_bool_strict(name: str, default: bool = False) -> bool:
+def _env_bool_strict(
+    name: str, default: bool = False, *, show_value: bool = True
+) -> bool:
     """Parse a boolean setting that must not misread a typo (issues #314, #315).
 
     True for 1/true/yes/on, False for 0/false/no/off, case-insensitive with
@@ -428,9 +430,10 @@ def _env_bool_strict(name: str, default: bool = False) -> bool:
         return False
     if value in _STRICT_BOOL_TRUE:
         return True
+    shown = f"; got {raw!r}" if show_value else ""
     raise ValueError(
         f"{name} must be one of {', '.join(_STRICT_BOOL_TRUE + _STRICT_BOOL_FALSE)} "
-        f"(case-insensitive), or unset; got {raw!r}"
+        f"(case-insensitive), or unset{shown}"
     )
 
 
@@ -500,13 +503,24 @@ def _load_secret_scan_extra_patterns(raw: str) -> tuple[str, ...]:
 def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) -> None:
     """Raise ValueError unless a usable principal is configured (KB_AUTH_REQUIRED).
 
-    A usable principal is a non-blank token or a principal entry with a
-    non-blank token. A blank token alongside a usable principal is allowed.
-    Names the settings only; never prints a configured value.
+    A usable principal is a non-blank string token or a principal entry with a
+    non-blank string token. A blank token alongside a usable principal is
+    allowed (build_app then drops it). A token that is not a string is
+    refused, never coerced. Names the settings only; never prints a value.
     """
-    if auth_token.strip():
-        return
-    if any(str(spec.get("token", "")).strip() for spec in auth_principals):
+    if not isinstance(auth_token, str):
+        raise ValueError("KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN is not a string")
+    usable = bool(auth_token.strip())
+    for number, spec in enumerate(auth_principals, start=1):
+        token = spec.get("token") if isinstance(spec, dict) else None
+        if not isinstance(token, str):
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but KB_AUTH_PRINCIPALS entry "
+                f"{number} has no string 'token'"
+            )
+        if token.strip():
+            usable = True
+    if usable:
         return
     raise ValueError(
         "KB_AUTH_REQUIRED is set but no usable principal is configured; "
@@ -581,7 +595,7 @@ def load_config() -> Config:
     from data_olympus.principals import parse_principals_env
     # Raises when set but malformed: dropping it could leave auth off.
     auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
-    auth_required = _env_bool_strict("KB_AUTH_REQUIRED")
+    auth_required = _env_bool_strict("KB_AUTH_REQUIRED", show_value=False)
     if auth_required:
         check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))

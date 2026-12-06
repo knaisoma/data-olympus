@@ -137,6 +137,15 @@ class HealthResponse(BaseModel):
             update={"auth_required": required, "auth_configured": configured}
         )
 
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """Full dump. The auth posture is omitted (not null) for a caller that
+        may not see it, so the documented shape holds in verbose mode too."""
+        out = super().model_dump(**kwargs)
+        for key in ("auth_required", "auth_configured"):
+            if key in out and out[key] is None:
+                del out[key]
+        return out
+
     # Health fields always present in compact mode even when falsy, because a
     # consumer branches on them (bin/kb and the REST 503 path read ``degraded``;
     # a monitor reads the core snapshot). Everything else is a diagnostic that
