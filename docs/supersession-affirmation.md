@@ -70,6 +70,20 @@ prefix or tier, because tier and path say where a document sits, not who may
 retire it. Defining that field is a format decision (SPEC.md versioning) and is
 not made here.
 
+Matching `owner` values are only as strong as the control over who may write
+them. Today `owner` is free text that any author of a document can set, so a
+foreign successor could copy the incumbent's `owner` and pass the check. Scoped
+eligibility is therefore a guard against mistakes and accidental cross-team
+retirement, not against a hostile author, unless the change also says how
+`owner` is controlled. Options for that, to be chosen with the format decision:
+a corpus-level owner registry (a reviewed file listing valid owner values and
+the paths each may write), a path-ownership rule such as CODEOWNERS that the
+write gate checks against `owner`, or a lint error when a document's `owner`
+disagrees with the owner of its path. Without one of these, the position does
+not claim that scoping gives cross-project authority, and the status change on
+the target stays the only route that rests on the incumbent's own write
+governance. Invariant 12 below covers this.
+
 ## Question 3: eligible but unaffirmed edge, excluded or annotated?
 
 Position: keep excluding. An enforcement surface must fail toward not presenting
@@ -92,11 +106,19 @@ is right, because the retirement was never authorized.
   every edge-only retirement, meaning a target whose own `status` is still in
   force and which is excluded only because an in-force document supersedes it.
   Those targets would start returning in `in_force=true` results and in
-  `kb_consult`, and the `graph_excluded_docs` counter would fall by the number of
-  such targets (it reaches zero only for a corpus made up entirely of edge-only
-  retirements). Targets that already carry their own retired status are
-  unaffected: the example bundle's STD-U-003 has `status: superseded`, so it
-  stays excluded by its own status even without the graph rule. A change would
+  `kb_consult`. The `graph_excluded_docs` counter does not track that number
+  directly: today it counts every distinct target of a `supersedes` edge from an
+  in-force source, whatever the target's own status (`graph_excluded_ids_sql`
+  does not look at the target's status), so it also counts targets that are
+  already retired by their own status, such as the example bundle's STD-U-003
+  (`status: superseded`). Its new value depends on how the change redefines the
+  rule. If the counter keeps its current definition it would not move at all and
+  would stop matching what retrieval excludes, so the change must redefine the
+  counter and the filter together (invariant 7). If it counts only targets that
+  are really excluded, it falls by the number of edge-only retirements, and it
+  reaches zero only when no edge-only retirement remains and no affirmed edge
+  targets a document still in force. Targets that already carry their own
+  retired status stay excluded by that status even without the graph rule. A change would
   need a format version bump, a migration lint that lists edge-only retirements,
   and a deprecation period.
 - Scoped eligibility: no change when scoping is off. When on, the effect depends
@@ -124,6 +146,7 @@ Each has a test that checks it today, or a test the change must add.
 | 9 | Compact responses are unchanged for documents with no supersession | `test_compact_hit_omits_superseded_by_when_absent`, `test_kb_get_omits_superseded_by_contradicts_contradicted_by_when_absent` |
 | 10 | A cross-owner successor (if scoping is adopted) records lineage in `superseded_by` but does not exclude, and a same-owner successor still excludes | New test required with the change; none exists today |
 | 11 | With scoping off, behavior is identical to today | Partial today: `test_example_bundle_std_u_003_excluded_via_status_and_graph` must pass unchanged, but STD-U-003 is also excluded by its own status, so it cannot show the graph rule alone. New test required: with scoping off, a foreign-owner successor still excludes an edge-only target (the forgotten-flip fixture with differing `owner` values) |
+| 12 | A document cannot gain exclusion authority by copying another document's `owner`, if scoping is adopted | New test required with the change: a document whose `owner` disagrees with the registry or path owner is rejected by lint or does not exclude; none exists today |
 
 ## Related reports
 
