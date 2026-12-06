@@ -79,3 +79,9 @@ def test_write_and_edit_to_governed_path_still_require_consult() -> None:
     for tool in ("Write", "Edit"):
         resp = _gate(tool, "/p/pyproject.toml", "pip install x")
         assert resp.verdict == "consult_required"
+
+
+def test_bash_install_with_ungoverned_affected_path_still_requires_consult() -> None:
+    for tool in ("Bash", "bash", "patch"):
+        resp = _gate(tool, "/p/docs/install.md", "pip install data-olympus")
+        assert resp.verdict == "consult_required", tool

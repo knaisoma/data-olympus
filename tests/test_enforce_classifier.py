@@ -57,3 +57,14 @@ def test_write_to_governed_path_is_still_governed_with_install_content() -> None
     assert r.is_governed_decision is True
     assert any(s.startswith("path:") for s in r.signals)
     assert "command:pip install" not in r.signals
+
+
+def test_command_tool_with_ungoverned_path_keeps_command_signal() -> None:
+    c = IntentClassifier()
+    for tool in ("Bash", "bash", "patch"):
+        r = c.classify(
+            action_path="docs/notes.md", action_diff="pip install x", tool_name=tool,
+        )
+        assert "command:pip install" in r.signals, tool
+    r = c.classify(action_path="docs/notes.md", action_diff="pip install x", tool_name="Write")
+    assert r.is_governed_decision is False

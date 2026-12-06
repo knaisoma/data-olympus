@@ -45,6 +45,12 @@ GOVERNED_COMMAND_PATTERNS: tuple[str, ...] = (
     "go get", "cargo add", "gem install", "bundle add",
 )
 
+# Tools whose action content is a command that gets executed (lowercase). For
+# these the command net applies even when an affected path is also sent.
+COMMAND_TOOLS: frozenset[str] = frozenset({
+    "bash", "shell", "run_shell_command", "local_shell", "patch", "apply_patch",
+})
+
 # Gate clearance modes (KB_GATE_CLEARANCE, issue #296). "intent": a governed
 # action is allowed only when every one of its signals is covered by a fresh
 # explicit consult's coverage set. "pair": the pre-#296 rule, any fresh explicit
@@ -141,6 +147,7 @@ class IntentClassifier:
         intent: str = "",
         action_path: str | None = None,
         action_diff: str = "",
+        tool_name: str = "",
     ) -> ClassifyResult:
         # Free-text keyword signals always scan `intent` (a short, deliberate
         # statement of what the agent is about to do - kb_consult's argument -
@@ -158,13 +165,14 @@ class IntentClassifier:
         # the only governed-decision signal for those two tool shapes. Command
         # patterns follow the same rule for the same reason: a README quoting
         # `pip install` is a write to an ungoverned file, not an install.
-        # No supported tool sends a path together with content it executes:
-        # Claude Code's file_path (Write/Edit/MultiEdit) and OpenCode's
-        # filePath/path (edit/write/multiedit) are only ever written, while
-        # Bash (command) and OpenCode patch (patch text) send no path.
+        # The one exception is a tool whose content is executed (COMMAND_TOOLS,
+        # e.g. Bash): the kb_gate_check REST and MCP interfaces accept a path
+        # together with the tool name, so a command tool keeps the command net
+        # even when a path is attached, or a caller could dodge the gate by
+        # adding an ungoverned path to an install command.
         text = intent.lower() if action_path else f"{intent} {action_diff}".lower()
         signals = self._keyword_signals(text)
-        if not action_path:
+        if not action_path or tool_name.strip().lower() in COMMAND_TOOLS:
             signals += self._command_signals(action_diff)
         if action_path:
             path_signal = self._path_signal(action_path)
