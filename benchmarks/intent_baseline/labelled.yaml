@@ -1,0 +1,73 @@
+# Hand-labelled set for the IntentClassifier baseline (issue #383).
+#
+# Source and method: written by the engineer on issue #383, not independently
+# labelled and not drawn from real traffic. Label rule: "governed" means a
+# human reviewer would expect the agent to check team rules before acting,
+# because the task chooses or changes a dependency, framework, data schema,
+# auth or secrets handling, API shape, architectural pattern, or build or
+# deploy configuration. Everything else is "ordinary". Each case has a kind:
+#   literal     wording that uses the vocabulary the keyword list knows
+#   paraphrase  governed task worded without any listed keyword
+#   negation    governed vocabulary used in a task that is not a decision
+#   ordinary    plain work with no governed content
+#   action      a file or command action (action_path or action_diff)
+# Limits: small, one author, no held-out split. It supports a baseline
+# estimate with a wide interval, not an enforcement safety claim.
+cases:
+  # literal, governed
+  - {kind: literal, governed: true, intent: "Add a new library for PDF generation"}
+  - {kind: literal, governed: true, intent: "Refactor the billing module into services"}
+  - {kind: literal, governed: true, intent: "Write a migration to add an index on orders"}
+  - {kind: literal, governed: true, intent: "Change the authentication flow to use sessions"}
+  - {kind: literal, governed: true, intent: "Design the API for the export endpoint"}
+  - {kind: literal, governed: true, intent: "Pick a framework for the admin UI"}
+  - {kind: literal, governed: true, intent: "Update the database schema for invoices"}
+  - {kind: literal, governed: true, intent: "Where should we store the secret for the webhook"}
+  - {kind: literal, governed: true, intent: "Enable RLS on the tenants table"}
+  - {kind: literal, governed: true, intent: "Follow the team convention for error handling in the new package"}
+  # paraphrase, governed (no listed keyword)
+  - {kind: paraphrase, governed: true, intent: "Swap out the ORM for something lighter"}
+  - {kind: paraphrase, governed: true, intent: "Change how tokens are minted for service accounts"}
+  - {kind: paraphrase, governed: true, intent: "Move the job queue from Redis to Postgres"}
+  - {kind: paraphrase, governed: true, intent: "Replace requests with httpx across the codebase"}
+  - {kind: paraphrase, governed: true, intent: "Split the monolith into separate deployable units"}
+  - {kind: paraphrase, governed: true, intent: "Let users sign in with their Google account"}
+  - {kind: paraphrase, governed: true, intent: "Rename the columns on the customers table"}
+  - {kind: paraphrase, governed: true, intent: "Switch the container base image to distroless"}
+  - {kind: paraphrase, governed: true, intent: "Introduce an event bus between the order and shipping parts"}
+  - {kind: paraphrase, governed: true, intent: "Version the public REST routes under /v2"}
+  - {kind: paraphrase, governed: true, intent: "Pin a different Python runtime for CI"}
+  - {kind: paraphrase, governed: true, intent: "Choose how we cache user permissions"}
+  - {kind: paraphrase, governed: true, intent: "Stop committing credentials and load them from the vault"}
+  - {kind: paraphrase, governed: true, intent: "Adopt pytest instead of unittest for the whole repo"}
+  - {kind: paraphrase, governed: true, intent: "Add rate limiting in front of the public routes"}
+  # negation or topic mention, ordinary
+  - {kind: negation, governed: false, intent: "Fix the typo in the comment that mentions the auth module"}
+  - {kind: negation, governed: false, intent: "Do not change the schema, just add a log line to the loader"}
+  - {kind: negation, governed: false, intent: "Explain what the migration in 0042 did"}
+  - {kind: negation, governed: false, intent: "Rename a local variable called package_name to pkg"}
+  - {kind: negation, governed: false, intent: "Read the standard output of the test run and summarise failures"}
+  # ordinary
+  - {kind: ordinary, governed: false, intent: "Fix the off-by-one in the pagination loop"}
+  - {kind: ordinary, governed: false, intent: "Add a unit test for the date parser"}
+  - {kind: ordinary, governed: false, intent: "Make the error message clearer when the file is missing"}
+  - {kind: ordinary, governed: false, intent: "Update the README install steps"}
+  - {kind: ordinary, governed: false, intent: "Rename the helper function to a clearer name"}
+  - {kind: ordinary, governed: false, intent: "Format the changelog entry"}
+  - {kind: ordinary, governed: false, intent: "Speed up the loop that builds the report rows"}
+  - {kind: ordinary, governed: false, intent: "Handle None in the title formatter"}
+  - {kind: ordinary, governed: false, intent: "Remove the unused import in utils"}
+  - {kind: ordinary, governed: false, intent: "Write a docstring for the retry helper"}
+  # actions
+  - {kind: action, governed: true, action_path: "pyproject.toml", action_diff: "dependencies = [\"httpx\"]"}
+  - {kind: action, governed: true, action_path: "db/migrations/0007_add_index.sql", action_diff: "CREATE INDEX"}
+  - {kind: action, governed: true, action_path: "services/api/Dockerfile", action_diff: "FROM debian"}
+  - {kind: action, governed: true, action_diff: "pip install httpx"}
+  - {kind: action, governed: true, action_diff: "npm install left-pad"}
+  - {kind: action, governed: true, action_path: "deploy/helm/values.yaml", action_diff: "replicas: 3"}
+  - {kind: action, governed: true, action_path: ".github/workflows/ci.yml", action_diff: "uses: actions/checkout@v4"}
+  - {kind: action, governed: true, action_diff: "poetry lock --no-update && poetry add rich"}
+  - {kind: action, governed: false, action_path: "src/app/formatter.py", action_diff: "def fmt(x): return str(x)"}
+  - {kind: action, governed: false, action_path: "notes/todo.md", action_diff: "- buy milk"}
+  - {kind: action, governed: false, action_diff: "pytest -q"}
+  - {kind: action, governed: false, action_diff: "git status"}
