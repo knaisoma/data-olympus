@@ -45,6 +45,12 @@ GOVERNED_COMMAND_PATTERNS: tuple[str, ...] = (
     "go get", "cargo add", "gem install", "bundle add",
 )
 
+# Tools (lowercase) that write file content and nothing else. Their content is
+# data, not a command, so the path decides whether the action is governed.
+FILE_WRITE_TOOLS: frozenset[str] = frozenset({
+    "write", "edit", "multiedit", "notebookedit", "write_file", "replace",
+})
+
 # Gate clearance modes (KB_GATE_CLEARANCE, issue #296). "intent": a governed
 # action is allowed only when every one of its signals is covered by a fresh
 # explicit consult's coverage set. "pair": the pre-#296 rule, any fresh explicit
@@ -141,6 +147,7 @@ class IntentClassifier:
         intent: str = "",
         action_path: str | None = None,
         action_diff: str = "",
+        tool_name: str | None = None,
     ) -> ClassifyResult:
         # Free-text keyword signals always scan `intent` (a short, deliberate
         # statement of what the agent is about to do - kb_consult's argument -
@@ -155,9 +162,23 @@ class IntentClassifier:
         # commands and OpenCode's `patch` tool carry no action_path at all
         # (their action_diff IS the only content available), so the free-text
         # net still applies there - dropping it entirely would silently lose
-        # the only governed-decision signal for those two tool shapes.
+        # the only governed-decision signal for those two tool shapes. Command
+        # patterns follow the same rule for the same reason: a README quoting
+        # `pip install` is a write to an ungoverned file, not an install.
+        # The path only wins when the tool is known to write files: the gate
+        # (kb_gate_check over REST or MCP) accepts a path together with any
+        # tool name, so a missing or unrecognized name (anything outside
+        # FILE_WRITE_TOOLS, including "") may be a command and keeps the
+        # command net, or a caller could dodge the gate by adding an
+        # ungoverned path to an install command. `tool_name=None` means the
+        # caller names no tool (report, tests) and the path rule applies.
+        file_write = action_path and (
+            tool_name is None or tool_name.strip().lower() in FILE_WRITE_TOOLS
+        )
         text = intent.lower() if action_path else f"{intent} {action_diff}".lower()
-        signals = self._keyword_signals(text) + self._command_signals(action_diff)
+        signals = self._keyword_signals(text)
+        if not file_write:
+            signals += self._command_signals(action_diff)
         if action_path:
             path_signal = self._path_signal(action_path)
             if path_signal is not None:
