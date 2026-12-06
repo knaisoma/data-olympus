@@ -226,7 +226,7 @@ def kb_gate_check_fn(
     ledger: ConsultationLedger,
     workspace: str,
     session_id: str,
-    tool_name: str,  # noqa: ARG001  part of the gate-check contract; reserved for richer policy
+    tool_name: str,
     action_path: str | None,
     action_diff: str,
     now: float,
@@ -242,7 +242,9 @@ def kb_gate_check_fn(
     through the family mapping in ``enforce_policy``; a denial names the
     uncovered signals and suggests one intent that covers them all. Under
     ``"pair"`` any fresh explicit consult clears, the pre-#296 rule."""
-    result = classifier.classify(action_path=action_path, action_diff=action_diff)
+    result = classifier.classify(
+        action_path=action_path, action_diff=action_diff, tool_name=tool_name,
+    )
     if not result.is_governed_decision:
         return GateCheckResponse(
             verdict="allow", reason="action not governed",
