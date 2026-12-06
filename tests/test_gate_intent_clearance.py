@@ -167,15 +167,16 @@ def test_install_with_a_migration_keyword_needs_both_and_the_suggestion_clears()
 
 def test_suggested_intent_alone_clears_every_uncovered_signal() -> None:
     """The denial suggests ONE intent covering all uncovered signals at once."""
+    diff = "pip install django-migration"
     first = ConsultationLedger()
-    resp = _gate(first, path="java/pom.xml", diff="run pip install x")
+    resp = _gate(first, diff=diff)
     assert resp.verdict == "consult_required"
-    assert "path:*/pom.xml" in resp.reason
+    assert "keyword:migration" in resp.reason
     assert "command:pip install" in resp.reason
 
     fresh = ConsultationLedger()
     _consult(fresh, _suggested_intent(resp.reason))
-    assert _gate(fresh, path="java/pom.xml", diff="run pip install x").verdict == "allow"
+    assert _gate(fresh, diff=diff).verdict == "allow"
 
 
 # --- check 4: several fresh consults combine ---------------------------------
