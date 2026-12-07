@@ -822,3 +822,102 @@ def test_bootstrap_rejects_intra_bundle_duplicate_id(tmp_path, monkeypatch) -> N
     assert resp.status == "rejected_invalid_document"
     assert pq.size() == 0
     assert pen.locks_held() == 0
+
+
+# ---- issue #536: bootstrap attributes its audit event and commit ----
+
+
+def _bootstrap_principal_pieces(tmp_path, monkeypatch):
+    from data_olympus.audit_log import AuditLog
+    for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.com",
+                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.com"}.items():
+        monkeypatch.setenv(k, v)
+    # The tests are about attribution, not governance; the status: active files
+    # would otherwise trip the issue #112 governed-lane clamp and demote.
+    monkeypatch.setenv("KB_GOVERNED_LANE_PROTECTION", "off")
+    idx = MagicMock()
+    idx.list_by_prefix.return_value = []
+    idx.list_with_remote_url.return_value = []
+    idx.id_to_path_map.return_value = {}
+    reg, pq, pen, rl, bl = _real_bootstrap_pieces(tmp_path)
+    audit = AuditLog(log_path=str(tmp_path / "audit.log"), hmac_key="")
+    files = [
+        {"target_path": "projects/p/README.md",
+         "postimage": "---\nid: projects-p-README\ntype: project\nstatus: active\n"
+                      "tier: T3\n---\n# P\n"},
+    ]
+    return idx, reg, pq, pen, rl, bl, audit, files
+
+
+def test_committed_bootstrap_records_principal(tmp_path, monkeypatch) -> None:
+    """A committed bootstrap's audit event records the authenticated principal
+    and its commit carries the KB-Principal trailer (issue #536), like the
+    propose/resolve/auto-commit paths."""
+    idx, reg, pq, pen, rl, bl, audit, files = _bootstrap_principal_pieces(
+        tmp_path, monkeypatch)
+    resp = kb_bootstrap_project_fn(
+        idx=idx, workspace="p", component=None,
+        workspace_remote_url=None, component_remote_url=None,
+        files=files, source_session="s", agent_identity="claude",
+        confidence=0.95, confidence_threshold=0.85,
+        worktrees=reg, push_queue=pq, pending=pen, rate_limiter=rl, blocklist=bl,
+        audit_log=audit, proposer_principal="agent-x",
+    )
+    assert resp.status == "committed"
+    event = next(e for e in audit.iter_filtered() if e["event_type"] == "bootstrap")
+    assert event["principal"] == "agent-x"
+    wt = reg.get_or_create(source_session="s", agent_identity="claude")
+    msg = subprocess.run(
+        ["git", "-C", wt.path, "log", "-1", "--format=%B", resp.commit_sha],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert "KB-Principal: agent-x" in msg
+    assert "KB-Agent-Identity: claude" in msg
+
+
+def test_committed_bootstrap_without_principal_keeps_shape(
+    tmp_path, monkeypatch,
+) -> None:
+    """With no authenticated principal the bootstrap commit carries no
+    KB-Principal trailer (the trailer is omitted, not empty) and the audit
+    event keeps its pre-#536 shape."""
+    idx, reg, pq, pen, rl, bl, audit, files = _bootstrap_principal_pieces(
+        tmp_path, monkeypatch)
+    resp = kb_bootstrap_project_fn(
+        idx=idx, workspace="p", component=None,
+        workspace_remote_url=None, component_remote_url=None,
+        files=files, source_session="s", agent_identity="claude",
+        confidence=0.95, confidence_threshold=0.85,
+        worktrees=reg, push_queue=pq, pending=pen, rate_limiter=rl, blocklist=bl,
+        audit_log=audit,
+    )
+    assert resp.status == "committed"
+    event = next(e for e in audit.iter_filtered() if e["event_type"] == "bootstrap")
+    assert "principal" not in event
+    wt = reg.get_or_create(source_session="s", agent_identity="claude")
+    msg = subprocess.run(
+        ["git", "-C", wt.path, "log", "-1", "--format=%B", resp.commit_sha],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert "KB-Principal" not in msg
+
+
+def test_rejected_bootstrap_audit_records_principal(
+    tmp_path, monkeypatch,
+) -> None:
+    """An EARLY rejection (empty bundle) still emits a bootstrap audit event
+    that records the principal (issue #536 acceptance: 'including early
+    rejections')."""
+    idx, reg, pq, pen, rl, bl, audit, _files = _bootstrap_principal_pieces(
+        tmp_path, monkeypatch)
+    resp = kb_bootstrap_project_fn(
+        idx=idx, workspace="p", component=None,
+        workspace_remote_url=None, component_remote_url=None,
+        files=[], source_session="s", agent_identity="claude",
+        confidence=0.95, confidence_threshold=0.85,
+        worktrees=reg, push_queue=pq, pending=pen, rate_limiter=rl, blocklist=bl,
+        audit_log=audit, proposer_principal="agent-x",
+    )
+    assert resp.status == "rejected_empty_bundle"
+    event = next(e for e in audit.iter_filtered() if e["event_type"] == "bootstrap")
+    assert event["principal"] == "agent-x"
