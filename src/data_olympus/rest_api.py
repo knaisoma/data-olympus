@@ -94,6 +94,8 @@ def _build_health(state: ServerState, *, include_path_locks: bool = True) -> Hea
         live_sessions=state.live_session_count(),
         latest_version=state.latest_version,
         update_available=state.update_available,
+        audit_append_failures=(
+            state.audit_log.append_failures if state.audit_log else 0),
     )
 
 
@@ -923,10 +925,64 @@ def register_routes(
             _principal, denied = _authorize(request, registry)
             if denied is not None:
                 return denied
+            against = request.query_params.get("against")
+            if against not in (None, "git"):
+                return JSONResponse(
+                    {"error": "invalid_against",
+                     "detail": "against must be 'git' or omitted"},
+                    status_code=400)
             if state.audit_log is None:
-                return JSONResponse({"ok": True, "first_broken_index": -1})
-            ok, idx = await _offload(state.audit_log.verify)
-            return JSONResponse({"ok": ok, "first_broken_index": idx})
+                body: dict[str, object] = {"ok": True, "first_broken_index": -1}
+                if against == "git":
+                    body["git"] = {"ok": True, "checked": 0, "unchecked": 0,
+                                   "next_offset": None, "skipped_path": 0,
+                                   "missing_commits": [], "mismatches": [],
+                                   "malformed": []}
+                return JSONResponse(body)
+            audit_log = state.audit_log
+            if against != "git":
+                ok, idx = await _offload(audit_log.verify)
+                return JSONResponse({"ok": ok, "first_broken_index": idx})
+            offset, bad = _parse_numeric_qp(request.query_params, "offset", int,
+                                            default=0)
+            if bad is not None:
+                return bad
+            if offset < 0:
+                return JSONResponse(
+                    {"error": "bad_request",
+                     "message": "query param 'offset' must be 0 or more"},
+                    status_code=400)
+            # Take the single verification slot BEFORE any worker or log read,
+            # so concurrent requests cannot pile up on the shared pool.
+            if not audit_log.try_acquire_git_gate():
+                return JSONResponse(
+                    {"error": "verify_busy",
+                     "detail": "another git verification is running"},
+                    status_code=429)
+
+            started: list[bool] = []
+
+            def _both() -> dict[str, object]:
+                started.append(True)
+                # One read of the log feeds both the chain and the git check;
+                # verify_against_git releases the slot.
+                try:
+                    segments = audit_log.snapshot_lines()
+                    ok, idx = audit_log.verify(segments)
+                except BaseException:
+                    audit_log.release_git_gate()
+                    raise
+                return {"ok": ok, "first_broken_index": idx,
+                        "git": audit_log.verify_against_git(
+                            str(state.config.kb_main_path), segments,
+                            offset=offset, gate_held=True)}
+            try:
+                return JSONResponse(await _offload(_both))
+            except BaseException:
+                if not started:
+                    # Cancelled before the worker ran: it will never release.
+                    audit_log.release_git_gate()
+                raise
 
         @app.custom_route("/api/v1/consult", methods=["POST"])
         async def consult(request: Request) -> JSONResponse:

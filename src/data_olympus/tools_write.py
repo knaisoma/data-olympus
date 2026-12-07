@@ -482,6 +482,24 @@ def _classify(target_path: str) -> tuple[str, str]:
     return _classify_by_path(target_path)
 
 
+def _committed_blob(worktree_path: str, sha: str, target_path: str) -> str | None:
+    """The blob id git recorded for ``target_path`` in commit ``sha``, or None.
+
+    Read from the commit itself (not recomputed from the postimage), so the audit
+    event carries what git actually committed (issue #516).
+    """
+    try:
+        return subprocess.check_output(
+            ["git", "-C", worktree_path, "rev-parse", f"{sha}:{target_path}"],
+            text=True, timeout=30, stderr=subprocess.DEVNULL,
+        ).strip() or None
+    except Exception:  # noqa: BLE001 - never fail a commit that already happened
+        # The audit event then records ``blob_sha: null`` and verify reports it.
+        # No path or exception text: both can carry credential-shaped input.
+        _log.warning("could not read blob sha for commit %s", sha[:12])
+        return None
+
+
 def _emit_audit(
     audit_log: AuditLog | None,
     *,
@@ -494,6 +512,7 @@ def _emit_audit(
     confidence: float | None = None,
     pending_id: str | None = None,
     commit_sha: str | None = None,
+    blob_sha: str | None = None,
     reason: str | None = None,
     remote_addr: str | None = None,
     matching_pattern: str | None = None,
@@ -514,29 +533,32 @@ def _emit_audit(
     # is the caller's own claim and is recorded as a label only (issue #517).
     if principal:
         extra["principal"] = principal
-    # audit emission is best-effort; don't fail the write
-    with contextlib.suppress(Exception):
-        audit_log.append({
-            "ts": time.time(),
-            "event_type": event_type,
-            "status": status,
-            "agent_identity": agent_identity,
-            "source_session": source_session,
-            "target_path": target_path,
-            "target_tier": target_tier,
-            "confidence": confidence,
-            "pending_id": pending_id,
-            "commit_sha": commit_sha,
-            "reason": reason,
-            "remote_addr": remote_addr,
-            "matching_pattern": matching_pattern,
-            "secret_scan_override": secret_scan_override,
-            "evidence": evidence,
-            "demotion_reason": demotion_reason,
-            "injection_suspect": injection_suspect,
-            "writing_rules": writing_rules,
-            **extra,
-        })
+    # Audit emission is best-effort: it never fails the write, but a failure is
+    # counted (kb_health ``audit_append_failures``) so it is not silent (#516).
+    audit_log.append_best_effort({
+        "ts": time.time(),
+        "event_type": event_type,
+        "status": status,
+        "agent_identity": agent_identity,
+        "source_session": source_session,
+        "target_path": target_path,
+        "target_tier": target_tier,
+        "confidence": confidence,
+        "pending_id": pending_id,
+        "commit_sha": commit_sha,
+        # A committed write always records the key; null marks a failed lookup.
+        **({"blob_sha": blob_sha or None}
+           if blob_sha or (status == "committed" and commit_sha) else {}),
+        "reason": reason,
+        "remote_addr": remote_addr,
+        "matching_pattern": matching_pattern,
+        "secret_scan_override": secret_scan_override,
+        "evidence": evidence,
+        "demotion_reason": demotion_reason,
+        "injection_suspect": injection_suspect,
+        "writing_rules": writing_rules,
+        **extra,
+    })
 
 
 def _rule_audit(findings: list[str] | None, outcome: str) -> str | None:
@@ -739,12 +761,12 @@ def _commit_in_worktree(
     writing_rules: WritingRulesPolicy | None = None,
     writing_rule_sink: list[str] | None = None,
     principal: str = "",
-) -> tuple[str, str, SecretMatch | None]:
+) -> tuple[str, str, SecretMatch | None, str | None]:
     """Serialized write -> git add -> commit -> enqueue critical section.
 
     Shared by the auto-commit (propose) path and the operator-resolve path so both
     honor identical integrity gates (scope items 1, 3, 4, 8, and the issue #71
-    secret-scanning gate). Returns ``(commit_sha, push_state, secret_override)``
+    secret-scanning gate). Returns ``(commit_sha, push_state, secret_override, blob_sha)``
     where push_state is ``"queued"`` or ``"enqueue_failed_recovery_pending"``
     (see _enqueue_after_commit), and ``secret_override`` is the
     :class:`~data_olympus.write_gate.SecretMatch` the scanner found IF
@@ -1077,7 +1099,8 @@ def _commit_in_worktree(
             # pass on THIS worktree re-enqueues the orphan so the running push loop
             # picks it up without waiting for a restart.
             push_state = _enqueue_after_commit(push_queue, sha, wt.path, push_meta)
-            return sha, push_state, secret_override
+            return sha, push_state, secret_override, _committed_blob(
+                wt.path, sha, target_path)
 
 
 def _classify_commit_error(exc: subprocess.CalledProcessError) -> str:
@@ -1265,6 +1288,7 @@ def commit_multifile_in_worktree(
     writing_rule_sink: list[str] | None = None,
     writing_rule_exempt: bool = False,
     new_files_only: bool = False,
+    blobs_out: dict[str, str | None] | None = None,
 ) -> tuple[str, str]:
     """Serialized multi-file write -> add -> ONE commit -> enqueue (Codex Blocker 2).
 
@@ -1427,6 +1451,12 @@ def commit_multifile_in_worktree(
             with contextlib.suppress(Exception):
                 reset_worktree(wt.path)
             raise
+        if blobs_out is not None:
+            # Per-file blob ids read from the commit itself, for the audit
+            # events of callers that record one event per committed file.
+            for f in files:
+                blobs_out[f["target_path"]] = _committed_blob(
+                    wt.path, sha, f["target_path"])
         push_state = _enqueue_after_commit(push_queue, sha, wt.path, push_meta)
         return sha, push_state
 
@@ -1742,7 +1772,7 @@ def kb_propose_memory_fn(
     # High confidence: serialized commit + enqueue push (items 1, 4, 8).
     rule_warnings: list[str] = []
     try:
-        sha, push_state, _secret_override = _commit_in_worktree(
+        sha, push_state, _secret_override, blob = _commit_in_worktree(
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
             source_session=source_session, agent_identity=agent_identity,
@@ -1767,6 +1797,7 @@ def kb_propose_memory_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
+                               "blob_sha": blob,
                                "evidence": _redact_evidence(evidence) or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned"),
@@ -2189,7 +2220,7 @@ def kb_propose_edit_fn(
     # on; a _WriteDemoted raised there parks the proposal below.
     rule_warnings: list[str] = []
     try:
-        sha, push_state, _secret_override = _commit_in_worktree(
+        sha, push_state, _secret_override, blob = _commit_in_worktree(
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
             source_session=source_session, agent_identity=agent_identity,
@@ -2219,6 +2250,7 @@ def kb_propose_edit_fn(
         return ProposeResponse(status="rejected_path_lock_busy",
                                target_path=target_path)
     _emit_audit(audit_log, **{**audit_base, "status": "committed", "commit_sha": sha,
+                               "blob_sha": blob,
                                "evidence": safe_evidence or None,
                                "injection_suspect": bool(injection_matches) or None,
                                "writing_rules": _rule_audit(rule_warnings, "warned")})
@@ -2371,7 +2403,7 @@ def kb_resolve_pending_fn(
     )
     rule_warnings: list[str] = []
     try:
-        sha, push_state, secret_override = _commit_in_worktree(
+        sha, push_state, secret_override, blob = _commit_in_worktree(
             claim_recorder=recorder,
             worktrees=worktrees, push_queue=push_queue, pending=pending,
             serializer=serializer or _DEFAULT_SERIALIZER, idx=idx,
@@ -2454,7 +2486,9 @@ def kb_resolve_pending_fn(
     if rule_warnings:
         audit_extra["writing_rules"] = _rule_audit(rule_warnings, "warned")
     _emit_audit(audit_log, **{**audit_base, "status": "committed",
-                               "commit_sha": sha, **audit_extra})
+                               "commit_sha": sha,
+                               "blob_sha": blob,
+                               **audit_extra})
     return ResolvePendingResponse(status="committed", commit_sha=sha,
                                   push_state=push_state,
                                   writing_rule_findings=rule_warnings or None)

@@ -27,7 +27,10 @@ import glob
 import hashlib
 import hmac
 import json
+import logging
 import os
+import re
+import subprocess
 import threading
 import time
 import uuid
@@ -36,7 +39,18 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+_log = logging.getLogger(__name__)
 GENESIS = ""
+# Most committed events one git verification checks (newest first), so a request
+# cannot run unbounded git work over the whole retained history.
+MAX_GIT_CHECKED = 5000
+_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# The placeholder a write path records instead of a credential-shaped path.
+_REDACTED_PREFIX = "[target_path redacted"
+
+
+class VerifyBusyError(RuntimeError):
+    """A git verification is already running."""
 
 
 class AuditLog:
@@ -56,6 +70,10 @@ class AuditLog:
         # iter_filtered) take the same lock so they never observe a torn append.
         self._lock = threading.Lock()
         self._last_hash = self._load_last_hash()
+        # Appends that failed and were suppressed by the write path (issue #516).
+        # Surfaced as ``audit_append_failures`` in kb_health.
+        self.append_failures = 0
+        self._git_gate = threading.Semaphore(1)
 
     # --- hashing helpers ---------------------------------------------------
     def _digest(self, payload: str) -> str:
@@ -157,7 +175,9 @@ class AuditLog:
                 f.write(line + "\n")
             self._last_hash = chained["hash"]
 
-    def verify(self) -> tuple[bool, int]:
+    def verify(
+        self, segments: list[list[str]] | None = None,
+    ) -> tuple[bool, int]:
         """Recompute the hash chain over the whole log (all rotated segments +
         the live file, in chronological order).
 
@@ -176,14 +196,9 @@ class AuditLog:
         """
         # Snapshot every segment under the lock (short hold), then verify in
         # memory so a concurrent append cannot make us read a torn final line as
-        # tampering.
-        with self._lock:
-            segments: list[list[str]] = []
-            for path in [*self._rotated_paths(), self._path]:
-                if not os.path.exists(path):
-                    continue
-                with open(path, encoding="utf-8") as f:
-                    segments.append(f.readlines())
+        # tampering. A caller may pass a snapshot it already took.
+        if segments is None:
+            segments = self.snapshot_lines()
         prev = GENESIS
         seen_hashed = False
         global_index = 0
@@ -209,6 +224,214 @@ class AuditLog:
                 prev = ev["hash"]
                 seen_hashed = True
         return (True, -1)
+
+    def snapshot_lines(self) -> list[list[str]]:
+        """Every segment's raw lines (rotated oldest-first, then live), read once
+        under the lock so chain and git verification can share one read."""
+        with self._lock:
+            segments: list[list[str]] = []
+            for path in [*self._rotated_paths(), self._path]:
+                if not os.path.exists(path):
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    segments.append(f.readlines())
+        return segments
+
+    def append_best_effort(self, event: dict[str, Any]) -> bool:
+        """Append, but never raise: a failure is counted in ``append_failures``
+        (shown by kb_health) and logged without the event's content (issue #516).
+        Returns True when the event was written."""
+        try:
+            self.append(event)
+        except Exception as exc:  # noqa: BLE001 - audit must not fail the write
+            self.append_failures += 1
+            _log.warning("audit append failed (event_type=%s, %s)",
+                         event.get("event_type"), type(exc).__name__)
+            return False
+        return True
+
+    def try_acquire_git_gate(self) -> bool:
+        """Take the single git-verification slot without waiting. The caller
+        must pair a True result with :meth:`release_git_gate`, or pass
+        ``gate_held=True`` to :meth:`verify_against_git`, which releases it."""
+        return self._git_gate.acquire(blocking=False)
+
+    def release_git_gate(self) -> None:
+        self._git_gate.release()
+
+    def verify_against_git(
+        self, repo_path: str, segments: list[list[str]] | None = None,
+        *, offset: int = 0, gate_held: bool = False,
+    ) -> dict[str, Any]:
+        """Check every committed write event against the git repository.
+
+        For each git-committed event (``status == "committed"`` with a commit; a
+        ``status_migrate`` event is a filesystem edit with no commit and is not
+        checked): the commit must exist and be reachable from a ref, it must have
+        touched ``target_path``, and the blob at that commit must equal the
+        recorded ``blob_sha`` (events written before ``blob_sha`` existed skip the
+        blob comparison). A missing commit is reported as missing whatever else is
+        wrong with the event. Missing commits, mismatches and malformed events are
+        reported separately, each with the ``event_id``. This does not check the
+        hash chain; use :meth:`verify` for that.
+
+        Events whose recorded path cannot be compared with a commit's files (a
+        redacted placeholder, or a directory from an older bootstrap event) still
+        get the commit checks and are counted in ``skipped_path``.
+
+        Work is bounded: at most ``MAX_GIT_CHECKED`` committed events are checked
+        per call, newest first after skipping the newest ``offset`` of them (the
+        rest are counted in ``unchecked`` and make ``ok`` false; ``next_offset``
+        names the next older window, or is null), git runs a fixed handful of batch
+        commands plus one per distinct commit, and only one such verification
+        runs at a time (:class:`VerifyBusyError` otherwise).
+        """
+        if not gate_held and not self._git_gate.acquire(blocking=False):
+            raise VerifyBusyError("another git verification is running")
+        try:
+            return self._verify_against_git(
+                repo_path, segments if segments is not None
+                else self.snapshot_lines(), max(0, offset))
+        finally:
+            self._git_gate.release()
+
+    def _verify_against_git(
+        self, repo_path: str, segments: list[list[str]], offset: int = 0,
+    ) -> dict[str, Any]:
+        missing: list[dict[str, Any]] = []
+        mismatches: list[dict[str, Any]] = []
+        malformed: list[dict[str, Any]] = []
+        events: list[dict[str, Any]] = []
+        n = -1
+        for seg in segments:
+            for raw in seg:
+                n += 1
+                if not raw.strip():
+                    continue
+                try:
+                    ev = json.loads(raw)
+                except json.JSONDecodeError:
+                    malformed.append({"event_id": None, "line": n,
+                                      "reason": "unparseable_line"})
+                    continue
+                if (isinstance(ev, dict) and ev.get("status") == "committed"
+                        and ev.get("event_type") != "status_migrate"):
+                    events.append(ev)
+        total = len(events)
+        end = max(0, total - offset)
+        start = max(0, end - MAX_GIT_CHECKED)
+        events = events[start:end]
+        unchecked = total - len(events)
+        next_offset = offset + len(events) if start > 0 else None
+        skipped_path = 0
+
+        def git(*args: str, stdin: bytes | None = None,
+                ) -> subprocess.CompletedProcess[bytes]:
+            # Bytes, not text: NUL-delimited paths must not go through newline
+            # translation or strict decoding.
+            return subprocess.run(
+                ["git", "-C", repo_path, *args], input=stdin,
+                check=False, capture_output=True, timeout=30,
+            )  # stderr is captured and dropped: it can echo a path
+
+        def batch(queries: list[str]) -> list[str]:
+            if not queries:
+                return []
+            out = git("cat-file", "--batch-check",
+                      stdin=("\n".join(queries) + "\n").encode(
+                          "utf-8", "surrogateescape"))
+            if out.returncode:
+                raise OSError("git cat-file failed")
+            lines = out.stdout.decode("utf-8", "replace").splitlines()
+            if len(lines) != len(queries):
+                raise OSError("git cat-file output mismatch")
+            return lines
+
+        try:
+            reachable: set[str] = set()
+            if events:
+                revs = git("rev-list", "--all")
+                if revs.returncode:
+                    raise OSError("git rev-list failed")
+                reachable = set(revs.stdout.decode("ascii", "replace").split())
+            shas = sorted({e["commit_sha"] for e in events
+                           if isinstance(e.get("commit_sha"), str)
+                           and _SHA_RE.fullmatch(e["commit_sha"])})
+            exists = {s: r.split()[1:2] == ["commit"]
+                      for s, r in zip(shas, batch([f"{s}^{{commit}}" for s in shas]),
+                                      strict=True)}
+            touched: dict[str, set[bytes]] = {}
+            for s in shas:
+                if exists[s] and s in reachable:
+                    d = git("diff-tree", "--root", "--no-commit-id", "-r",
+                            "--name-only", "-z", s)
+                    if d.returncode:
+                        raise OSError("git diff-tree failed")
+                    touched[s] = set(d.stdout.split(b"\0"))
+            blob_queries: list[tuple[dict[str, Any], str, str]] = []
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {"ok": False, "checked": 0, "unchecked": total,
+                    "next_offset": None, "skipped_path": 0,
+                    "missing_commits": [], "mismatches": [],
+                    "malformed": [{"event_id": None, "reason": "git_error"}]}
+
+        for ev in events:
+            sha, tpath = ev.get("commit_sha"), ev.get("target_path")
+            ref = {"event_id": ev.get("event_id"), "commit_sha": sha,
+                   "target_path": tpath}
+            if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+                malformed.append({**ref, "reason": "bad_commit_or_path"})
+                continue
+            if not exists[sha] or sha not in reachable:
+                # Existence alone does not prove the history still holds it: an
+                # amended or rebased-away commit lingers as an unreferenced
+                # object until gc.
+                missing.append(ref)
+                continue
+            if isinstance(tpath, str) and (
+                    tpath.startswith(_REDACTED_PREFIX)
+                    or (tpath.endswith("/") and "blob_sha" not in ev)):
+                # Not a file path git can be asked about: the commit checks
+                # above stand, the path and blob checks cannot run.
+                skipped_path += 1
+                continue
+            if (not isinstance(tpath, str) or not tpath or "\0" in tpath
+                    or "\n" in tpath):
+                malformed.append({**ref, "reason": "bad_commit_or_path"})
+                continue
+            want = ev.get("blob_sha")
+            if "blob_sha" in ev and want is None:
+                # A new write event always records the blob; an explicit null
+                # means the lookup failed at write time. Never treat it as legacy.
+                malformed.append({**ref, "reason": "missing_blob_sha"})
+                continue
+            if want is not None and not (
+                    isinstance(want, str) and _SHA_RE.fullmatch(want)):
+                malformed.append({**ref, "reason": "bad_blob_sha"})
+                continue
+            if tpath.encode("utf-8", "surrogateescape") not in touched[sha]:
+                mismatches.append({**ref, "reason": "path_not_touched"})
+                continue
+            if want is not None:
+                blob_queries.append((ref, want, f"{sha}:{tpath}"))
+        try:
+            answers = batch([q for _, _, q in blob_queries])
+        except (OSError, subprocess.SubprocessError, ValueError):
+            malformed.extend({**r, "reason": "git_error"} for r, _, _ in blob_queries)
+            answers = []
+            blob_queries = []
+        for (ref, want, _q), ans in zip(blob_queries, answers, strict=True):
+            parts = ans.split()
+            actual = parts[0] if len(parts) == 3 and parts[1] == "blob" else None
+            if actual != want:
+                mismatches.append({**ref, "reason": "blob_mismatch",
+                                   "expected_blob_sha": want,
+                                   "actual_blob_sha": actual})
+        return {"ok": not (missing or mismatches or malformed or unchecked),
+                "checked": len(events), "unchecked": unchecked,
+                "next_offset": next_offset, "skipped_path": skipped_path,
+                "missing_commits": missing, "mismatches": mismatches,
+                "malformed": malformed}
 
     def iter_filtered(
         self,

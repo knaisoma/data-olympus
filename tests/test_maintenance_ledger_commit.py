@@ -132,6 +132,10 @@ def test_ledger_commit_lifecycle_idempotence_and_remediation(
     assert sha2 is None
 
     events = list(al.iter_filtered())
+    ledger_ev = next(e for e in events if e["status"] == "committed")
+    assert ledger_ev["blob_sha"] == subprocess.run(
+        ["git", "-C", str(main), "rev-parse", f"{sha1}:{LEDGER_PATH}"],
+        capture_output=True, text=True, check=True).stdout.strip()
     committed = [
         e for e in events
         if e.get("event_type") == "maintenance_ledger" and e.get("status") == "committed"

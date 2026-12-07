@@ -97,6 +97,9 @@ class HealthResponse(BaseModel):
     # Docs with a present-but-malformed ``validity`` block at the last index
     # build (issue #107). Same WARNING-only rationale as malformed_frontmatter.
     malformed_validity: int = 0
+    # Audit events whose append failed and was suppressed since start (#516). A
+    # nonzero value means the log is missing events for writes that happened.
+    audit_append_failures: int = 0
     # Docs excluded from in-force retrieval by the supersession-graph rule at
     # the last index build (issue #110 slice 2). Same WARNING-only rationale.
     graph_excluded_docs: int = 0
@@ -710,6 +713,8 @@ class AuditEvent(BaseModel):
     confidence: float | None = None
     pending_id: str | None = None
     commit_sha: str | None = None
+    # Git blob id of the written file at commit_sha (issue #516).
+    blob_sha: str | None = None
     reason: str | None = None
     remote_addr: str | None = None
     # issue #71 secret-scanning gate: the pattern NAME (never the matched

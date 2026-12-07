@@ -71,6 +71,34 @@ is set) forged a record, or a rotated segment was hand-edited (see §2.2). Prese
 the current `/state/audit/` for forensics before any further writes; a clean backup
 (§2.2) taken while `verify` was `ok` is the recovery baseline.
 
+The chain check does not compare the log with the knowledge base. To check each
+committed write event against git, add `?against=git`:
+
+```bash
+curl -s "http://<host>/api/v1/audit/verify?against=git"
+```
+
+The usual `ok` and `first_broken_index` still describe the chain. A `git` object
+adds `ok`, `checked`, `missing_commits` (the commit is not in the repository or no
+longer reachable from any ref, for example after a rewrite), `malformed` (a committed
+event with no usable `commit_sha` or `target_path`, a bad `blob_sha`, or an
+unparseable log line) and `mismatches` (the commit did not touch the path, or
+the blob at that commit differs from the event's `blob_sha`). Each entry names the
+`event_id`. Events written before `blob_sha` existed skip the blob comparison.
+Bootstrap commits have one event per file. `status_migrate` events edit files
+without a commit and are not checked. One request checks at most the newest 5000
+committed events; `unchecked` counts the rest and `ok` is then false. To check
+older events, repeat the request with `&offset=<next_offset>` using the `next_offset`
+from the previous `git` object (it is null once the oldest event was reached).
+Events whose recorded path is a redacted placeholder or a directory (older bootstrap
+events) get the commit checks only and are counted in `skipped_path`. Only one git
+verification runs at a time; a second gets 429 `verify_busy` straight away, before
+any log is read.
+
+`audit_append_failures` in `/health` and `kb_health` counts audit events that could
+not be appended since the server started. Anything above 0 means the log is missing
+events for writes that happened; check the disk and the log path.
+
 ---
 
 ## 2. Backup

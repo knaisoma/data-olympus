@@ -130,6 +130,9 @@ def kb_bootstrap_project_fn(
     claimed once the request is admitted and held across a committed outcome
     (item 2); the marker self-expires so a crash cannot wedge the workspace.
     """
+    # Per-file blob ids of a committed bundle, filled by the commit (issue #516).
+    committed_blobs: dict[str, str | None] = {}
+
     def _audited(resp: BootstrapResponse) -> BootstrapResponse:
         """Audit emission (issue #112 feedback loop, codex round-2 concern +
         round-3 note): bootstrap outcomes were previously invisible to the
@@ -146,7 +149,6 @@ def kb_bootstrap_project_fn(
         value is replaced with a redacted placeholder, never written to the
         audit log verbatim (codex round-4 blocker)."""
         if audit_log is not None:
-            import contextlib as _contextlib
             import time as _time
 
             from data_olympus.write_gate import scan_postimage_for_secrets
@@ -159,23 +161,36 @@ def kb_bootstrap_project_fn(
                 synthesized if path_scan.ok
                 else "[target_path redacted: matched a secret pattern]"
             )
-            with _contextlib.suppress(Exception):
-                audit_log.append({
-                    "ts": _time.time(),
-                    "event_type": "bootstrap",
-                    "status": resp.status,
-                    "agent_identity": agent_identity,
-                    "source_session": source_session,
-                    "target_path": audit_target,
-                    "confidence": confidence,
-                    "pending_id": resp.pending_id,
-                    "commit_sha": resp.commit_sha,
-                    "remote_addr": remote_addr,
-                    "demotion_reason": resp.demotion_reason,
-                    # The authenticated principal (issue #535); omitted when
-                    # there is none, so the line keeps its earlier shape.
-                    **({"principal": proposer_principal} if proposer_principal else {}),
-                })
+            base = {
+                "event_type": "bootstrap",
+                "status": resp.status,
+                "agent_identity": agent_identity,
+                "source_session": source_session,
+                "confidence": confidence,
+                "pending_id": resp.pending_id,
+                "commit_sha": resp.commit_sha,
+                "remote_addr": remote_addr,
+                "demotion_reason": resp.demotion_reason,
+                # The authenticated principal (issue #535); omitted when
+                # there is none, so the line keeps its earlier shape.
+                **({"principal": proposer_principal} if proposer_principal else {}),
+            }
+            if resp.status == "committed" and resp.commit_sha:
+                # One event per committed file, each with its own path and the
+                # blob git recorded, so git verification can check every file
+                # (a directory target names no blob).
+                for tp, blob in committed_blobs.items():
+                    file_scan = scan_postimage_for_secrets(postimage=tp)
+                    audit_log.append_best_effort({
+                        "ts": _time.time(), **base,
+                        "target_path": (
+                            tp if file_scan.ok
+                            else "[target_path redacted: matched a secret pattern]"),
+                        "blob_sha": blob,
+                    })
+            else:
+                audit_log.append_best_effort({
+                    "ts": _time.time(), **base, "target_path": audit_target})
         return resp
 
     # An empty bundle has nothing to write. Refuse it before the state check,
@@ -249,6 +264,7 @@ def kb_bootstrap_project_fn(
             proposer_principal=proposer_principal,
             max_postimage_bytes=max_postimage_bytes, max_files=max_files,
             serializer=serializer, writing_rules=writing_rules,
+            blobs_out=committed_blobs,
         )
         committed = resp.status == "committed"
         return _audited(resp)
@@ -282,6 +298,7 @@ def _bootstrap_admitted(
     max_files: int,
     serializer: WriteSerializer | None = None,
     writing_rules: WritingRulesPolicy | None = None,
+    blobs_out: dict[str, str | None] | None = None,
 ) -> BootstrapResponse:
     """Body of a bootstrap that passed the state re-check and won the in-flight
     claim. Split out so the outer function owns the claim/release lifecycle and
@@ -644,6 +661,7 @@ def _bootstrap_admitted(
                        "agent_identity": agent_identity, "bootstrap": True},
             writing_rules=writing_rules,
             new_files_only=True,
+            blobs_out=blobs_out,
         )
     except _WriteRejected as rej:
         resp = rej.response

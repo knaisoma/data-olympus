@@ -78,6 +78,7 @@ def kb_health_fn(
     live_sessions: int | None = None,
     latest_version: str | None = None,
     update_available: bool = False,
+    audit_append_failures: int = 0,
 ) -> HealthResponse:
     state = snapshot(
         idx=idx,
@@ -131,6 +132,7 @@ def kb_health_fn(
         graph_excluded_docs=state.graph_excluded_docs,
         latest_version=state.latest_version,
         update_available=state.update_available,
+        audit_append_failures=audit_append_failures,
         pending_actions=pending_actions_for(getattr(idx, "maintenance_state", None)),
         status_exempt=len(exempt_paths),
         status_exempt_paths=exempt_paths,

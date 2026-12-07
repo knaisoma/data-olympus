@@ -205,3 +205,36 @@ def test_commit_without_new_files_only_still_updates_an_existing_file(kb: dict) 
     sha, _push = _commit(kb, [("projects/half/README.md", updated)])
     assert sha
     assert _committed_text(kb, sha, "projects/half/README.md") == updated
+
+
+def test_committed_bootstrap_audits_every_file_with_its_blob(kb: dict, tmp_path) -> None:
+    from data_olympus.audit_log import AuditLog
+    al = AuditLog(log_path=str(tmp_path / "audit.log"))
+    files = [
+        {"target_path": "projects/fresh-ws/README.md",
+         "postimage": _project_doc("fresh-ws-README")},
+        {"target_path": "projects/fresh-ws/AGENTS.md",
+         "postimage": _project_doc("fresh-ws-AGENTS")},
+    ]
+    resp = kb_bootstrap_project_fn(
+        idx=kb["idx"], workspace="fresh-ws", component=None,
+        workspace_remote_url=None, component_remote_url=None,
+        files=files, source_session="s", agent_identity="agent",
+        confidence=0.99, confidence_threshold=0.85,
+        worktrees=kb["worktrees"], push_queue=kb["push_queue"], pending=kb["pending"],
+        rate_limiter=SlidingWindowLimiter(max_per_hour=1000),
+        blocklist=PathBlocklist(tier_blocks=[], path_blocks=[]),
+        in_flight=BootstrapInFlight(kb["inflight"]), audit_log=al,
+    )
+    assert resp.status == "committed"
+    events = list(al.iter_filtered())
+    assert sorted(e["target_path"] for e in events) == sorted(
+        f["target_path"] for f in files)
+    for e in events:
+        want = subprocess.run(
+            ["git", "-C", str(kb["repo"]), "rev-parse",
+             f"{resp.commit_sha}:{e['target_path']}"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        assert e["blob_sha"] == want
+    res = al.verify_against_git(str(kb["repo"]))
+    assert res["ok"] is True and res["checked"] == 2

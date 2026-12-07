@@ -509,6 +509,7 @@ def maybe_update_ledger(
     from data_olympus.index import _classify_by_path
     target_tier, _ = _classify_by_path(ledger_path)
 
+    blobs: dict[str, str | None] = {}
     try:
         from data_olympus.tools_write import commit_multifile_in_worktree
         sha, push_state = commit_multifile_in_worktree(
@@ -527,6 +528,7 @@ def maybe_update_ledger(
             # so the writing rules would stall it forever (issue #283). The
             # skip is recorded in the audit event below as machine_rendered.
             writing_rule_exempt=True,
+            blobs_out=blobs,
         )
     except Exception as exc:  # noqa: BLE001 - best-effort; never break refresh/serving
         # The memo is deliberately NOT set here, so the next pull-loop tick
@@ -546,13 +548,13 @@ def maybe_update_ledger(
     # until the state genuinely changes again.
     idx.maintenance_last_committed_state = state
     if audit_log is not None:
-        with contextlib.suppress(Exception):
-            audit_log.append({
-                "ts": _time.time(), "event_type": "maintenance_ledger",
-                "status": "committed", "target_path": ledger_path,
-                "agent_identity": _MAINTENANCE_AGENT_IDENTITY,
-                "commit_sha": sha,
-                "writing_rules": "skipped:machine_rendered",
-            })
+        audit_log.append_best_effort({
+            "ts": _time.time(), "event_type": "maintenance_ledger",
+            "status": "committed", "target_path": ledger_path,
+            "agent_identity": _MAINTENANCE_AGENT_IDENTITY,
+            "commit_sha": sha,
+            "blob_sha": blobs.get(ledger_path),
+            "writing_rules": "skipped:machine_rendered",
+        })
     _log.info("maintenance ledger updated: %s (push_state=%s)", sha, push_state)
     return sha
