@@ -87,8 +87,13 @@ the blob at that commit differs from the event's `blob_sha`). Each entry names t
 `event_id`. Events written before `blob_sha` existed skip the blob comparison.
 Bootstrap commits have one event per file. `status_migrate` events edit files
 without a commit and are not checked. One request checks at most the newest 5000
-committed events; `unchecked` counts the rest and `ok` is then false. Only one
-git verification runs at a time; a second gets 429 `verify_busy`.
+committed events; `unchecked` counts the rest and `ok` is then false. To check
+older events, repeat the request with `&offset=<next_offset>` using the `next_offset`
+from the previous `git` object (it is null once the oldest event was reached).
+Events whose recorded path is a redacted placeholder or a directory (older bootstrap
+events) get the commit checks only and are counted in `skipped_path`. Only one git
+verification runs at a time; a second gets 429 `verify_busy` straight away, before
+any log is read.
 
 `audit_append_failures` in `/health` and `kb_health` counts audit events that could
 not be appended since the server started. Anything above 0 means the log is missing

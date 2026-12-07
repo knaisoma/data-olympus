@@ -491,7 +491,7 @@ def _committed_blob(worktree_path: str, sha: str, target_path: str) -> str | Non
     try:
         return subprocess.check_output(
             ["git", "-C", worktree_path, "rev-parse", f"{sha}:{target_path}"],
-            text=True, timeout=30,
+            text=True, timeout=30, stderr=subprocess.DEVNULL,
         ).strip() or None
     except Exception:  # noqa: BLE001 - never fail a commit that already happened
         # The audit event then records ``blob_sha: null`` and verify reports it.

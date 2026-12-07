@@ -279,3 +279,123 @@ def test_audit_query_keeps_blob_sha(tmp_path: Path) -> None:
     _emit_audit(log, event_type="propose_memory", status="committed",
                 target_path="a.md", commit_sha="a" * 40, blob_sha="b" * 40)
     assert AuditEvent(**next(log.iter_filtered())).blob_sha == "b" * 40
+
+
+def _blob_at(repo: Path, sha: str, path: str) -> str:
+    return _git(repo, "rev-parse", f"{sha}:{path}")
+
+
+def test_committed_edit_event_carries_blob_sha(tmp_path: Path, monkeypatch) -> None:
+    from data_olympus.tools_write import kb_propose_edit_fn
+    from tests.test_tools_write import _build_index, _seed_t1_file, _set_git_env
+    from tests.test_tools_write import _state as write_state
+    _set_git_env(monkeypatch)
+    _git_ops, reg, pq, pen, rl, bl = write_state(tmp_path)
+    repo = tmp_path / "main"
+    target, base = _seed_t1_file(repo)
+    al = AuditLog(log_path=str(tmp_path / "audit.log"))
+    resp = kb_propose_edit_fn(
+        target_path=target, postimage="new body\n", base_commit="HEAD",
+        base_blob_sha=base, target_file_hash=None, reason="fix",
+        source_session="s", agent_identity="claude", confidence=0.9,
+        confidence_threshold=0.85, worktrees=reg, push_queue=pq, pending=pen,
+        rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+        idx=_build_index(repo), audit_log=al,
+    )
+    assert resp.status == "committed"
+    ev = next(al.iter_filtered())
+    assert ev["event_type"] == "propose_edit"
+    assert ev["blob_sha"] == _blob_at(repo, ev["commit_sha"], target)
+    assert ev["blob_sha"] != base
+    res = al.verify_against_git(str(repo))
+    assert res["ok"] is True and res["checked"] == 1
+
+
+def test_approved_pending_event_carries_blob_sha(
+        tmp_path: Path, monkeypatch) -> None:
+    from data_olympus.tools_write import kb_propose_memory_fn, kb_resolve_pending_fn
+    from tests.test_tools_write import _set_git_env
+    from tests.test_tools_write import _state as write_state
+    _set_git_env(monkeypatch)
+    _git_ops, reg, pq, pen, rl, bl = write_state(tmp_path)
+    repo = tmp_path / "main"
+    al = AuditLog(log_path=str(tmp_path / "audit.log"))
+    m = kb_propose_memory_fn(
+        text="memory body", tags=[], source_session="s", agent_identity="claude",
+        confidence=0.3, confidence_threshold=0.85, worktrees=reg, push_queue=pq,
+        pending=pen, rate_limiter=rl, blocklist=bl, remote_addr="1.2.3.4",
+        audit_log=al,
+    )
+    resp = kb_resolve_pending_fn(
+        pending_id=m.pending_id, decision="approve", edited_text=None,
+        worktrees=reg, push_queue=pq, pending=pen, source_session="s",
+        agent_identity="claude", audit_log=al,
+    )
+    assert resp.status == "committed"
+    ev = next(e for e in al.iter_filtered() if e["status"] == "committed")
+    assert ev["blob_sha"] == _blob_at(repo, ev["commit_sha"], ev["target_path"])
+    res = al.verify_against_git(str(repo))
+    assert res["ok"] is True and res["checked"] == 1
+
+
+def test_redacted_and_directory_paths_still_get_commit_checks(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    base = {"ts": 1.0, "event_type": "x", "status": "committed"}
+    redacted = "[target_path redacted: matched a secret pattern]"
+    log.append({**base, "commit_sha": sha, "target_path": redacted,
+                "blob_sha": blob})
+    log.append({**base, "event_type": "bootstrap", "commit_sha": sha,
+                "target_path": "projects/w/"})            # historical directory
+    res = log.verify_against_git(str(repo))
+    assert res["ok"] is True
+    assert res["checked"] == 2 and res["skipped_path"] == 2
+    assert res["mismatches"] == [] and res["malformed"] == []
+    # A missing commit is still reported for such events.
+    log.append({**base, "commit_sha": "f" * 40, "target_path": redacted})
+    log.append({**base, "commit_sha": "e" * 40, "target_path": "projects/w/"})
+    res = log.verify_against_git(str(repo))
+    assert len(res["missing_commits"]) == 2
+
+
+def test_verify_git_offset_reaches_older_events(
+        tmp_path: Path, monkeypatch) -> None:
+    from data_olympus import audit_log as mod
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, "f" * 40, "a.md", blob)          # oldest: missing commit
+    for _ in range(4):
+        _event(log, sha, "a.md", blob)
+    monkeypatch.setattr(mod, "MAX_GIT_CHECKED", 2)
+    first = log.verify_against_git(str(repo))
+    assert first["checked"] == 2 and first["next_offset"] == 2
+    assert first["missing_commits"] == []
+    second = log.verify_against_git(str(repo), offset=first["next_offset"])
+    assert second["checked"] == 2 and second["next_offset"] == 4
+    third = log.verify_against_git(str(repo), offset=second["next_offset"])
+    assert third["checked"] == 1 and third["next_offset"] is None
+    assert len(third["missing_commits"]) == 1
+
+
+def test_git_stderr_is_not_inherited(tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    seen: list[object] = []
+    real_run = subprocess.run
+
+    def run(*a, **k):
+        seen.append((k.get("stderr"), k.get("capture_output")))
+        return real_run(*a, **k)
+    monkeypatch.setattr(subprocess, "run", run)
+    # Writer side: stderr must be discarded, not inherited from the service.
+    _committed_blob(str(repo), sha, "AKIAABCDEFGHIJKLMNOP.md")
+    assert seen == [(subprocess.DEVNULL, None)]
+    # Verifier side: every git call captures (so drops) its stderr.
+    seen.clear()
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, sha, "a.md", blob)
+    log.verify_against_git(str(repo))
+    assert seen and all(c is True for _, c in seen)

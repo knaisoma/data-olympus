@@ -935,6 +935,7 @@ def register_routes(
                 body: dict[str, object] = {"ok": True, "first_broken_index": -1}
                 if against == "git":
                     body["git"] = {"ok": True, "checked": 0, "unchecked": 0,
+                                   "next_offset": None, "skipped_path": 0,
                                    "missing_commits": [], "mismatches": [],
                                    "malformed": []}
                 return JSONResponse(body)
@@ -942,22 +943,46 @@ def register_routes(
             if against != "git":
                 ok, idx = await _offload(audit_log.verify)
                 return JSONResponse({"ok": ok, "first_broken_index": idx})
-            from data_olympus.audit_log import VerifyBusyError
-
-            def _both() -> dict[str, object]:
-                # One read of the log feeds both the chain and the git check.
-                segments = audit_log.snapshot_lines()
-                ok, idx = audit_log.verify(segments)
-                return {"ok": ok, "first_broken_index": idx,
-                        "git": audit_log.verify_against_git(
-                            str(state.config.kb_main_path), segments)}
-            try:
-                return JSONResponse(await _offload(_both))
-            except VerifyBusyError:
+            offset, bad = _parse_numeric_qp(request.query_params, "offset", int,
+                                            default=0)
+            if bad is not None:
+                return bad
+            if offset < 0:
+                return JSONResponse(
+                    {"error": "bad_request",
+                     "message": "query param 'offset' must be 0 or more"},
+                    status_code=400)
+            # Take the single verification slot BEFORE any worker or log read,
+            # so concurrent requests cannot pile up on the shared pool.
+            if not audit_log.try_acquire_git_gate():
                 return JSONResponse(
                     {"error": "verify_busy",
                      "detail": "another git verification is running"},
                     status_code=429)
+
+            started: list[bool] = []
+
+            def _both() -> dict[str, object]:
+                started.append(True)
+                # One read of the log feeds both the chain and the git check;
+                # verify_against_git releases the slot.
+                try:
+                    segments = audit_log.snapshot_lines()
+                    ok, idx = audit_log.verify(segments)
+                except BaseException:
+                    audit_log.release_git_gate()
+                    raise
+                return {"ok": ok, "first_broken_index": idx,
+                        "git": audit_log.verify_against_git(
+                            str(state.config.kb_main_path), segments,
+                            offset=offset, gate_held=True)}
+            try:
+                return JSONResponse(await _offload(_both))
+            except BaseException:
+                if not started:
+                    # Cancelled before the worker ran: it will never release.
+                    audit_log.release_git_gate()
+                raise
 
         @app.custom_route("/api/v1/consult", methods=["POST"])
         async def consult(request: Request) -> JSONResponse:

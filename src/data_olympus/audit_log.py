@@ -45,6 +45,8 @@ GENESIS = ""
 # cannot run unbounded git work over the whole retained history.
 MAX_GIT_CHECKED = 5000
 _SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# The placeholder a write path records instead of a credential-shaped path.
+_REDACTED_PREFIX = "[target_path redacted"
 
 
 class VerifyBusyError(RuntimeError):
@@ -248,8 +250,18 @@ class AuditLog:
             return False
         return True
 
+    def try_acquire_git_gate(self) -> bool:
+        """Take the single git-verification slot without waiting. The caller
+        must pair a True result with :meth:`release_git_gate`, or pass
+        ``gate_held=True`` to :meth:`verify_against_git`, which releases it."""
+        return self._git_gate.acquire(blocking=False)
+
+    def release_git_gate(self) -> None:
+        self._git_gate.release()
+
     def verify_against_git(
         self, repo_path: str, segments: list[list[str]] | None = None,
+        *, offset: int = 0, gate_held: bool = False,
     ) -> dict[str, Any]:
         """Check every committed write event against the git repository.
 
@@ -263,23 +275,28 @@ class AuditLog:
         reported separately, each with the ``event_id``. This does not check the
         hash chain; use :meth:`verify` for that.
 
-        Work is bounded: at most ``MAX_GIT_CHECKED`` of the newest committed
-        events are checked (the rest are counted in ``unchecked`` and make ``ok``
-        false), git runs a fixed handful of batch commands plus one per distinct
-        commit, and only one such verification runs at a time
-        (:class:`VerifyBusyError` otherwise).
+        Events whose recorded path cannot be compared with a commit's files (a
+        redacted placeholder, or a directory from an older bootstrap event) still
+        get the commit checks and are counted in ``skipped_path``.
+
+        Work is bounded: at most ``MAX_GIT_CHECKED`` committed events are checked
+        per call, newest first after skipping the newest ``offset`` of them (the
+        rest are counted in ``unchecked`` and make ``ok`` false; ``next_offset``
+        names the next older window, or is null), git runs a fixed handful of batch
+        commands plus one per distinct commit, and only one such verification
+        runs at a time (:class:`VerifyBusyError` otherwise).
         """
-        if not self._git_gate.acquire(blocking=False):
+        if not gate_held and not self._git_gate.acquire(blocking=False):
             raise VerifyBusyError("another git verification is running")
         try:
             return self._verify_against_git(
                 repo_path, segments if segments is not None
-                else self.snapshot_lines())
+                else self.snapshot_lines(), max(0, offset))
         finally:
             self._git_gate.release()
 
     def _verify_against_git(
-        self, repo_path: str, segments: list[list[str]],
+        self, repo_path: str, segments: list[list[str]], offset: int = 0,
     ) -> dict[str, Any]:
         missing: list[dict[str, Any]] = []
         mismatches: list[dict[str, Any]] = []
@@ -300,8 +317,13 @@ class AuditLog:
                 if (isinstance(ev, dict) and ev.get("status") == "committed"
                         and ev.get("event_type") != "status_migrate"):
                     events.append(ev)
-        unchecked = max(0, len(events) - MAX_GIT_CHECKED)
-        events = events[unchecked:]
+        total = len(events)
+        end = max(0, total - offset)
+        start = max(0, end - MAX_GIT_CHECKED)
+        events = events[start:end]
+        unchecked = total - len(events)
+        next_offset = offset + len(events) if start > 0 else None
+        skipped_path = 0
 
         def git(*args: str, stdin: bytes | None = None,
                 ) -> subprocess.CompletedProcess[bytes]:
@@ -310,7 +332,7 @@ class AuditLog:
             return subprocess.run(
                 ["git", "-C", repo_path, *args], input=stdin,
                 check=False, capture_output=True, timeout=30,
-            )
+            )  # stderr is captured and dropped: it can echo a path
 
         def batch(queries: list[str]) -> list[str]:
             if not queries:
@@ -348,7 +370,8 @@ class AuditLog:
                     touched[s] = set(d.stdout.split(b"\0"))
             blob_queries: list[tuple[dict[str, Any], str, str]] = []
         except (OSError, subprocess.SubprocessError, ValueError):
-            return {"ok": False, "checked": 0, "unchecked": len(events) + unchecked,
+            return {"ok": False, "checked": 0, "unchecked": total,
+                    "next_offset": None, "skipped_path": 0,
                     "missing_commits": [], "mismatches": [],
                     "malformed": [{"event_id": None, "reason": "git_error"}]}
 
@@ -364,6 +387,13 @@ class AuditLog:
                 # amended or rebased-away commit lingers as an unreferenced
                 # object until gc.
                 missing.append(ref)
+                continue
+            if isinstance(tpath, str) and (
+                    tpath.startswith(_REDACTED_PREFIX)
+                    or (tpath.endswith("/") and "blob_sha" not in ev)):
+                # Not a file path git can be asked about: the commit checks
+                # above stand, the path and blob checks cannot run.
+                skipped_path += 1
                 continue
             if (not isinstance(tpath, str) or not tpath or "\0" in tpath
                     or "\n" in tpath):
@@ -399,6 +429,7 @@ class AuditLog:
                                    "actual_blob_sha": actual})
         return {"ok": not (missing or mismatches or malformed or unchecked),
                 "checked": len(events), "unchecked": unchecked,
+                "next_offset": next_offset, "skipped_path": skipped_path,
                 "missing_commits": missing, "mismatches": mismatches,
                 "malformed": malformed}
 

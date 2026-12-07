@@ -257,3 +257,111 @@ async def test_rest_audit_verify_against_git(http_app) -> None:
         assert body["git"]["ok"] is True
         assert body["git"]["missing_commits"] == []
         assert (await client.get("/api/v1/audit/verify?against=nope")).status_code == 400
+
+
+def _kb_git(tmp_kb, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(tmp_kb), *args], check=True, capture_output=True,
+        text=True, env={**os.environ},
+    ).stdout.strip()
+
+
+@pytest.fixture
+def kb_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    """The built app (not just its ASGI app), over a real git-backed KB."""
+    for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@e.com"),
+                 ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@e.com")):
+        monkeypatch.setenv(k, v)
+    _kb_git(tmp_kb, "init", "--initial-branch=main")
+    _kb_git(tmp_kb, "add", "-A")
+    _kb_git(tmp_kb, "commit", "-m", "init")
+    return build_app(
+        kb_main_path=tmp_kb, kb_index_path=tmp_index_path,
+        sync_interval_sec=60, staleness_degraded_sec=600, bootstrap_now=True,
+        kb_remote_url="dummy", worktree_root=str(tmp_path / "wts"),
+        pending_root=str(tmp_path / "pending"),
+        push_queue_root=str(tmp_path / "pq"),
+        audit_log_path=str(tmp_path / "audit.log"),
+        write_block_tiers=[], write_block_paths=[],
+    )
+
+
+_PROPOSE = {"text": "x", "tags": [], "source_session": "s",
+            "agent_identity": "claude", "confidence": 0.9}
+
+
+@pytest.mark.asyncio
+async def test_rest_verify_against_git_real_write_then_missing_commit(
+        kb_app) -> None:
+    transport = httpx.ASGITransport(app=kb_app.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.post("/api/v1/propose/memory",
+                                  json=_PROPOSE)).status_code == 201
+        ev = (await client.get("/api/v1/audit")).json()["events"][0]
+        assert ev["status"] == "committed" and ev["blob_sha"]
+        plain_before = (await client.get("/api/v1/audit/verify")).json()
+        body = (await client.get("/api/v1/audit/verify?against=git")).json()
+        # Matching event: ok, and chain output is the plain output plus "git".
+        assert body["git"]["ok"] is True and body["git"]["checked"] == 1
+        assert {k: body[k] for k in plain_before} == plain_before
+        assert set(plain_before) == {"ok", "first_broken_index"}
+        # Rewritten commit: the blob is wrong for the recorded commit.
+        state = kb_app._dolympus_state
+        state.audit_log.append({
+            "ts": 1.0, "event_type": "propose_memory", "status": "committed",
+            "target_path": ev["target_path"], "commit_sha": ev["commit_sha"],
+            "blob_sha": "0" * 40})
+        # Missing commit.
+        state.audit_log.append({
+            "ts": 2.0, "event_type": "propose_memory", "status": "committed",
+            "target_path": ev["target_path"], "commit_sha": "f" * 40,
+            "blob_sha": ev["blob_sha"]})
+        lines = (await client.get("/api/v1/audit?limit=10")).json()["events"]
+        by_sha = {e["commit_sha"]: e["event_id"] for e in lines}
+        body = (await client.get("/api/v1/audit/verify?against=git")).json()
+    assert body["ok"] is True and body["first_broken_index"] == -1  # chain intact
+    git = body["git"]
+    assert git["ok"] is False
+    assert [m["event_id"] for m in git["missing_commits"]] == [by_sha["f" * 40]]
+    assert [(m["event_id"], m["reason"]) for m in git["mismatches"]] == [
+        (next(e["event_id"] for e in lines if e["blob_sha"] == "0" * 40),
+         "blob_mismatch")]
+
+
+@pytest.mark.asyncio
+async def test_rest_verify_against_git_offset_and_busy(kb_app) -> None:
+    transport = httpx.ASGITransport(app=kb_app.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.post("/api/v1/propose/memory", json=_PROPOSE)
+        body = (await client.get("/api/v1/audit/verify?against=git&offset=1")).json()
+        assert body["git"]["checked"] == 0 and body["git"]["unchecked"] == 1
+        bad = await client.get("/api/v1/audit/verify?against=git&offset=-1")
+        assert bad.status_code == 400
+        # Busy: refused before any worker or log read, and the slot stays free.
+        log = kb_app._dolympus_state.audit_log
+        assert log.try_acquire_git_gate()
+        busy = await client.get("/api/v1/audit/verify?against=git")
+        assert busy.status_code == 429
+        log.release_git_gate()
+        ok = await client.get("/api/v1/audit/verify?against=git")
+        assert ok.status_code == 200
+        assert log.try_acquire_git_gate()  # released after the request
+        log.release_git_gate()
+
+
+@pytest.mark.asyncio
+async def test_failed_audit_append_shows_in_kb_health_tool(kb_app) -> None:
+    from fastmcp import Client
+    log = kb_app._dolympus_state.audit_log
+
+    def boom(_event):
+        raise OSError("disk full")
+    log.append = boom  # type: ignore[method-assign]
+    transport = httpx.ASGITransport(app=kb_app.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post("/api/v1/propose/memory", json=_PROPOSE)
+        assert r.status_code == 201  # the write itself is not failed
+    assert log.append_failures == 1
+    async with Client(kb_app) as client:
+        result = await client.call_tool("kb_health", {"verbose": True})
+    assert result.data["audit_append_failures"] == 1
