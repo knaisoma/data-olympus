@@ -1,6 +1,7 @@
-"""Effective code ownership: the admins team owns every path by default,
-documentation and tests carry no owner, and the release documents, two
-protected test files and every security-sensitive path stay owned.
+"""Effective code ownership: only the listed security-sensitive paths require
+admin review. There is no catch-all entry, documentation and tests carry no
+owner, and the release documents, two protected test files and every
+security-sensitive path stay owned.
 CODEOWNERS uses last-match-wins, which _owner() reproduces for the only
 pattern forms this file uses: `*`, an anchored directory `/dir/` (every
 descendant) and an anchored file `/path`. Any other form fails the test, so
@@ -72,11 +73,11 @@ def _samples(pattern: str) -> list[str]:
     return [anchored + "x.md", anchored + "a/b/c.py"] if pattern.endswith("/") else [anchored]
 
 
-def test_the_rules_are_exactly_the_default_the_unowned_and_the_protected_entries() -> None:
+def test_the_rules_are_exactly_the_unowned_and_the_protected_entries() -> None:
     rules = _rules()
-    assert rules[0] == ("*", ADMINS)
+    assert all(p != "*" for p, _ in rules)
     assert {p for p, o in rules if not o} == set(UNOWNED)
-    assert {p for p, o in rules[1:] if o} == set(PROTECTED)
+    assert {p for p, o in rules if o} == set(PROTECTED)
     assert all(o == ADMINS for p, o in rules if o)
 
 
@@ -95,14 +96,14 @@ def test_every_protected_entry_and_its_descendants_stay_owned(pattern: str) -> N
         assert _owner(path) == ADMINS, path
 
 
-def test_other_source_dependency_and_root_files_keep_the_default_owner() -> None:
+def test_other_source_dependency_and_root_files_have_no_owner() -> None:
     owned = (
         "src/data_olympus/principals.py", "src/data_olympus/write_gate.py",
         "src/data_olympus/mcp_sanitize.py", "pyproject.toml", "uv.lock", "tomllib.py",
         "conftest.py", "benchmarks/run.py",
     )
     for path in owned:
-        assert _owner(path) == ADMINS, path
+        assert _owner(path) == [], path
 
 
 def test_unsupported_pattern_forms_are_refused() -> None:
