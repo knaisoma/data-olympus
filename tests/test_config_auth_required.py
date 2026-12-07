@@ -54,6 +54,31 @@ def test_required_with_blank_token_and_principal_starts(
     assert load_config().auth_required is True
 
 
+@pytest.mark.parametrize("principals", [
+    '[{"name":"a","token":"   "}]',
+    '[{"name":"a"}]',
+    "not json",
+    "[]",
+])
+def test_required_with_malformed_principals_names_required(
+    monkeypatch: pytest.MonkeyPatch, principals: str,
+) -> None:
+    monkeypatch.setenv("KB_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("KB_AUTH_PRINCIPALS", principals)
+    with pytest.raises(ValueError, match="KB_AUTH_REQUIRED") as info:
+        load_config()
+    assert "KB_AUTH_PRINCIPALS" in str(info.value)
+
+
+def test_unset_with_blank_principal_token_keeps_old_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("KB_AUTH_PRINCIPALS", '[{"name":"a","token":"   "}]')
+    with pytest.raises(ValueError) as info:
+        load_config()
+    assert "KB_AUTH_REQUIRED" not in str(info.value)
+
+
 def test_required_error_never_prints_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KB_AUTH_REQUIRED", "true")
     monkeypatch.setenv("KB_AUTH_TOKEN", "   ")

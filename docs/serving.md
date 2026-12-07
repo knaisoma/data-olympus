@@ -1587,10 +1587,13 @@ Set `KB_AUTH_REQUIRED=true` to make authentication a startup requirement. The
 server then refuses to start unless a usable principal is configured, so a
 blank, whitespace-only or mis-templated `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`
 (an empty secret, a missing environment variable) cannot silently turn
-authentication off. The error names the setting and never prints a value. A
+authentication off. The error names the setting and never prints a value; this
+includes a `KB_AUTH_PRINCIPALS` entry whose token is blank or whitespace-only,
+which is reported with `KB_AUTH_REQUIRED` in the message. A
 token must be made only of printable ASCII characters with no spaces, tabs or
-newlines (a trailing newline from a secret file is refused), because anything
-else cannot be sent in an `Authorization` header. The flag accepts the same
+newlines, because anything else cannot be sent in an `Authorization` header. A
+trailing newline from a secret file is refused in `KB_AUTH_TOKEN`; in a
+`KB_AUTH_PRINCIPALS` entry the token is stripped first, so it is accepted. The flag accepts the same
 values as `KB_READ_ONLY` (`1`, `true`, `yes`, `on` enable it; `0`, `false`,
 `no`, `off` disable it). A blank or unset value also leaves it off, and any
 other value fails startup. Unset keeps the default behavior.

@@ -614,9 +614,16 @@ def load_config() -> Config:
     audit_max_bytes = int(os.getenv("KB_AUDIT_MAX_BYTES", "0"))
     auth_token = os.getenv("KB_AUTH_TOKEN", "")
     from data_olympus.principals import parse_principals_env
-    # Raises when set but malformed: dropping it could leave auth off.
-    auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
     auth_required = _env_bool_strict("KB_AUTH_REQUIRED", show_value=False)
+    # Raises when set but malformed: dropping it could leave auth off. In
+    # required mode the error also names KB_AUTH_REQUIRED (the messages carry
+    # no values).
+    try:
+        auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
+    except ValueError as exc:
+        if not auth_required:
+            raise
+        raise ValueError(f"KB_AUTH_REQUIRED is set but {exc}") from None
     if auth_required:
         check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))
