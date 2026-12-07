@@ -14,6 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* Audit: committed write events now carry `blob_sha`, the git blob id of the file as committed, read from the resulting commit. `GET /api/v1/audit/verify?against=git` also checks each committed event against the repository: the commit must exist and be reachable from a ref, it must have touched `target_path`, and the blob at that commit must equal `blob_sha` (older events without `blob_sha` skip the blob check). The response keeps `ok` and `first_broken_index` for the hash chain and adds a `git` object with `ok`, `checked`, `missing_commits`, `mismatches` and `malformed` (committed events without a usable commit or path, or whose `blob_sha` could not be read at write time and is recorded as null), each entry naming the `event_id`. Without `against`, the output is unchanged. `kb_health` and `/health` report `audit_append_failures`, the number of audit events that could not be appended since start; those failures were silent before (#516).
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
 ### Changed
