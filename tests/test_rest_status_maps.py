@@ -49,3 +49,10 @@ def test_invalid_capture_is_a_client_error_on_both_maps() -> None:
     propose route, and must not fall through to 200 on the resolve map."""
     assert _propose_status("rejected_invalid_capture") == 400
     assert _resolve_status("rejected_invalid_capture") == 400
+
+
+def test_unknown_refusal_status_never_maps_to_2xx() -> None:
+    """Fail closed: a refusal status nobody mapped must not read as success."""
+    for status in ("rejected_brand_new_reason", "rejected_"):
+        assert _propose_status(status) >= 400
+        assert _resolve_status(status) >= 400

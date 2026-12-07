@@ -92,6 +92,17 @@ trigram, auth, audit rotation):
 - `KB_WRITING_RULES_EXCLUDE_PATHS`: comma-separated `fnmatch` globs of target
   paths the writing-rule gate skips, matched like `KB_WRITE_BLOCK_PATHS`
   (default empty).
+- `KB_STATUS_EXEMPT_PATHS`: comma-separated `fnmatch` globs, matched against the
+  path relative to the bundle root, of indexed Markdown files that are exempt
+  from the missing-status check (default empty). A status-less file that
+  matches is not counted in `missing_status`; `kb_health` reports it in
+  `status_exempt` instead, and `kb_health(verbose=True)` lists every exempt
+  file in `status_exempt_paths`. Use it for files that cannot be given a
+  `status` through the write pipeline: root files such as `CLAUDE.md` (the
+  write gate refuses them with `rejected_path_not_indexable`, because they are
+  outside the indexed prefixes) and files that tools read verbatim and hash,
+  where adding front matter would change the hash. Exempt files stay indexed
+  and searchable and are never edited. See `docs/operations.md` section 5.2.
 - `KB_SECRET_SCAN_EXTRA_PATTERNS`: additional regexes the secret-scanning gate
   (issue #71) checks alongside its built-in pattern set (see "Write
   serialization and integrity gates" above). Write it either as a JSON array
@@ -1571,6 +1582,30 @@ capability model, enforced on **both** the REST routes and the MCP write tools:
   fails startup with an error naming `KB_AUTH_PRINCIPALS` and, where it
   applies, the entry number. The error never repeats the value. This holds
   whether or not `KB_AUTH_TOKEN` is also set.
+
+Set `KB_AUTH_REQUIRED=true` to make authentication a startup requirement. The
+server then refuses to start unless a usable principal is configured, so a
+blank, whitespace-only or mis-templated `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`
+(an empty secret, a missing environment variable) cannot silently turn
+authentication off. The error names the setting and never prints a value; this
+includes a `KB_AUTH_PRINCIPALS` entry whose token is blank or whitespace-only,
+which is reported with `KB_AUTH_REQUIRED` in the message. A
+token must be made only of printable ASCII characters with no spaces, tabs or
+newlines, because anything else cannot be sent in an `Authorization` header. A
+trailing newline from a secret file is refused in `KB_AUTH_TOKEN`; in a
+`KB_AUTH_PRINCIPALS` entry the token is stripped first, so it is accepted. The flag accepts the same
+values as `KB_READ_ONLY` (`1`, `true`, `yes`, `on` enable it; `0`, `false`,
+`no`, `off` disable it). A blank or unset value also leaves it off, and any
+other value fails startup. Unset keeps the default behavior.
+A blank `KB_AUTH_TOKEN` does not stop startup when `KB_AUTH_PRINCIPALS` supplies a
+usable principal. The check also runs when the app is built directly from a
+`Config` or from `build_app(auth_required=True)`.
+
+`GET /api/v1/health` and the `kb_health` tool report `auth_required` (whether
+`KB_AUTH_REQUIRED` is enabled, so `false` when it is unset, blank or false) and `auth_configured` (whether at least one
+principal is registered). Both are shown when auth is not configured or the
+caller sends a valid token, and are omitted for a caller without one. A probe
+can assert `auth_configured` without sending a write.
 
 When auth is configured, write, enforcement, and observability routes require a
 capable principal; read routes (`search`/`get`/`list`/`outline`/`health`) stay

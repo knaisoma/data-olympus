@@ -528,6 +528,8 @@ Reserved filenames (`index.md` / `log.md` / `template.md`) are exempt from the `
 2. Persist it: `data-olympus migrate status <bundle-root> --apply` (add `--audit-log <path>`, or set `KB_AUDIT_LOG_PATH`, to record the change in the audit chain).
 3. Re-run `kb lint`; the migrated documents now carry `status: active` and lint clean, so the next index build flips `status_present_in_all_kb_entries` to `true` and the `missing_status` CTA disappears.
 
+**Exempting files that cannot carry a `status` (`KB_STATUS_EXEMPT_PATHS`):** some indexed files can never be fixed by the runbook above. Root files such as `CLAUDE.md` and `CONTRIBUTING.md` are refused by the write gate with `rejected_path_not_indexable (not_in_indexed_prefixes)`, so no proposal can add a `status`. Files that a tool reads verbatim and hashes (for example reviewer prompts) must not gain front matter, because that would change the hash. Declare them with `KB_STATUS_EXEMPT_PATHS`, a comma-separated list of `fnmatch` globs against the path relative to the bundle root (for example `CLAUDE.md,CONTRIBUTING.md,prompts/*`). A status-less file that matches is left out of `missing_status` and the `missing_status` CTA, and `kb_health` reports the count as `status_exempt`; `kb_health(verbose=True)` lists the files in `status_exempt_paths`, so the exemption stays visible. Exempt files stay indexed and searchable and are never modified. Status-less files that do not match still count as missing.
+
 ## 6. Governed-lane recap and hook wiring (issue #112)
 
 Governed-lane write protection (see `docs/serving.md` and `SECURITY.md`)

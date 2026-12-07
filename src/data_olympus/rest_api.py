@@ -334,6 +334,8 @@ def _propose_status(status: str) -> int:
         # (issue #311) or a malformed capture envelope (issue #141), refused
         # before anything was claimed or written.
         return 400
+    # Fail closed: any other status, including an unmapped future rejected_*
+    # one, is an error code and never a 2xx.
     return 400
 
 
@@ -361,7 +363,12 @@ def _resolve_status(status: str) -> int:
         # committed, so it answers 400 here as it does on propose.
         return 400
     if status == "rejected":
+        # The caller's own "reject" decision was recorded: a successful outcome.
         return 200
+    if status.startswith("rejected_"):
+        # Fail closed: a refusal status with no mapping above must never read
+        # as success. It answers 400 until it is given a code on purpose.
+        return 400
     return 200
 
 
@@ -479,7 +486,11 @@ def register_routes(
         status = 503 if resp.degraded else 200
         verbose = _query_bool(request.query_params.get("verbose"))
         authorized = _health_authorized(request, registry)
-        resp = resp.redact_path_locks(authorized=authorized)
+        resp = resp.redact_path_locks(authorized=authorized).with_auth_state(
+            required=state.config.auth_required,
+            configured=registry.auth_configured,
+            authorized=authorized,
+        )
         headers = (
             {"Cache-Control": "private", "Vary": "Authorization"}
             if registry.auth_configured else None
