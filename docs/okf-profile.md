@@ -396,9 +396,10 @@ and does not duplicate that comparison's structure.
 
   **What provenance leaves with the files.** Only the `generated` mapping
   (`{ by, at }`) is in the files. It records who or what produced the current
-  content and when it last meaningfully changed, so once a person edits
-  agent-written content it can no longer show the original producer. The write
-  provenance stays in git history, in the commit trailers `KB-Agent-Identity`,
+  content and when it last meaningfully changed. It is one mapping, so it
+  cannot be relied on to show both the original producer and the latest editor,
+  and a proposed edit may carry whatever frontmatter its author supplies. The
+  write provenance stays in git history, in the commit trailers `KB-Agent-Identity`,
   `KB-Source-Session`, `KB-Operator-Confirmed`, `KB-Proposal-Type`,
   `KB-Target-Tier`, `KB-Target-Path` and `KB-Confidence`, plus `KB-Pending-Id`
   when the write went through review. A tarball, a vendored copy or a published
