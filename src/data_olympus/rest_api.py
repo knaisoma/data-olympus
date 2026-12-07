@@ -934,17 +934,30 @@ def register_routes(
             if state.audit_log is None:
                 body: dict[str, object] = {"ok": True, "first_broken_index": -1}
                 if against == "git":
-                    body["git"] = {"ok": True, "checked": 0,
+                    body["git"] = {"ok": True, "checked": 0, "unchecked": 0,
                                    "missing_commits": [], "mismatches": [],
                                    "malformed": []}
                 return JSONResponse(body)
-            ok, idx = await _offload(state.audit_log.verify)
-            body = {"ok": ok, "first_broken_index": idx}
-            if against == "git":
-                body["git"] = await _offload(
-                    state.audit_log.verify_against_git,
-                    str(state.config.kb_main_path))
-            return JSONResponse(body)
+            audit_log = state.audit_log
+            if against != "git":
+                ok, idx = await _offload(audit_log.verify)
+                return JSONResponse({"ok": ok, "first_broken_index": idx})
+            from data_olympus.audit_log import VerifyBusyError
+
+            def _both() -> dict[str, object]:
+                # One read of the log feeds both the chain and the git check.
+                segments = audit_log.snapshot_lines()
+                ok, idx = audit_log.verify(segments)
+                return {"ok": ok, "first_broken_index": idx,
+                        "git": audit_log.verify_against_git(
+                            str(state.config.kb_main_path), segments)}
+            try:
+                return JSONResponse(await _offload(_both))
+            except VerifyBusyError:
+                return JSONResponse(
+                    {"error": "verify_busy",
+                     "detail": "another git verification is running"},
+                    status_code=429)
 
         @app.custom_route("/api/v1/consult", methods=["POST"])
         async def consult(request: Request) -> JSONResponse:

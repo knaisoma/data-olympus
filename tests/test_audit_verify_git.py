@@ -178,3 +178,104 @@ def test_verify_git_git_failure_is_reported_not_raised(
     res = log.verify_against_git(str(repo))
     assert res["ok"] is False
     assert [m["reason"] for m in res["malformed"]] == ["git_error"]
+
+
+def test_missing_commit_is_reported_even_with_unusable_path_or_blob(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    base = {"ts": 1.0, "event_type": "propose_memory", "status": "committed",
+            "commit_sha": "f" * 40}
+    log.append({**base, "target_path": "a\0b.md"})
+    log.append({**base, "target_path": "a.md", "blob_sha": "zz"})
+    log.append({**base, "target_path": "a.md", "blob_sha": None})
+    res = log.verify_against_git(str(repo))
+    assert len(res["missing_commits"]) == 3
+    assert res["malformed"] == []
+
+
+def test_status_migrate_events_are_not_git_commits(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    log.append({"ts": 1.0, "event_type": "status_migrate", "status": "committed",
+                "target_path": "a.md", "value": "draft"})
+    res = log.verify_against_git(str(repo))
+    assert res["ok"] is True and res["checked"] == 0
+
+
+def test_verify_git_is_bounded_and_single_flight(
+        tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    from data_olympus import audit_log as mod
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    for _ in range(5):
+        _event(log, sha, "a.md", blob)
+    monkeypatch.setattr(mod, "MAX_GIT_CHECKED", 2)
+    res = log.verify_against_git(str(repo))
+    assert res["checked"] == 2 and res["unchecked"] == 3 and res["ok"] is False
+    # Fixed number of git processes however many events: not one set per event.
+    calls: list[tuple] = []
+    real = subprocess.run
+
+    def spy(*a, **k):
+        calls.append(a)
+        return real(*a, **k)
+    monkeypatch.setattr(mod.subprocess, "run", spy)
+    monkeypatch.setattr(mod, "MAX_GIT_CHECKED", 100)
+    log.verify_against_git(str(repo))
+    assert len(calls) <= 5
+    assert log._git_gate.acquire(blocking=False)
+    with pytest.raises(mod.VerifyBusyError):
+        log.verify_against_git(str(repo))
+    log._git_gate.release()
+
+
+def test_chain_and_git_verify_share_one_log_read(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    sha, blob = _commit(repo, "a.md", "one\n")
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _event(log, sha, "a.md", blob)
+    segs = log.snapshot_lines()
+    assert log.verify(segs) == (True, -1)
+    assert log.verify_against_git(str(repo), segs)["checked"] == 1
+
+
+def test_append_failure_shows_in_kb_health_and_logs_no_content(
+        tmp_path: Path, caplog) -> None:
+    from data_olympus.index import Index
+    from data_olympus.tools_read import kb_health_fn
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    log = AuditLog(log_path=str(blocker / "sub" / "audit.log"))
+    secret_path = "projects/x/AKIAABCDEFGHIJKLMNOP.md"
+    with caplog.at_level("WARNING"):
+        _emit_audit(log, event_type="propose_memory", status="committed",
+                    target_path=secret_path, commit_sha="a" * 40)
+    assert secret_path not in caplog.text and "AKIA" not in caplog.text
+    idx = Index(tmp_path / "i.db")
+    idx.build(tmp_path, source_commit="c")
+    health = kb_health_fn(idx=idx, last_git_pull_at=1.0, staleness_degraded_sec=600,
+                          audit_append_failures=log.append_failures)
+    assert health.audit_append_failures == 1
+
+
+def test_blob_lookup_warning_does_not_log_the_path(
+        tmp_path: Path, caplog) -> None:
+    repo = _repo(tmp_path)
+    sha, _ = _commit(repo, "a.md", "one\n")
+    with caplog.at_level("WARNING"):
+        assert _committed_blob(str(repo), sha, "AKIAABCDEFGHIJKLMNOP.md") is None
+    assert "AKIA" not in caplog.text
+
+
+def test_audit_query_keeps_blob_sha(tmp_path: Path) -> None:
+    from data_olympus.models import AuditEvent
+    log = AuditLog(log_path=str(tmp_path / "audit.log"))
+    _emit_audit(log, event_type="propose_memory", status="committed",
+                target_path="a.md", commit_sha="a" * 40, blob_sha="b" * 40)
+    assert AuditEvent(**next(log.iter_filtered())).blob_sha == "b" * 40

@@ -85,6 +85,10 @@ event with no usable `commit_sha` or `target_path`, a bad `blob_sha`, or an
 unparseable log line) and `mismatches` (the commit did not touch the path, or
 the blob at that commit differs from the event's `blob_sha`). Each entry names the
 `event_id`. Events written before `blob_sha` existed skip the blob comparison.
+Bootstrap commits have one event per file. `status_migrate` events edit files
+without a commit and are not checked. One request checks at most the newest 5000
+committed events; `unchecked` counts the rest and `ok` is then false. Only one
+git verification runs at a time; a second gets 429 `verify_busy`.
 
 `audit_append_failures` in `/health` and `kb_health` counts audit events that could
 not be appended since the server started. Anything above 0 means the log is missing

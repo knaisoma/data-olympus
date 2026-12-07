@@ -713,6 +713,8 @@ class AuditEvent(BaseModel):
     confidence: float | None = None
     pending_id: str | None = None
     commit_sha: str | None = None
+    # Git blob id of the written file at commit_sha (issue #516).
+    blob_sha: str | None = None
     reason: str | None = None
     remote_addr: str | None = None
     # issue #71 secret-scanning gate: the pattern NAME (never the matched

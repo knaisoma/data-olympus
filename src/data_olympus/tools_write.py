@@ -495,8 +495,8 @@ def _committed_blob(worktree_path: str, sha: str, target_path: str) -> str | Non
         ).strip() or None
     except Exception:  # noqa: BLE001 - never fail a commit that already happened
         # The audit event then records ``blob_sha: null`` and verify reports it.
-        _log.warning("could not read blob sha for %s in %s", target_path, sha,
-                     exc_info=True)
+        # No path or exception text: both can carry credential-shaped input.
+        _log.warning("could not read blob sha for commit %s", sha[:12])
         return None
 
 
@@ -535,35 +535,30 @@ def _emit_audit(
         extra["principal"] = principal
     # Audit emission is best-effort: it never fails the write, but a failure is
     # counted (kb_health ``audit_append_failures``) so it is not silent (#516).
-    try:
-        audit_log.append({
-            "ts": time.time(),
-            "event_type": event_type,
-            "status": status,
-            "agent_identity": agent_identity,
-            "source_session": source_session,
-            "target_path": target_path,
-            "target_tier": target_tier,
-            "confidence": confidence,
-            "pending_id": pending_id,
-            "commit_sha": commit_sha,
-            # A committed write always records the key; null marks a failed lookup.
-            **({"blob_sha": blob_sha or None}
-               if blob_sha or (status == "committed" and commit_sha) else {}),
-            "reason": reason,
-            "remote_addr": remote_addr,
-            "matching_pattern": matching_pattern,
-            "secret_scan_override": secret_scan_override,
-            "evidence": evidence,
-            "demotion_reason": demotion_reason,
-            "injection_suspect": injection_suspect,
-            "writing_rules": writing_rules,
-            **extra,
-        })
-    except Exception:
-        audit_log.append_failures += 1
-        _log.warning("audit append failed (event_type=%s status=%s)",
-                     event_type, status, exc_info=True)
+    audit_log.append_best_effort({
+        "ts": time.time(),
+        "event_type": event_type,
+        "status": status,
+        "agent_identity": agent_identity,
+        "source_session": source_session,
+        "target_path": target_path,
+        "target_tier": target_tier,
+        "confidence": confidence,
+        "pending_id": pending_id,
+        "commit_sha": commit_sha,
+        # A committed write always records the key; null marks a failed lookup.
+        **({"blob_sha": blob_sha or None}
+           if blob_sha or (status == "committed" and commit_sha) else {}),
+        "reason": reason,
+        "remote_addr": remote_addr,
+        "matching_pattern": matching_pattern,
+        "secret_scan_override": secret_scan_override,
+        "evidence": evidence,
+        "demotion_reason": demotion_reason,
+        "injection_suspect": injection_suspect,
+        "writing_rules": writing_rules,
+        **extra,
+    })
 
 
 def _rule_audit(findings: list[str] | None, outcome: str) -> str | None:
@@ -1293,6 +1288,7 @@ def commit_multifile_in_worktree(
     writing_rule_sink: list[str] | None = None,
     writing_rule_exempt: bool = False,
     new_files_only: bool = False,
+    blobs_out: dict[str, str | None] | None = None,
 ) -> tuple[str, str]:
     """Serialized multi-file write -> add -> ONE commit -> enqueue (Codex Blocker 2).
 
@@ -1455,6 +1451,12 @@ def commit_multifile_in_worktree(
             with contextlib.suppress(Exception):
                 reset_worktree(wt.path)
             raise
+        if blobs_out is not None:
+            # Per-file blob ids read from the commit itself, for the audit
+            # events of callers that record one event per committed file.
+            for f in files:
+                blobs_out[f["target_path"]] = _committed_blob(
+                    wt.path, sha, f["target_path"])
         push_state = _enqueue_after_commit(push_queue, sha, wt.path, push_meta)
         return sha, push_state
 
