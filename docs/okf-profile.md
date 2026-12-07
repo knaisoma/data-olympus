@@ -393,6 +393,22 @@ and does not duplicate that comparison's structure.
   principle (a data-olympus bundle could be signed with `signed-okf` tooling
   as an additional, external layer) but nothing in data-olympus verifies or
   produces a `signed-okf` manifest today.
+
+  **What provenance leaves with the files.** Only the `generated` mapping
+  (`{ by, at }`) is in the files. It records who or what produced the current
+  content and when it last meaningfully changed. It is one mapping, so it
+  cannot be relied on to show both the original producer and the latest editor,
+  and a proposed edit may carry whatever frontmatter its author supplies. The
+  write provenance stays in git history, in the commit trailers `KB-Agent-Identity`,
+  `KB-Source-Session`, `KB-Operator-Confirmed`, `KB-Proposal-Type`,
+  `KB-Target-Tier`, `KB-Target-Path` and `KB-Confidence`, plus `KB-Pending-Id`
+  when the write went through review. A tarball, a vendored copy or a published
+  subset of the corpus does not carry them. Whoever copies files out of the
+  repository can still read `generated`, but cannot answer who wrote a change or
+  whether an operator confirmed it unless they also keep the repository. No
+  frontmatter field for production provenance is added here; that waits on the
+  upstream `revised` proposal
+  ([open-knowledge-format#28](https://github.com/GoogleCloudPlatform/open-knowledge-format/issues/28)).
 - **Generic memory/RAG MCP servers** (Cognee, Zep/Graphiti, Mem0, Letta,
   Supermemory) are covered in depth in
   [`docs/comparison.md`](comparison.md#agent-memory--knowledge-layers-cognee-zepgraphiti-and-peers).
