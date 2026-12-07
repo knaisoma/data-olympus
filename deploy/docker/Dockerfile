@@ -31,7 +31,7 @@ FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15d
 #   docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version>
 #   gh attestation verify oci://ghcr.io/astral-sh/uv@<index digest> --owner astral-sh
 # (signer: astral-sh/uv .github/workflows/publish-docker-image.yml).
-COPY --from=ghcr.io/astral-sh/uv:0.12.23@sha256:61d393e44e249f2e4b526b6c7ddcecce245946826e608e11c93ad4f5bba55b21 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /uvx /usr/local/bin/
 
 # Use the base image's interpreter, never a downloaded one, so the venv points
 # at the path the runtime stage also has; copy files out of the uv cache rather
