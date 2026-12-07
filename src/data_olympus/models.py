@@ -120,6 +120,31 @@ class HealthResponse(BaseModel):
     # only); kb_health(verbose=True) lists every exempt file.
     status_exempt: int = 0
     status_exempt_paths: list[str] = []
+    # Authentication posture (KB_AUTH_REQUIRED). Set only for a caller that is
+    # authorized to see it (auth not configured, or a valid token), so an
+    # external probe can assert the state without sending a write. None, and so
+    # omitted in compact mode, otherwise.
+    auth_required: bool | None = None
+    auth_configured: bool | None = None
+
+    def with_auth_state(
+        self, *, required: bool, configured: bool, authorized: bool,
+    ) -> HealthResponse:
+        """Return a copy carrying the auth posture when the caller may see it."""
+        if not authorized:
+            return self
+        return self.model_copy(
+            update={"auth_required": required, "auth_configured": configured}
+        )
+
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """Full dump. The auth posture is omitted (not null) for a caller that
+        may not see it, so the documented shape holds in verbose mode too."""
+        out = super().model_dump(**kwargs)
+        for key in ("auth_required", "auth_configured"):
+            if key in out and out[key] is None:
+                del out[key]
+        return out
 
     # Health fields always present in compact mode even when falsy, because a
     # consumer branches on them (bin/kb and the REST 503 path read ``degraded``;

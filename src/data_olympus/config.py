@@ -94,6 +94,8 @@ class Config:
     audit_max_bytes: int = 0
     auth_token: str = ""
     auth_principals: list[dict[str, Any]] = field(default_factory=list)
+    # KB_AUTH_REQUIRED: refuse to start unless a usable principal is configured.
+    auth_required: bool = False
     consult_ttl_sec: int = 300
     # What a fresh explicit consult clears (KB_GATE_CLEARANCE, issue #296):
     # "intent" clears only the governed actions the consult's intent covers;
@@ -411,7 +413,9 @@ _STRICT_BOOL_TRUE = ("1", "true", "yes", "on")
 _STRICT_BOOL_FALSE = ("0", "false", "no", "off")
 
 
-def _env_bool_strict(name: str, default: bool = False) -> bool:
+def _env_bool_strict(
+    name: str, default: bool = False, *, show_value: bool = True
+) -> bool:
     """Parse a boolean setting that must not misread a typo (issues #314, #315).
 
     True for 1/true/yes/on, False for 0/false/no/off, case-insensitive with
@@ -426,9 +430,10 @@ def _env_bool_strict(name: str, default: bool = False) -> bool:
         return False
     if value in _STRICT_BOOL_TRUE:
         return True
+    shown = f"; got {raw!r}" if show_value else ""
     raise ValueError(
         f"{name} must be one of {', '.join(_STRICT_BOOL_TRUE + _STRICT_BOOL_FALSE)} "
-        f"(case-insensitive), or unset; got {raw!r}"
+        f"(case-insensitive), or unset{shown}"
     )
 
 
@@ -493,6 +498,55 @@ def _load_secret_scan_extra_patterns(raw: str) -> tuple[str, ...]:
     entries = split_extra_secret_patterns(raw)
     compile_extra_secret_patterns(entries, strict=True)
     return tuple(str(e) for e in entries)
+
+
+def _is_sendable_token(token: str) -> bool:
+    """True if every character is printable ASCII and not a space, so a client
+    can send the token exactly in an Authorization header."""
+    return all("!" <= ch <= "~" for ch in token)
+
+
+def check_auth_required(auth_token: str, auth_principals: list[dict[str, Any]]) -> None:
+    """Raise ValueError unless a usable principal is configured (KB_AUTH_REQUIRED).
+
+    A usable principal is a non-blank string token or a principal entry with a
+    non-blank string token made only of printable ASCII characters without
+    spaces (anything else cannot be sent in a header and is refused). A blank token alongside a
+    usable principal is allowed (build_app then drops it). A token that is not a string is
+    refused, never coerced. Names the settings only; never prints a value.
+    """
+    if not isinstance(auth_token, str):
+        raise ValueError("KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN is not a string")
+    usable = False
+    if auth_token.strip():
+        if not _is_sendable_token(auth_token):
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but KB_AUTH_TOKEN contains whitespace "
+                "or characters that cannot be sent in an Authorization header"
+            )
+        usable = True
+    for number, spec in enumerate(auth_principals, start=1):
+        token = spec.get("token") if isinstance(spec, dict) else None
+        if not isinstance(token, str):
+            raise ValueError(
+                "KB_AUTH_REQUIRED is set but KB_AUTH_PRINCIPALS entry "
+                f"{number} has no string 'token'"
+            )
+        if token.strip():
+            # The registry strips principal tokens before comparing them.
+            if not _is_sendable_token(token.strip()):
+                raise ValueError(
+                    "KB_AUTH_REQUIRED is set but KB_AUTH_PRINCIPALS entry "
+                    f"{number} has a token with whitespace or characters that "
+                    "cannot be sent in an Authorization header"
+                )
+            usable = True
+    if usable:
+        return
+    raise ValueError(
+        "KB_AUTH_REQUIRED is set but no usable principal is configured; "
+        "set a non-empty KB_AUTH_TOKEN or a KB_AUTH_PRINCIPALS entry with a token"
+    )
 
 
 def load_config() -> Config:
@@ -560,8 +614,18 @@ def load_config() -> Config:
     audit_max_bytes = int(os.getenv("KB_AUDIT_MAX_BYTES", "0"))
     auth_token = os.getenv("KB_AUTH_TOKEN", "")
     from data_olympus.principals import parse_principals_env
-    # Raises when set but malformed: dropping it could leave auth off.
-    auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
+    auth_required = _env_bool_strict("KB_AUTH_REQUIRED", show_value=False)
+    # Raises when set but malformed: dropping it could leave auth off. In
+    # required mode the error also names KB_AUTH_REQUIRED (the messages carry
+    # no values).
+    try:
+        auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
+    except ValueError as exc:
+        if not auth_required:
+            raise
+        raise ValueError(f"KB_AUTH_REQUIRED is set but {exc}") from None
+    if auth_required:
+        check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))
     gate_clearance = _load_gate_clearance(os.getenv("KB_GATE_CLEARANCE", ""))
     ledger_path = os.getenv("KB_LEDGER_PATH", "/state/ledger.json")
@@ -664,6 +728,7 @@ def load_config() -> Config:
         audit_max_bytes=audit_max_bytes,
         auth_token=auth_token,
         auth_principals=auth_principals,
+        auth_required=auth_required,
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,
         ledger_path=ledger_path,
