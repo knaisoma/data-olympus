@@ -1,9 +1,20 @@
 """Latency harness: percentile maths and a small end-to-end measurement."""
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
+
 import pytest
 
-from benchmarks.latency import format_report, measure, percentile, summarize
+from benchmarks.latency import (
+    _check_gate,
+    format_report,
+    main,
+    measure,
+    percentile,
+    summarize,
+)
 
 
 def test_percentile_nearest_rank() -> None:
@@ -26,18 +37,69 @@ def test_summarize_reports_median_and_p95() -> None:
     assert s == {"n": 5, "median_ms": 3.0, "p95_ms": 100.0}
 
 
-def test_measure_covers_search_and_gate_in_process_and_loopback() -> None:
+RESULT_FILES = (
+    "benchmarks/results/results.json",
+    "benchmarks/results/report.md",
+    "benchmarks/results/receipt.json",
+)
+
+
+def _digests() -> dict[str, str]:
+    root = Path(__file__).resolve().parent.parent
+    return {f: hashlib.sha256((root / f).read_bytes()).hexdigest() for f in RESULT_FILES}
+
+
+def test_measure_reports_every_row_with_exact_counts_and_keys() -> None:
+    before = _digests()
     r = measure(n=30, repeats=1)
+    assert _digests() == before  # committed benchmark outputs are untouched
     assert r["corpus_size"] == 30
     assert r["machine"]["platform"] and r["machine"]["cpu_count"]
     assert set(r["search"]) == {"index", "in_process", "loopback_http"}
     assert set(r["gate_check"]) == {"allow", "consult_required"}
+    for modes in r["gate_check"].values():
+        assert set(modes) == {"in_process", "loopback_http"}
     stats = [
         *r["search"].values(),
         *(m for kind in r["gate_check"].values() for m in kind.values()),
     ]
+    assert len(stats) == 7
     for s in stats:
-        assert s["n"] > 0
+        assert s["n"] == r["queries"] > 0  # one sample per timed call
         assert 0 < s["median_ms"] <= s["p95_ms"]
     report = format_report(r)
-    assert "30 documents" in report and "median" in report and "p95" in report
+    m = r["machine"]
+    for needle in ("30 documents", "median", "p95", m["platform"], m["processor"],
+                   f"{m['cpu_count']} CPUs", m["python"],
+                   "gate check (allow), in_process", "gate check (allow), loopback_http",
+                   "gate check (consult_required), in_process",
+                   "gate check (consult_required), loopback_http",
+                   "search, index", "search, in_process", "search, loopback_http"):
+        assert needle in report
+
+
+def test_gate_verdict_mismatch_fails_the_measurement() -> None:
+    class Resp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, str]:
+            return {"verdict": "allow"}
+
+    _check_gate(Resp(), "allow")
+    with pytest.raises(RuntimeError):
+        _check_gate(Resp(), "consult_required")
+
+
+def test_main_writes_nothing_without_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["latency", "--n", "20", "--repeats", "1"])
+    main()
+    assert list(tmp_path.iterdir()) == []
+    assert "median" in capsys.readouterr().out
+    out = tmp_path / "x" / "lat.json"
+    monkeypatch.setattr("sys.argv", ["latency", "--n", "20", "--repeats", "1", "--out", str(out)])
+    main()
+    assert json.loads(out.read_text())["corpus_size"] == 20

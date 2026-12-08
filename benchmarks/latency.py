@@ -3,6 +3,8 @@
 Usage:
     python -m benchmarks.latency [--n 250] [--repeats 5] [--out PATH]
 
+``--out`` is optional; without it the report is only printed.
+
 Measures, over the synthetic corpus (``generate_corpus``, seed 0):
 
 - ``search``: ``Index.search`` called directly (``index``), ``GET /api/v1/search``
@@ -12,11 +14,15 @@ Measures, over the synthetic corpus (``generate_corpus``, seed 0):
   once for an ungoverned action (``allow``) and once for a governed action with
   no consultation (``consult_required``).
 
-The difference between ``loopback_http`` and ``in_process`` is the transport cost
-(socket, HTTP parsing, serialisation). Each figure is a median and a p95 in
-milliseconds. This module does not touch the committed result files or the
-receipt: the figures are machine specific, so they are printed and written to
-``benchmarks/results/latency.json`` only when this command is run.
+``in_process`` leaves out the socket and the HTTP server but still includes the
+ASGI app, routing, JSON handling and the client's request building, so it is not
+a pure server figure. The gap to ``loopback_http`` is mostly socket and HTTP
+server cost, measured on one machine with client and server sharing the CPUs.
+Each figure is a median and a p95 in milliseconds. Every gate response is
+checked for the verdict it is reported under, and every search for HTTP 200 and
+a hits list (some queries are negative and legitimately return none). The
+figures are machine specific, so this module never touches the committed result
+files or the receipt, and writes JSON only when ``--out`` is given.
 """
 from __future__ import annotations
 
@@ -70,14 +76,21 @@ def machine_description() -> dict[str, str | int | None]:
     }
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
 def _gate_body(action: dict[str, str]) -> dict[str, str]:
     return {"workspace": GATE_WORKSPACE, "session_id": GATE_SESSION, **action}
+
+
+def _check_gate(response: Any, verdict: str) -> None:
+    response.raise_for_status()
+    got = response.json().get("verdict")
+    if got != verdict:
+        raise RuntimeError(f"gate check returned verdict {got!r}, expected {verdict!r}")
+
+
+def _check_search(response: Any) -> None:
+    response.raise_for_status()
+    if not isinstance(response.json().get("hits"), list):
+        raise RuntimeError("search response has no hits list")
 
 
 def _search_params(q: str) -> dict[str, Any]:
@@ -114,7 +127,7 @@ def measure(*, n: int = 250, repeats: int = 5) -> dict[str, Any]:
         app = build_app(
             kb_main_path=corpus, kb_index_path=tmp / "server.db",
             sync_interval_sec=3600, staleness_degraded_sec=10**9,
-            bootstrap_now=True, audit_log_path=str(tmp / "audit.jsonl"),
+            bootstrap_now=True,
         ).http_app()
 
         def fresh() -> dict[str, list[float]]:
@@ -128,28 +141,42 @@ def measure(*, n: int = 250, repeats: int = 5) -> dict[str, Any]:
                 for q in queries[:WARMUP]:
                     await c.get("/api/v1/search", params=_search_params(q))
 
-                async def timed(kind: str, request: Any) -> None:
+                async def timed(kind: str, request: Any, verdict: str | None) -> None:
                     t0 = time.perf_counter()
                     r = await request
                     res[kind].append((time.perf_counter() - t0) * 1000.0)
-                    r.raise_for_status()
+                    if verdict is None:
+                        _check_search(r)
+                    else:
+                        _check_gate(r, verdict)
 
                 for q in queries:
-                    await timed("search", c.get("/api/v1/search", params=_search_params(q)))
+                    await timed("search", c.get(
+                        "/api/v1/search", params=_search_params(q)), None)
                 for _ in queries:
                     await timed("gate_allow", c.post(
-                        "/api/v1/gate/check", json=_gate_body(UNGOVERNED)))
+                        "/api/v1/gate/check", json=_gate_body(UNGOVERNED)), "allow")
                     await timed("gate_block", c.post(
-                        "/api/v1/gate/check", json=_gate_body(GOVERNED)))
+                        "/api/v1/gate/check", json=_gate_body(GOVERNED)),
+                        "consult_required")
             return res
 
         proc = asyncio.run(in_process())
 
         # Loopback HTTP: a real uvicorn server on 127.0.0.1.
-        port = _free_port()
+        # The listening socket is bound here and handed to uvicorn, so the port
+        # cannot be taken by another process between choosing it and serving.
+        sock = socket.socket()
+        # TCP_NODELAY on the listener is inherited by accepted connections; without
+        # it a pre-bound socket adds a delayed-ACK stall of about 40 ms per call.
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(128)
+        port = int(sock.getsockname()[1])
         server = uvicorn.Server(uvicorn.Config(
-            app, host="127.0.0.1", port=port, log_level="error", access_log=False))
-        thread = threading.Thread(target=server.run, daemon=True)
+            app, log_level="error", access_log=False))
+        thread = threading.Thread(
+            target=lambda: server.run(sockets=[sock]), daemon=True)
         thread.start()
         loop = fresh()
         try:
@@ -158,26 +185,32 @@ def measure(*, n: int = 250, repeats: int = 5) -> dict[str, Any]:
                 if time.time() > deadline:
                     raise RuntimeError("benchmark server did not start")
                 time.sleep(0.05)
-            with httpx.Client(base_url=f"http://127.0.0.1:{port}") as c:
+            # trust_env=False: proxy variables must not route loopback traffic.
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as c:
                 for q in queries[:WARMUP]:
                     c.get("/api/v1/search", params=_search_params(q))
 
-                def timed(kind: str, method: str, url: str, **kw: Any) -> None:
+                def timed(kind: str, method: str, url: str,
+                          verdict: str | None, **kw: Any) -> None:
                     t0 = time.perf_counter()
                     r = c.request(method, url, **kw)
                     loop[kind].append((time.perf_counter() - t0) * 1000.0)
-                    r.raise_for_status()
+                    if verdict is None:
+                        _check_search(r)
+                    else:
+                        _check_gate(r, verdict)
 
                 for q in queries:
-                    timed("search", "GET", "/api/v1/search", params=_search_params(q))
+                    timed("search", "GET", "/api/v1/search", None, params=_search_params(q))
                 for _ in queries:
-                    timed("gate_allow", "POST", "/api/v1/gate/check",
+                    timed("gate_allow", "POST", "/api/v1/gate/check", "allow",
                           json=_gate_body(UNGOVERNED))
                     timed("gate_block", "POST", "/api/v1/gate/check",
-                          json=_gate_body(GOVERNED))
+                          "consult_required", json=_gate_body(GOVERNED))
         finally:
             server.should_exit = True
             thread.join(timeout=10)
+            sock.close()
 
     return {
         "corpus_size": n,
@@ -229,13 +262,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Measure search and gate check latency.")
     ap.add_argument("--n", type=int, default=250, help="corpus size (default: 250)")
     ap.add_argument("--repeats", type=int, default=5, help="passes over the query set")
-    ap.add_argument("--out", type=Path, default=Path("benchmarks/results/latency.json"))
+    ap.add_argument("--out", type=Path, default=None,
+                    help="also write the figures as JSON to this path")
     args = ap.parse_args()
     result = measure(n=args.n, repeats=args.repeats)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, indent=2) + "\n")
     print(format_report(result))
-    print(f"\nWritten to {args.out}")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2) + "\n")
+        print(f"\nWritten to {args.out}")
 
 
 if __name__ == "__main__":
