@@ -3,7 +3,8 @@
 Usage:
     python -m benchmarks.latency [--n 250] [--repeats 5] [--out PATH]
 
-``--out`` is optional; without it the report is only printed.
+``--out`` is optional; without it the report is only printed. It refuses to
+overwrite anything inside benchmarks/ or any existing file that is not a latency result.
 
 Measures, over the synthetic corpus (``generate_corpus``, seed 0):
 
@@ -258,6 +259,29 @@ def format_report(r: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def check_out_path(path: Path) -> Path:
+    """Refuse an ``--out`` that would replace an existing benchmark artifact.
+
+    Anything under ``benchmarks/`` other than a new file, and any existing file
+    that is not a previous latency result, is rejected.
+    """
+    target = path.resolve()
+    bench = Path(__file__).resolve().parent
+    if target.is_relative_to(bench) and (target.is_dir() or target.exists()):
+        raise SystemExit(f"refusing to overwrite {path}: it is inside benchmarks/")
+    if target.is_dir():
+        raise SystemExit(f"refusing to write {path}: it is a directory")
+    if target.exists():
+        try:
+            data = json.loads(target.read_text())
+            ok = isinstance(data, dict) and "corpus_size" in data and "search" in data
+        except (ValueError, OSError):
+            ok = False
+        if not ok:
+            raise SystemExit(f"refusing to overwrite {path}: not a latency result")
+    return target
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Measure search and gate check latency.")
     ap.add_argument("--n", type=int, default=250, help="corpus size (default: 250)")
@@ -265,11 +289,12 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None,
                     help="also write the figures as JSON to this path")
     args = ap.parse_args()
+    out = check_out_path(args.out) if args.out is not None else None
     result = measure(n=args.n, repeats=args.repeats)
     print(format_report(result))
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(result, indent=2) + "\n")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=2) + "\n")
         print(f"\nWritten to {args.out}")
 
 

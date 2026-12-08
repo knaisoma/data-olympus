@@ -103,3 +103,32 @@ def test_main_writes_nothing_without_out(
     monkeypatch.setattr("sys.argv", ["latency", "--n", "20", "--repeats", "1", "--out", str(out)])
     main()
     assert json.loads(out.read_text())["corpus_size"] == 20
+
+
+@pytest.mark.parametrize(
+    "name", ["results/results.json", "results/report.md", "results/receipt.json",
+             "governance_results/ablation.json", "latency.py"]
+)
+def test_out_refuses_to_overwrite_benchmark_artifacts(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    import benchmarks.latency as lat
+
+    target = Path(lat.__file__).resolve().parent / name
+    before = target.read_bytes()
+    argv = ["latency", "--n", "20", "--repeats", "1", "--out", str(target)]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit):
+        main()
+    assert target.read_bytes() == before
+
+
+def test_out_refuses_unrelated_existing_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = tmp_path / "notes.json"
+    other.write_text("{}")
+    monkeypatch.setattr("sys.argv", ["latency", "--n", "20", "--repeats", "1", "--out", str(other)])
+    with pytest.raises(SystemExit):
+        main()
+    assert other.read_text() == "{}"
