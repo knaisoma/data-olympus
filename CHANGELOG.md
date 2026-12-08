@@ -14,6 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* `python -m benchmarks.latency` records wall-clock time per call for search and for the pre-tool gate check, in process and over loopback HTTP, checks each response, prints (and writes only with `--out`) a median and a p95 with the corpus size and the machine. `docs/enforcement.md` cites the figures beside `KB_ENFORCE_FAIL_MODE` (#543).
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
 ### Changed

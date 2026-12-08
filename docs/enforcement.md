@@ -187,6 +187,31 @@ numeric field, and report how many in a `skipped` count instead of failing.
 - `KB_ENFORCE_FAIL_MODE` (default `open`): hook behaviour when the server is
   unreachable. `open` allows the action with a warning; `closed` blocks it.
 
+**How long a gate check takes.** Measured with `python -m benchmarks.latency`
+against a synthetic corpus of 250 documents, on an 8 CPU aarch64 Linux machine
+(Python 3.13, the server and the client on the same host), over 2500 calls per
+row:
+
+| `POST /api/v1/gate/check` | median | p95 |
+|---|---|---|
+| in process (no socket) | 0.9 ms | 1.4 ms |
+| over loopback HTTP | 2.4 ms | 3.1 ms |
+
+The two outcomes, an ungoverned action (allowed) and a governed action with no
+consultation (`consult_required`), take the same time within 0.1 ms; the
+harness checks each response for the verdict it reports. The in-process figure
+leaves out the socket and the HTTP server but still includes the ASGI app,
+routing and JSON handling, so it is not pure server time. The gap to the
+loopback figure is mostly socket and HTTP server cost, measured with client and
+server on one machine. For comparison, a search (`GET /api/v1/search`, limit 5)
+takes a median of 10.2 ms and a p95 of 13.7 ms in process, and 12.4 ms and
+16.0 ms over loopback HTTP. The hook's `CURL_MAX_TIME=2` bound is about three
+orders of magnitude above the measured gate check. These figures do not include
+the hook's own process start (`curl`, `jq`), audit log writes (the benchmark
+server has none) or any network between the agent and a remote server, so
+measure on your own deployment before relying on them; `benchmarks/README.md`
+explains how to rerun the measurement.
+
 ## Installing the Claude Code gate
 
 ```bash

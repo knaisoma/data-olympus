@@ -131,6 +131,34 @@ uv run python -m benchmarks.run --tokenizer tiktoken --with-rag
 Results are written to `benchmarks/results/results.json` (machine-readable) and
 `benchmarks/results/report.md` (human-readable).
 
+## Latency
+
+`benchmarks/latency.py` records wall-clock time per call for search and for the
+pre-tool gate check (`POST /api/v1/gate/check`), over the synthetic corpus
+(`n=250`, `seed=0` by default). It reports a median and a p95 in milliseconds,
+and names the corpus size and the machine (platform, processor, CPU count,
+Python). Search is timed three ways: `Index.search` called directly (`index`),
+the REST route through the ASGI app with no socket (`in_process`), and the same
+route over loopback HTTP to a running server (`loopback_http`). The gate check is
+timed in process and over loopback HTTP, for an allowed action and for a
+`consult_required` one. Every gate response is checked for the verdict it is
+reported under, and every search for HTTP 200 and a hits list; a mismatch aborts
+the run. The in-process figure leaves out the socket and the HTTP server but still includes the ASGI app, routing
+and JSON handling, so it is not a pure server time. The gap to loopback is mostly
+socket and HTTP server cost, with client and server sharing one machine. The
+loopback client ignores proxy variables, and the server runs on a socket the
+harness binds itself. The server has no audit log in this run, so the figures do
+not include audit writes.
+
+```bash
+uv run python -m benchmarks.latency [--n 250] [--repeats 5] [--out PATH]
+```
+
+The figures depend on the machine, so the command only prints a table; it writes
+JSON only when `--out` is given, and it never touches the committed `results/`
+artifacts or the receipt. The figures in `docs/enforcement.md` come from this
+command.
+
 ## Governance ablation
 
 A separate ablation measures whether curated `applies_when` trigger metadata
