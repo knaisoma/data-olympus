@@ -365,6 +365,29 @@ example `master`). It names the branch that is fetched, fast-forwarded, rebased
 onto and pushed to; see the core configuration reference in
 [serving.md](serving.md).
 
+The remote does not have to be GitHub. The server pushes to any git remote it
+can reach over SSH, so an in-house host keeps the corpus entirely on your
+network. With the published container image, point `KB_REMOTE_URL` at the
+in-house host and name it in `KB_SSH_KEYSCAN_HOST` so the container trusts
+its host key:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run \
+  -e KB_REMOTE_URL="git@git.example.com:team/kb.git" \
+  -e KB_SSH_KEYSCAN_HOST=git.example.com \
+  data-olympus-mcp
+```
+
+`KB_SSH_KEYSCAN_HOST` is a published container image build-arg and a runtime
+env var: the build scans the named host into the image, and setting it at
+runtime adds a host without a rebuild (see "Running in Kubernetes" in
+[serving.md](serving.md)). For a deployment that also runs with no outbound
+network at all, `KB_DISABLE_VERSION_CHECK` turns off the public
+PyPI/GitHub version check, and `KB_AUTH_PRINCIPALS` registers per-agent
+tokens so each writer has its own credential that can be revoked alone; both
+are described in the core configuration reference and the authentication
+section of [serving.md](serving.md).
+
 Without `KB_REMOTE_URL`, the server runs in read-only mode: the pull loop runs
 but does not push, and the write pipeline is disabled. REST write routes
 (`/api/v1/propose/*`, `/resolve/{id}`, `/onboarding/bootstrap`) return
