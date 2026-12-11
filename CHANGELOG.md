@@ -16,6 +16,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
+* An `in_force=true` `kb_search` response carries `in_force_exclusions`: the number of query-matching documents the in-force filter excluded, bucketed by the failing half of the predicate (`status_class`, `validity_window`, `inbox`, `supersession_graph`), so a caller with no hits can tell an empty corpus from a governing rule that was superseded or has expired. Counts only, never ids; the field is absent when `in_force` is false and no existing field changes meaning (#560).
+
 ### Changed
 
 * SPEC.md section 4.2 and docs/okf-profile.md now point to the current OKF discussion on relationship fields (open-knowledge-format#16) and mark the old knowledge-catalog threads (#148, #151, #159) as historical (#527).

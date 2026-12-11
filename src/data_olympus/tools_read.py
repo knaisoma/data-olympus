@@ -206,6 +206,22 @@ def kb_search_fn(
     else:
         hits = idx.search(query, limit=limit, **search_kwargs)  # type: ignore[arg-type]
     health = idx.health()
+    # In-force filter accounting (issue #560): with in_force=True, report how
+    # many query-matching docs the hard filter excluded, bucketed by the
+    # failing half of the predicate, so a caller with no hits can tell "empty
+    # corpus" from "the governing rule was superseded or expired". Duck-typed
+    # via getattr (same pattern as _graph_excluded_ids) so a minimal test
+    # double exposing only .search/.health/.get keeps working: absent the
+    # method, the field stays omitted. Computed even when the abstain gate
+    # fired -- the accounting describes the filter, not the ranking passes.
+    in_force_exclusions: dict[str, int] | None = None
+    if in_force:
+        breakdown = getattr(idx, "in_force_exclusion_breakdown", None)
+        if breakdown is not None:
+            in_force_exclusions = breakdown(
+                query, tier=tier, category=category, status=status,
+                doc_type=doc_type, today=today,
+            )
     # Graph-exclusion half of the computed per-hit `in_force` (issues #109 +
     # #110 slice 2): the full predicate is status class AND validity window
     # AND not-inbox AND not-graph-excluded, matching the in_force=True SQL
@@ -244,6 +260,7 @@ def kb_search_fn(
         total_returned=len(hits),
         abstained=abstained,
         abstain_reason=abstain_reason,
+        in_force_exclusions=in_force_exclusions,
     )
 
 
