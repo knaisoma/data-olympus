@@ -1079,6 +1079,27 @@ a counter frozen at build time would keep reporting a stale value). The
 short health cache (`health_ttl_sec`, default 5s) bounds its staleness. It
 is a WARNING signal only and does not flip `degraded`.
 
+### Exclusion accounting (issue #560)
+
+An `in_force=true` search response carries an additive `in_force_exclusions`
+field: how many documents matched the query and were removed by the in-force
+filter, bucketed by the failing half of the predicate -- `status_class`
+(status not in the in-force class), `validity_window` (expired or upcoming),
+`inbox` (the memory-inbox floor), and `supersession_graph` (the
+`supersedes`-edge guard). Attribution follows the predicate's own evaluation
+order (inbox, then status class, then window, then graph), so each excluded
+document is counted exactly once and the buckets sum to the total excluded.
+The point: a caller that receives no hits can tell an empty corpus (all
+buckets zero) from a corpus where the governing rule exists but left force
+(a non-zero bucket names why). The field reports counts only, never the
+excluded ids, so a deliberately un-returned rule stays undisclosed beyond
+its exclusion reason. The field is omitted entirely when `in_force` is
+false, and every existing response field keeps its current meaning. The
+count covers the lexical primary channel over the query's own terms under
+the request's facet filters; the expansion, trigram, and dense backfill
+passes are not counted, since the accounting explains why the primary
+retrieval found nothing.
+
 ### Retirement is explainable
 
 `kb_get` by id always resolves regardless of in-force or graph-exclusion

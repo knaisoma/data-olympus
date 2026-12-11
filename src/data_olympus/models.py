@@ -324,6 +324,33 @@ class SearchResponse(BaseModel):
             "'no_signal_match'). None otherwise."
         ),
     )
+    # In-force filter accounting (issue #560): present ONLY when the request
+    # had in_force=True. Counts the documents that matched the query and were
+    # excluded by the hard in-force filter, bucketed by the failing half of
+    # the single-sourced in-force predicate: `status_class`,
+    # `validity_window`, `inbox`, `supersession_graph`. Lets a caller that
+    # receives no hits tell "empty corpus" apart from "the governing rule was
+    # superseded or has expired". Counts only, never ids: deliberately
+    # un-returned rules stay undisclosed beyond their exclusion reasons.
+    in_force_exclusions: dict[str, int] | None = Field(
+        default=None,
+        description=(
+            "Only with in_force=True: how many query-matching documents the "
+            "in-force filter excluded, by predicate half (status_class, "
+            "validity_window, inbox, supersession_graph). Absent/None "
+            "otherwise."
+        ),
+    )
+
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """Full dump. The in-force exclusion accounting is omitted (not null)
+        when the request was not an ``in_force=True`` search, so the
+        documented shape ("present when in_force is true") holds in verbose
+        mode too (same pattern as HealthResponse's auth posture fields)."""
+        out = super().model_dump(**kwargs)
+        if out.get("in_force_exclusions") is None:
+            del out["in_force_exclusions"]
+        return out
 
     def compact_dump(self) -> dict[str, object]:
         """Token-lean search response (issue #65).
@@ -341,6 +368,8 @@ class SearchResponse(BaseModel):
         if self.abstained:
             d["abstained"] = True
             d["abstain_reason"] = self.abstain_reason
+        if self.in_force_exclusions is not None:
+            d["in_force_exclusions"] = self.in_force_exclusions
         return d
 
 
