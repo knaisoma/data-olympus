@@ -980,6 +980,16 @@ def build_app(
         `KB_REVIEW_DUE_AFTER_DAYS`); use `kb_curate` to list every document
         currently showing `freshness: "stale"` for either reason.
 
+        An `in_force=true` response carries `in_force_exclusions`: counts of
+        documents that matched the query and were dropped by the in-force
+        filter, bucketed by the failing half of the predicate
+        (`status_class`, `validity_window`, `inbox`, `supersession_graph`).
+        A zero-hit in-force search with a non-zero bucket means the governing
+        rule exists but left force (retired, expired, superseded, or parked in
+        the memory inbox); all-zero means the corpus simply has no match. The
+        field reports counts only, never the excluded ids. Omitted entirely
+        when `in_force` is false.
+
         abstain: when true, apply the signal gate. If the query matches no
         discriminating column (title/tags/applies_when) it is treated as
         out-of-scope and the search returns NO hits with `abstained: true` and an

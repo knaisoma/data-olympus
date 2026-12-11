@@ -911,6 +911,152 @@ class Index:
             conn.close()
         return {r["target_id"] for r in rows}
 
+    def in_force_exclusion_breakdown(
+        self,
+        query: str,
+        *,
+        tier: str | None = None,
+        category: str | None = None,
+        status: str | None = None,
+        doc_type: str | None = None,
+        today: str | None = None,
+    ) -> dict[str, int]:
+        """Count query-matching docs the hard ``in_force`` filter removes,
+        broken down by the failing half of the predicate (issue #560).
+
+        An ``in_force=True`` search silently drops documents that match the
+        query, so a caller receiving no hits cannot tell an empty corpus from
+        one where the governing rule was superseded or expired. This answers
+        that from ONE aggregate query: among docs that match the query's
+        primary terms under the non-``in_force`` facet filters (tier,
+        category, status, doc_type), how many each half of the single-sourced
+        in-force predicate (``format.validate.is_in_force`` plus the
+        ``supersedes``-graph guard) excluded.
+
+        Buckets (always all four keys, counts sum to the total excluded):
+
+        * ``inbox``: the memory-inbox floor (issue #109) excluded the doc.
+        * ``status_class``: status not in ``IN_FORCE_STATUSES``.
+        * ``validity_window``: expired (``valid_until`` past) or upcoming
+          (``valid_from`` future) despite an in-force status class.
+        * ``supersession_graph``: the doc passes status class, window, and
+          inbox, but is the TARGET of a ``supersedes`` edge whose SOURCE is
+          in force (issue #110 slice 2, ``graph_excluded_ids_sql``).
+
+        Attribution follows the predicate's own evaluation order (inbox first
+        -- it short-circuits ``is_in_force`` -- then status class, then
+        validity window, then the graph guard, which composes downstream of
+        ``is_in_force`` on the served path), so each excluded doc lands in
+        exactly one bucket and a doc failing two halves is attributed to the
+        earlier one. ``supersession_graph`` therefore counts ONLY the
+        forgotten-status-flip case the guard exists for.
+
+        Scope of the count: the lexical (FTS) match channel over the user's
+        own primary terms (same dedupe + ``MAX_QUERY_TERMS`` cap as
+        :meth:`search`, no expansion) with the full column set. Expansion /
+        trigram backfill passes and the optional dense candidate source are
+        not counted: the breakdown explains why the primary retrieval found
+        nothing, which is what a zero-or-few-hit caller acts on.
+
+        Malformed validity dates are stored NULL at build time (the
+        normalize-validity fail-open contract), so they never count as
+        window exclusions here either, matching the retrieval filter exactly.
+
+        Returns ``{bucket: 0}`` for an empty/whitespace query (nothing can
+        match). ``today`` defaults to ``today_iso()`` like :meth:`search`.
+        """
+        resolved_today = today if today is not None else today_iso()
+        terms = list(dict.fromkeys(query.split()))[:MAX_QUERY_TERMS]
+        buckets = {
+            "status_class": 0,
+            "validity_window": 0,
+            "inbox": 0,
+            "supersession_graph": 0,
+        }
+        if not terms:
+            return buckets
+        placeholders = ", ".join("?" for _ in _IN_FORCE_STATUS_LIST)
+        # Mirror is_in_force's evaluation order with mutually exclusive CASEs.
+        # COALESCE on status: a legacy row may hold NULL status (the hits
+        # SELECT applies the same COALESCE), and NULL comparisons against
+        # IN/NOT IN are UNKNOWN, which would silently drop the row from every
+        # bucket instead of counting it under status_class.
+        not_window = (
+            "((docs.valid_from IS NOT NULL AND docs.valid_from > ?) "
+            "OR (docs.valid_until IS NOT NULL AND docs.valid_until < ?))"
+        )
+        # The in-window half of passes_head is the single-sourced fragment the
+        # retrieval filter itself ANDs (IS NULL guards keep it two-valued;
+        # `NOT not_window` would be NULL for a dateless doc and drop the
+        # forgotten-status-flip case -- the one this bucket exists for -- out
+        # of the count).
+        passes_head = (
+            f"(docs.is_inbox = 0 AND COALESCE(docs.status, '') IN ({placeholders})) "
+            f"AND {in_force_sql_fragment()}"
+        )
+        match_query = self._build_match_expr(terms, None)
+        where: list[str] = ["fts MATCH ?"]
+        if tier:
+            where.append("docs.tier = ?")
+        if category:
+            where.append("docs.category = ?")
+        if status:
+            where.append("docs.status = ?")
+        if doc_type:
+            where.append("docs.type = ?")
+        sql = (
+            "SELECT "
+            "SUM(CASE WHEN docs.is_inbox = 1 THEN 1 ELSE 0 END) AS inbox, "
+            f"SUM(CASE WHEN docs.is_inbox = 0 "
+            f"AND COALESCE(docs.status, '') NOT IN ({placeholders}) "
+            "THEN 1 ELSE 0 END) AS status_class, "
+            f"SUM(CASE WHEN docs.is_inbox = 0 AND COALESCE(docs.status, '') IN ({placeholders}) "
+            f"AND {not_window} THEN 1 ELSE 0 END) AS validity_window, "
+            f"SUM(CASE WHEN {passes_head} "
+            f"AND docs.id IN ({graph_excluded_ids_sql(placeholders)}) "
+            "THEN 1 ELSE 0 END) AS supersession_graph "
+            f"FROM fts JOIN docs ON docs.id = fts.id WHERE {' AND '.join(where)}"
+        )
+        # Bind order mirrors placeholder order in the SQL text: the
+        # status_class IN (3), the validity_window IN (3) + its window dates
+        # (2), the graph bucket's passes_head IN (3) + dates (2), then the
+        # graph_excluded_ids_sql IN (3) + dates (2), then MATCH + facets.
+        params: list[object] = []
+        params.extend(_IN_FORCE_STATUS_LIST)
+        params.extend(_IN_FORCE_STATUS_LIST)
+        params.extend([resolved_today, resolved_today])
+        params.extend(_IN_FORCE_STATUS_LIST)
+        params.extend([resolved_today, resolved_today])
+        params.extend(_IN_FORCE_STATUS_LIST)
+        params.extend([resolved_today, resolved_today])
+        params.append(match_query)
+        if tier:
+            params.append(tier)
+        if category:
+            params.append(category)
+        if status:
+            params.append(status)
+        if doc_type:
+            params.append(doc_type)
+        conn = self._connect()
+        try:
+            row = conn.execute(sql, params).fetchone()
+        except sqlite3.Error:
+            # Same fail-open contract as the trigram / graph counters: an
+            # unreadable index reports no exclusions rather than failing the
+            # search response it accompanies.
+            return buckets
+        finally:
+            conn.close()
+        if row is None:
+            return buckets
+        return {
+            "status_class": int(row["status_class"] or 0),
+            "validity_window": int(row["validity_window"] or 0),
+            "inbox": int(row["inbox"] or 0),
+            "supersession_graph": int(row["supersession_graph"] or 0),
+        }
+
     def _resolve_embedder(self) -> Embedder | None:
         """Return the embedder to use, loading it from the threaded config once.
 
