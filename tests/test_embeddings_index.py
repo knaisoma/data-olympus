@@ -332,3 +332,108 @@ def test_public_search_negative_query_not_pulled_in(
         min_cosine=0.9,
     )
     assert dense == []
+
+
+# ---------------------------------------------------------------------------
+# Issue #559: the dense candidate channel applies the in-force filter.
+# ---------------------------------------------------------------------------
+
+
+class _InForceStubEmbedder:
+    """Maps the query word "widget" and the marker "nearest" to one direction, and
+    the marker "eligible" to a slightly different one. Excluded docs are therefore
+    the closest neighbours of the query; eligible docs are further but clear the
+    cosine floor."""
+
+    model_name = "stub"
+
+    def _vec(self, text: str) -> list[float]:
+        t = text.lower()
+        if "widget" in t or "nearest" in t:
+            return [1.0, 0.0]
+        if "eligible" in t:
+            return [0.8, 0.6]
+        return [0.0, 1.0]
+
+    def embed_one(self, text: str) -> list[float]:
+        return self._vec(text)
+
+    def embed_many(self, texts: list[str]) -> list[list[float]]:
+        return [self._vec(t) for t in texts]
+
+
+_EXCLUDED_IDS = {"DOC-RETIRED", "DOC-TARGET", "DOC-EXPIRED"}
+_ELIGIBLE_IDS = {"DOC-OK-1", "DOC-OK-2"}
+
+
+def _in_force_kb(kb: Path) -> None:
+    def put(name: str, doc_id: str, status: str, marker: str, extra: str = "") -> None:
+        (kb / name).write_text(
+            f"---\nid: {doc_id}\ntype: standard\nstatus: {status}\ntier: T1\n"
+            f"category: foundation\ntitle: {doc_id}\n{extra}---\n"
+            f"# {doc_id}\n\n{marker} sample text.\n",
+            encoding="utf-8",
+        )
+
+    put("retired.md", "DOC-RETIRED", "superseded", "nearest",
+        "superseded_by: DOC-OK-1\n")
+    put("target.md", "DOC-TARGET", "active", "nearest")
+    put("expired.md", "DOC-EXPIRED", "active", "nearest", "validity:\n  valid_until: 2000-01-01\n")
+    put("ok1.md", "DOC-OK-1", "active", "eligible", "supersedes: DOC-TARGET\n")
+    put("ok2.md", "DOC-OK-2", "active", "eligible")
+
+
+def _in_force_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Index:
+    monkeypatch.delenv("KB_EMBEDDINGS_MODE", raising=False)
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    _in_force_kb(kb)
+    cfg = emb.EmbeddingsConfig(model_name="stub", weight=1.0)
+    embedder = _InForceStubEmbedder()
+    idx = Index(tmp_path / "kb.db", embeddings=cfg, embedder=embedder, dense_min_cosine=0.5)
+    idx.reranker = idx.make_hybrid_reranker(embedder, weight=1.0)
+    idx.build(kb, source_commit="c0")
+    return idx
+
+
+def test_dense_channel_excludes_out_of_force_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The query shares no token with any doc, so only the dense channel supplies
+    candidates. Without in_force (and with expired docs allowed) the three excluded
+    near neighbours do appear (the control); with in_force=True none of them does,
+    even though they outrank the eligible docs by cosine."""
+    idx = _in_force_index(tmp_path, monkeypatch)
+
+    plain = {h.id for h in idx.search("widget", limit=10, include_expired=True)}
+    assert plain >= _EXCLUDED_IDS, plain
+
+    ids = [h.id for h in idx.search("widget", limit=10, in_force=True)]
+    assert not _EXCLUDED_IDS & set(ids), ids
+    assert set(ids) == _ELIGIBLE_IDS
+
+    # limit (2) is smaller than the number of excluded neighbours (3): the filter
+    # runs before the dense limit, so the eligible docs still fill the results.
+    limited = idx.dense_candidates("widget", limit=2, min_cosine=0.5, in_force=True)
+    assert {h.id for h in limited} == _ELIGIBLE_IDS
+    top = [h.id for h in idx.search("widget", limit=2, in_force=True)]
+    assert set(top) == _ELIGIBLE_IDS
+
+
+def test_kb_consult_dense_channel_excludes_out_of_force_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from data_olympus.enforce_policy import ConsultationLedger, IntentClassifier
+    from data_olympus.tools_enforce import kb_consult_fn
+
+    idx = _in_force_index(tmp_path, monkeypatch)
+    resp = kb_consult_fn(
+        idx=idx, classifier=IntentClassifier(), ledger=ConsultationLedger(),
+        workspace="ws", intent="schema convention for widget docs",
+        source_session="s1", agent_identity="tester", ttl_sec=3600, now=1000.0,
+        limit=2,
+    )
+    assert resp.is_governed_decision is True
+    ids = {h.id for h in resp.rules}
+    assert not _EXCLUDED_IDS & ids, ids
+    assert ids == _ELIGIBLE_IDS

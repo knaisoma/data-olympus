@@ -23,6 +23,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* Optional `KB_AUTH_REQUIRED=true` makes startup fail, naming the setting and never printing a value, when no usable principal is configured, including an empty or whitespace-only `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`. `/api/v1/health` and `kb_health` now report `auth_required` and `auth_configured` to authenticated callers. Unset keeps today's behavior (#367).
+
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 * Dependencies: the locked `filelock` moves from 4.2.1 to 4.3.3, which clears the 30 advisories published in the November 2026 wave on every version below 4.2.12 (four moderate: among them GHSA-22wc-j8c9-7gxg, where `ReadWriteLock` can overwrite victim-owned files through a directory swap, and GHSA-jcf5-mpj4-xfg8, where it can remove unrelated empty directories; the rest low: lock-holder overlaps, acquisition stalls past timeout, and recovery races on Unix and Windows). filelock is pulled in through `torch` and `huggingface-hub`, never called directly by the server. Lock paths on the served surface go through those packages' internal caches (huggingface hub downloads), so a co-tenant that creates a hostile lock tree is a plausible attacker on a shared host; the fix is direct. Only the `filelock` stanza of `uv.lock` and this entry change.
