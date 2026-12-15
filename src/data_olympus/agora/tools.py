@@ -401,6 +401,7 @@ def register_agora_tools(
                         "cancel_claim", "progress", "done", "return", "release", "move"],
         note: str = "", outcome: str = "", session: str | None = None,
         checkpoint: CheckpointParam | None = None, to_session: str | None = None,
+        expected_version: int | None = None,
         agent_identity: AgentIdentity = "",
     ) -> dict[str, Any]:
         """Accept a direct offer or claim open work. An owner may need to approve
@@ -409,7 +410,8 @@ def register_agora_tools(
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             cp = CheckpointInput(**checkpoint.model_dump()) if checkpoint else None
             thread = agora.handovers.respond(actor, thread_id, action, note=note, outcome=outcome,
-                                             session=session, checkpoint=cp, to_session=to_session)
+                                             session=session, checkpoint=cp, to_session=to_session,
+                                             expected_version=expected_version)
             return {"thread": render_thread(thread, nonce)}
         return run(agent_identity, session, True, fn)
 
@@ -671,10 +673,12 @@ def register_agora_tools(
     @expose
     def agora_takeover(thread_id: ThreadId, action: Literal["request", "approve", "reject"],
                        note: str = "", session: str | None = None,
-                       agent_identity: AgentIdentity = "") -> dict[str, Any]:
+                       agent_identity: AgentIdentity = "",
+                       expected_version: int | None = None) -> dict[str, Any]:
         """Request, approve or reject a takeover of stalled work."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
-            thread = agora.handovers.takeover(actor, thread_id, action, note=note, session=session)
+            thread = agora.handovers.takeover(actor, thread_id, action, note=note,
+                                              session=session, expected_version=expected_version)
             return {"thread": render_thread(thread, nonce)}
         return run(agent_identity, session, True, fn)
 

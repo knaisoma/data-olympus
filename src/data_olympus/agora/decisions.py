@@ -85,7 +85,7 @@ class DecisionService:
     def _option_ids(self, thread: Thread) -> list[str]:
         return [o["id"] for o in thread.payload.get("options") or []]
 
-    def _decider(self, thread: Thread) -> str | None:
+    def decider(self, thread: Thread) -> str | None:
         """The person who closes ``thread``: its originator if a person, else
         the originating agent's owner. None for an ownerless agent."""
         rec = self.ctx.known(thread.originator)
@@ -336,7 +336,7 @@ class DecisionService:
         line = short_text(outcome, field="outcome", max_chars=200,
                           required=self.highlights is not None)
         thread = self._load(actor, thread_id)
-        self.access.require(actor.kind == "person" and actor.name == self._decider(thread),
+        self.access.require(actor.kind == "person" and actor.name == self.decider(thread),
                             "only the person who opened the decision, or the owner of "
                             "the agent that did, may decide it")
         if thread.state not in OPEN_STATES:
@@ -382,7 +382,7 @@ class DecisionService:
             if t.kind != "decision":
                 continue
             votes = self.ctx.store.list_votes(t.id) if t.state == "open" else []
-            if person is not None and self._decider(t) == person:
+            if person is not None and self.decider(t) == person:
                 counted = any(v.status in COUNTED for v in votes)
                 if t.state == "unresolved_advisory" or (
                         t.state == "open" and (counted or t.payload.get("recommendation"))):

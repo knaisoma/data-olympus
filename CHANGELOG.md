@@ -14,6 +14,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* Agora now has a [browser board](docs/agora.md#browser-board) at `/agora/` for decisions, handovers, live activity, membership and audit history. It follows the existing Agora switch and permissions (#492).
+
 * [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is off by default (#492).
 
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).

@@ -6,7 +6,7 @@ to the knowledge base.
 from __future__ import annotations
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from data_olympus.agora.errors import AgoraError
@@ -69,6 +69,16 @@ def short_text(text: str, *, field: str, max_chars: int, required: bool = False)
     if len(value) > max_chars:
         raise AgoraError("too_large", f"{field} is longer than {max_chars} characters")
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class AuditItem:
+    event: str
+    actor: str
+    timestamp: float
+    scope: str
+    thread_id: str = ""
+    title: str = ""
 
 
 class AgoraService:
@@ -223,6 +233,38 @@ class AgoraService:
                 "card": self.profile_get(actor, other.name), "sessions": sessions.get(name, []),
             })
         return out
+
+    def audit_for(self, actor: Participant, *, scope: str = "", who: str = "",
+                  since: float | None = None) -> list[AuditItem]:
+        """Only return event summaries. Never expose raw audit fields or private threads."""
+        readable = {s.id for s in self.scopes(actor)}
+        if not readable or (scope and scope not in readable):
+            raise AgoraError("forbidden", "Scope unavailable.")
+        rows: list[AuditItem] = []
+        for event in self.ctx.audit.iter_filtered(max_scan_events=2000, since=since):
+            name = event.get("actor", "")
+            action = event.get("event", "")
+            if not action.startswith("agora.") or (who and who != name):
+                continue
+            project = event.get("project")
+            if project and not self.access.is_project_owner(actor, project):
+                continue
+            area = event.get("scope") or project or ""
+            tid = event.get("thread", "")
+            title = ""
+            if tid:
+                thread = self.ctx.store.get_thread(tid)
+                if not thread or not self.access.can_read_thread(actor, thread):
+                    continue
+                area, title = thread.scope, thread.title
+            elif not area and name != actor.name:
+                continue
+            if (scope and area != scope) or (area and area not in readable):
+                continue
+            rows.append(AuditItem(action, name, event["ts"], area, tid, title))
+            if len(rows) == 100:
+                break
+        return rows
 
     # --- membership -------------------------------------------------------
     def _owner_count(self, project: str, *, excluding: str | None = None) -> int:

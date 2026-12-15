@@ -210,21 +210,26 @@ class HandoverService:
 
     def respond(self, actor: Participant, thread_id: str, action: str, *,
                 note: str = "", outcome: str = "", session: str | None = None,
-                checkpoint: CheckpointInput | None = None, to_session: str | None = None) -> Thread:
+                checkpoint: CheckpointInput | None = None, to_session: str | None = None,
+                expected_version: int | None = None) -> Thread:
         if action == "withdraw" or action not in TRANSITIONS:
             raise AgoraError("invalid", "unknown hand-over action")
         return self._respond(actor, thread_id, action, note=note, outcome=outcome, session=session,
-                             checkpoint=checkpoint, to_session=to_session)
+                             checkpoint=checkpoint, to_session=to_session,
+                             expected_version=expected_version)
 
     def _respond(self, actor: Participant, thread_id: str, action: str, *,
                  note: str = "", outcome: str = "", session: str | None = None,
                  checkpoint: CheckpointInput | None = None,
-                 to_session: str | None = None) -> Thread:
+                 to_session: str | None = None,
+                 expected_version: int | None = None) -> Thread:
         if session is not None:
             self.sessions.require(actor, session)
         if action in ("claim", "approve_claim", "cancel_claim", "reject_claim", "withdraw", "move"):
             self.run_timers()
         thread = self.load(actor, thread_id)
+        if expected_version is not None and thread.version != expected_version:
+            raise AgoraError("conflict", "This request changed. Refresh before approving.")
         allowed, target = TRANSITIONS[action]
         if thread.state not in allowed:
             raise AgoraError("conflict", f"the hand-over is {thread.state}")
@@ -491,11 +496,14 @@ class HandoverService:
 
     def takeover(self, actor: Participant, thread_id: str,
                  action: Literal["request", "approve", "reject"], *,
-                 note: str = "", session: str | None = None) -> Thread:
+                 note: str = "", session: str | None = None,
+                 expected_version: int | None = None) -> Thread:
         if session is not None:
             self.sessions.require(actor, session)
         self.run_timers()
         thread = self.load(actor, thread_id)
+        if expected_version is not None and thread.version != expected_version:
+            raise AgoraError("conflict", "This request changed. Refresh before approving.")
         if thread.state != "in_progress" or not thread.stalled or not thread.holder:
             raise AgoraError("conflict", "only stalled work can be taken over")
         note = short_text(note, field="note", max_chars=NOTE_MAX_CHARS)

@@ -1,0 +1,438 @@
+"""Server-rendered Agora views. Escape participant data at the HTML boundary."""
+from __future__ import annotations
+
+import base64
+import hashlib
+from datetime import UTC, datetime
+from html import escape
+from importlib.resources import files
+from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlencode
+
+from data_olympus.agora.decisions import OPEN_STATES
+from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.highlights import ACTION_WEIGHTS
+
+if TYPE_CHECKING:
+    from data_olympus.agora.bundle import Agora
+    from data_olympus.agora.models import Participant, Thread
+    from data_olympus.agora.threads import InboxItem, ThreadView
+    from data_olympus.index import Index
+
+CSS = files(__package__).joinpath("board.css").read_bytes()
+JS = files(__package__).joinpath("board.js").read_bytes()
+NAV = {"board": "Catch-up board", "work": "Open work", "scopes": "Scopes",
+       "directory": "Directory", "members": "Membership", "audit": "Audit log"}
+ICONS = {
+    "board": "M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z",
+    "work": "M9 5V3h6v2M3 6h18v14H3zM3 11q9 5 18 0M12 12v3",
+    "scopes": "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+    "directory": "M5 8a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M2 20v-1a6.5 5 0 0 1 13 0v1"
+                 "M16 5q5 3 0 6M18 15q4 1 4 5",
+    "members": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-5",
+    "audit": "M3 12a9 9 0 1 1 3 7M3 6v6h6M12 7v6l3 2",
+    "decision": "M12 2l10 10-10 10L2 12zM8 12l3 3 5-6",
+    "handover": "M3 8h17l-5-5M21 16H4l5 5",
+    "question": "M4 4h16v13H9l-5 4zM10 9a2 2 0 1 1 3 2l-1 1M12 14h.01",
+    "discussion": "M3 4h18v13H9l-6 4zM8 9h8M8 12h5",
+    "arrow": "M4 12h16m-6-6 6 6-6 6",
+}
+BRAND = ('<strong class="brand"><svg aria-hidden="true" viewBox="0 0 32 32">'
+         '<path fill="#94acff" d="M1 10 16 1l15 9v4L16 6 1 14z"/>'
+         '<path fill="currentColor" d="M4 16l5-3v13l-5 3zm9-5 3-2 3 2v17h-6zm10 2 5 3v13l-5-3z"/>'
+         '</svg>Agora</strong>')
+
+
+def icon(name: str) -> str:
+    path = ICONS.get(name, ICONS["discussion"])
+    return ('<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="{path}"/>'
+            '</svg>')
+
+
+def e(value: object) -> str:
+    return escape(str(value))
+
+
+def sri(asset: bytes) -> str:
+    return "sha384-" + base64.b64encode(hashlib.sha384(asset).digest()).decode()
+
+
+def page(title: str, main: str) -> str:
+    return ('<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{e(title)} · Agora</title>'
+            f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
+            f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>'
+            f'<body>{main}</body></html>')
+
+
+def hidden(**values: object) -> str:
+    return "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">'
+                   for k, v in values.items())
+
+
+def form(csrf: str, action: str, label: str, fields: str = "", **kwargs: object) -> str:
+    return ('<form action="/agora/" method="post">'
+            + hidden(csrf=csrf, action=action, **kwargs)
+            + fields + f'<button>{e(label)}</button></form>')
+
+
+def login(csrf: str) -> str:
+    field = ('<label>Personal token<input type="password" name="token" autocomplete="off" '
+             'required autofocus></label>')
+    return page("Sign in", f'<main class="login">{BRAND}<h1>Sign in</h1>'
+                '<p>Use your Data Olympus person token to open your board.</p>'
+                + form(csrf, "login", "Sign in", field) + '</main>')
+
+
+def problem(message: str) -> str:
+    return page("Request declined", f'<main class="login">{BRAND}<h1>Request declined</h1>'
+                f'<p>{e(message or "Check your session and try again.")}</p>'
+                '<a href="/agora/">Back to Agora</a></main>')
+
+
+def select(name: str, options: list[str], current: str, label: str) -> str:
+    return f'<select aria-label="{e(label)}" name="{name}">' + "".join(
+        f'<option value="{e(v)}"{" selected" if v == current else ""}>'
+        f'{e(v.replace("_", " ") if v else label)}</option>' for v in options) + "</select>"
+
+
+def link(tid: str, title: str, around: str | None = None) -> str:
+    args = {"view": "thread", "thread_id": tid}
+    if around:
+        args["around"] = around
+    fragment = f"#m-{e(around)}" if around else ""
+    return f'<a href="/agora/?{e(urlencode(args))}{fragment}">{e(title)}</a>'
+
+
+def stamp(ts: float) -> str:
+    dt = datetime.fromtimestamp(ts, UTC)
+    return f'<time datetime="{dt.isoformat()}">{dt:%d %b, %H:%M} UTC</time>'
+
+
+def row(kind: str, title: str, detail: str, actions: str = "") -> str:
+    return (f'<article><span class="symbol {e(kind)}">{icon(kind)}</span>'
+            f'<div class="grow"><strong>{title}</strong><small>{detail}</small></div>'
+            f'<div class="actions">{actions}</div></article>')
+
+
+def panel(body: str, empty: str = "Nothing here yet.") -> str:
+    return '<section>' + (body or f'<p class="empty">{e(empty)}</p>') + '</section>'
+
+
+REASONS = {
+    "decision_to_decide": "Decision needed",
+    "decision_vote_requested": "Vote requested",
+    "tentative_vote_to_review": "Review tentative vote",
+    "claim_to_approve": "Claim requested",
+    "takeover_to_approve": "Takeover requested",
+    "question_to_you": "Question for you",
+    "handover_offered": "Handover offered",
+}
+
+
+def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
+                reasons: list[str] | None = None) -> str:
+    reason = item.reason
+    actions = ""
+    title = e(item.title)
+    author = item.author or ""
+    if item.thread_id:
+        title = link(item.thread_id, item.title)
+        if reason in ("claim_to_approve", "takeover_to_approve"):
+            thread = agora.threads.load(actor, item.thread_id)
+            kind = reason.split("_")[0]
+            pending = thread.payload.get("pending_" + kind)
+            if not pending:
+                return ""
+            author = pending["by"]
+            actions = "".join(form(csrf, op + "_" + kind, label,
+                                   thread_id=thread.id, version=thread.version)
+                              for op, label in [("approve", "Approve " + kind),
+                                                ("reject", "Reject")])
+        else:
+            actions = link(item.thread_id, "Review" if item.kind == "decision" else "Open")
+    elif reason == "membership_invite":
+        actions = form(csrf, "membership", "Join", change="accept", project=item.subject,
+                       participant=item.for_participant)
+    elif reason == "contact_request":
+        actions = form(csrf, "contact", "Accept", other=item.subject)
+    labels = [REASONS.get(r, r.replace("_", " ").capitalize()) for r in reasons or [reason]]
+    detail = f'{e(" · ".join(labels))} · {e(author)}'
+    if item.for_participant != actor.name:
+        detail += f" for {e(item.for_participant)}"
+    if item.scope:
+        detail += " · " + e(item.scope)
+    return row(item.kind or "members", title, detail, actions)
+
+
+def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope: str) -> str:
+    group: Literal["scope", "topic", "action"] = "topic"
+    if q.get("group") == "action":
+        group = "action"
+    elif q.get("group") == "scope":
+        group = "scope"
+    topic, action = q.get("topic", ""), q.get("filter", "")
+    feed = agora.highlights.catch_up(
+        actor, threads=agora.threads, decisions=agora.decisions, scope=scope or None,
+        topics=[topic] if topic else [], actions=[action] if action else [], group_by=group)
+    needs = [i for i in feed.needs_you if not scope or i.scope == scope]
+    # People can both vote and decide, or review a tentative vote in the same thread.
+    grouped: dict[str, list[InboxItem]] = {}
+    for i, item in enumerate(needs):
+        key = item.thread_id if item.kind == "decision" else None
+        grouped.setdefault(key or str(i), []).append(item)
+    rows = "".join(request_row(agora, actor, items[0], csrf, [i.reason for i in items])
+                   for items in grouped.values())
+    content = f'<h2>Needs you <b>{len(grouped)}</b></h2>' + panel(rows, "No requests waiting.")
+    if feed.needs_you_truncated or len(feed.needs_you) >= 50:
+        content += "<p>Showing a limited inbox. Check individual scopes for older requests.</p>"
+    filters = (hidden(view="board", scope=scope) + "Group by "
+               + select("group", ["topic", "action", "scope"], group, "Group by")
+               + select("filter", ["", *sorted(ACTION_WEIGHTS)], action, "All actions")
+               + f'<input name="topic" aria-label="Topic" value="{e(topic)}" placeholder="Topic">'
+               '<button>Apply</button>')
+    ack = (form(csrf, "caught_up", "Mark caught up" if feed.complete else "Next batch",
+                ack=feed.ack) if feed.ack is not None and feed.groups else "")
+    content += (f'<div class="line"><h2>Headlines</h2>{ack}</div>'
+                f'<form class="filters">{filters}</form>')
+    headlines = ""
+    for cluster in feed.groups:
+        headlines += f'<h3>{e(cluster.key)}</h3>'
+        for h in cluster.items:
+            title = link(h.thread_id, h.headline, h.message_id) if h.thread_id else e(h.headline)
+            detail = f'{e(h.actor)} · {e(h.action.replace("_", " "))} · {e(h.scope)}'
+            headlines += row("arrow", title, detail, stamp(h.created_at))
+    content += panel(headlines, "No new headlines for these filters.")
+    if not feed.complete and feed.ack is None:
+        content += "<p>More headlines available. Clear filters to advance the board.</p>"
+    activity = "".join(request_row(agora, actor, i, csrf) for i in agora.threads.inbox(actor)
+                       if i.reason == "activity" and i.unseen and (not scope or i.scope == scope))
+    content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
+    area = scope or next((i.scope for i in needs if i.scope), "universal")
+    people = directory(agora, actor, area, active_only=True)
+    return (f'<div class="columns"><div>{content}</div><aside><h2>Active sessions</h2>'
+            f'<small>{e(area)}</small>{people}<a href="?view=directory&amp;scope={e(area)}">'
+            'View directory →</a></aside></div>')
+
+
+def directory(agora: Agora, actor: Participant, scope: str, *, active_only: bool = False) -> str:
+    rows = ""
+    for entry in agora.core.directory(actor, scope):
+        sessions = [s for s in entry["sessions"] if s.state == "active"]
+        if active_only and not sessions:
+            continue
+        card = entry["card"]
+        details = [entry["kind"]]
+        if entry["owner"]:
+            details.append("owned by " + entry["owner"])
+        if not active_only:
+            details += [card["description"], card["x-agora"]["availability"]]
+            details += [skill["name"] for skill in card["skills"]]
+        active = "".join(f'<small class="active">{e(s.tool)} · {e(s.host)}</small>'
+                         for s in sessions)
+        name = entry["name"]
+        rows += (f'<article><span class="avatar">{e(name[:2].upper())}</span>'
+                 f'<div><strong>{e(name)}</strong><small>{e(" · ".join(filter(None, details)))}'
+                 f'</small>{active}</div></article>')
+    return panel(rows, "No active sessions." if active_only else "No participants.")
+
+
+def progress(t: Thread) -> str:
+    data = t.payload
+    checkpoint = data.get("checkpoint") or {}
+    fields = [("Summary", data.get("summary")),
+              ("Done", checkpoint.get("done") or data.get("done")),
+              ("Remaining", checkpoint.get("left") or data.get("left")),
+              ("Verify", data.get("verify")), ("Repository", data.get("repo")),
+              ("Branch", checkpoint.get("branch") or data.get("branch")),
+              ("Commit", checkpoint.get("commit"))]
+    text = "Stalled" if t.stalled else t.state.replace("_", " ").capitalize()
+    return (f'<small>{e(text)} · {e(t.holder or "Unassigned")}</small>'
+            + "".join(f'<p><strong>{label}</strong> {e(value)}</p>'
+                      for label, value in fields if value))
+
+
+def browse(agora: Agora, actor: Participant, scope: str, q: dict[str, str], work: bool) -> str:
+    kind, state = q.get("kind", ""), q.get("state", "")
+    kinds = ["", "discussion", "question", "handover", "decision"]
+    states = ["", "open", "answered", "closed", "offered", "claim_pending", "in_progress",
+              "decided", "unresolved_advisory", "withdrawn", "done", "returned", "declined"]
+    controls = ""
+    if work:
+        selected, statuses = ["handover"], ["offered", "claim_pending", "in_progress"]
+        agora.handovers.run_timers()
+    else:
+        selected, statuses = ([kind] if kind else []), ([state] if state else [])
+        controls = ('<form class="filters">' + hidden(view="scopes", scope=scope)
+                    + select("kind", kinds, kind, "All kinds")
+                    + select("state", states, state, "All states")
+                    + "<button>Filter</button></form>")
+    threads = agora.threads.list(actor, scope=scope, kinds=selected, states=statuses, limit=200)
+    rows = ""
+    for t in threads:
+        info = progress(t) if work else f"{e(t.originator)} · {e(t.kind)} · {e(t.state)}"
+        rows += row(t.kind, link(t.id, t.title), info, stamp(t.updated_at))
+    return controls + panel(rows, "No matching threads in this scope.")
+
+
+def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> str:
+    t = view.thread
+    data = t.payload
+    tally = agora.decisions.tally(t.id)
+    rec, result = data.get("recommendation") or {}, data.get("decided") or {}
+    body = f'<h2>{e(data["question"])}</h2><p>{e(data.get("context", ""))}</p><div class="options">'
+    for option in data["options"]:
+        oid = option["id"]
+        body += f'<section><h2>{e(option["title"])}</h2><p>{e(option["description"])}</p>'
+        for key in ("pros", "cons"):
+            if option[key]:
+                body += f'<p><strong>{key.title()}</strong> {e(option[key])}</p>'
+        for flag, info in (("Recommended", rec), ("Decided", result)):
+            if oid == info.get("option_id"):
+                body += f'<p class="active">{flag} · {e(info["rationale"])}</p>'
+        body += (f'<strong>People {tally.people.get(oid, 0)} · Agents '
+                 f'{tally.agents.get(oid, 0)}</strong>')
+        for v in view.votes:
+            if v.option_id != oid or v.status == "dropped":
+                continue
+            confidence = f" · {v.confidence:.0%} confidence" if v.confidence is not None else ""
+            body += f'<small>{e(v.voter)} · {e(v.status)}{confidence}</small>'
+            body += f'<p>{e(v.rationale)}</p>'
+            voter = agora.ctx.known(v.voter)
+            if (t.state == "open" and v.status == "tentative"
+                    and voter and voter.owner == actor.name):
+                body += "".join(form(csrf, "vote_review", op.title(), thread_id=t.id,
+                                     agent=v.voter, change=op) for op in ("confirm", "drop"))
+        if t.state == "open" and data.get("voting"):
+            body += form(csrf, "vote", "Vote", '<label>Reason (optional)'
+                         '<input name="rationale"></label>', thread_id=t.id, option_id=oid)
+        if t.state in OPEN_STATES and actor.name == agora.decisions.decider(t):
+            body += ('<details><summary>Decide</summary>'
+                     + form(csrf, "decide", "Close decision",
+                            '<label>Reason<input name="rationale" required></label>'
+                            '<label>Outcome<input name="outcome" maxlength="200" required></label>',
+                            thread_id=t.id, option_id=oid) + "</details>")
+        body += "</section>"
+    return body + "</div>"
+
+
+def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
+           idx: Index | None) -> str:
+    view = agora.threads.get(actor, q.get("thread_id", ""), around=q.get("around"), mark_seen=False)
+    t = view.thread
+    content = (f'<small>{e(t.scope)} · {e(t.originator)} · {e(t.state)}</small>'
+               f'<h1>{e(t.title)}</h1>')
+    for ticket in t.tickets:
+        title = e(ticket.key + " " + ticket.title)
+        if ticket.url.startswith(("https://", "http://")):
+            content += f'<a href="{e(ticket.url)}" rel="noreferrer noopener">{title}</a> '
+        else:
+            content += f"<span>{title}</span> "
+    if t.kind == "decision":
+        content += decision(agora, actor, view, csrf)
+    if t.kind == "handover":
+        content += panel(progress(t))
+    messages = ""
+    for msg in view.messages:
+        refs = ""
+        for ref in msg.refs:
+            doc = idx.get(ref.removeprefix("kb:")) if idx and ref == q.get("doc") else None
+            if doc:
+                refs += (f'<details open><summary>{e(doc.title)}</summary>'
+                         f'<pre>{e(doc.content_markdown)}</pre></details>')
+            elif ref.startswith(("https://", "http://")):
+                refs += f'<a href="{e(ref)}" rel="noreferrer noopener">{e(ref)}</a> '
+            elif idx:
+                args = urlencode(dict(view="thread", thread_id=t.id, doc=ref, around=msg.id))
+                refs += f'<a href="?{e(args)}#m-{e(msg.id)}">{e(ref)}</a> '
+            else:
+                refs += e(ref)
+        messages += (f'<article id="m-{e(msg.id)}"><div><strong>{e(msg.author)}</strong> '
+                     f'{stamp(msg.created_at)}<pre>{e(msg.body)}</pre>{refs}</div></article>')
+    content += ('<div class="line"><h2>Messages</h2>'
+                + form(csrf, "mark_seen", "Mark seen", thread_id=t.id) + '</div>' + panel(messages))
+    if q.get("around"):
+        content += link(t.id, "View full thread")
+    if t.state in ("open", "offered", "claim_pending", "in_progress"):
+        content += form(csrf, "reply", "Reply", '<label>Reply<textarea name="body" '
+                        'required rows="3"></textarea></label>', thread_id=t.id)
+    return content
+
+
+def members(agora: Agora, actor: Participant, csrf: str, scope: str) -> str:
+    if not scope.startswith("project:") or not agora.access.is_project_owner(actor, scope):
+        return panel("", "Select a project you own to manage its members.")
+    rows = ""
+    for m in agora.ctx.store.list_memberships(project=scope):
+        rows += row("members", e(m.participant), f"{e(m.role)} · {e(m.state)}")
+    fields = ('<label>Participant<input required name="participant"></label>'
+              + select("change", ["invite", "set_role", "remove", "block", "unblock"],
+                       "invite", "Action")
+              + select("role", ["member", "owner"], "member", "Role"))
+    return panel(rows) + form(csrf, "membership", "Apply change", fields, project=scope)
+
+
+def audit(agora: Agora, actor: Participant, scope: str, q: dict[str, str]) -> str:
+    who, period = q.get("who", ""), q.get("period", "")
+    days = {"24 hours": 1, "7 days": 7, "30 days": 30}
+    since = agora.ctx.clock() - 86400 * days[period] if period in days else None
+    controls = ('<form class="filters">' + hidden(view="audit", scope=scope)
+                + f'<input name="who" aria-label="Participant" placeholder="Participant" '
+                f'value="{e(who)}">' + select("period", ["", *days], period, "Any time")
+                + "<button>Filter</button></form>")
+    rows: list[str] = []
+    for event in agora.core.audit_for(actor, scope=scope, who=who, since=since):
+        target = link(event.thread_id, event.title) if event.thread_id else ""
+        label = event.event.removeprefix("agora.").replace(".", " ").replace("_", " ")
+        rows.append(row("audit", e(label.capitalize()),
+                        f"{e(event.actor)} · {e(event.scope or 'Personal')} " + target,
+                        stamp(event.timestamp)))
+    return (controls + "<small>Latest 100 matches in the last 2,000 records</small>"
+            + panel("".join(rows), "No matching events."))
+
+
+def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
+           auth: bool, idx: Index | None) -> str:
+    cursor = agora.ctx.store.max_event_seq()
+    view = q.get("view", "board")
+    scopes = [s.id for s in agora.core.scopes(actor)]
+    if not scopes or (q.get("scope") and q["scope"] not in scopes):
+        raise AgoraError("forbidden", "Scope unavailable.")
+    area = q.get("scope", "")
+    scope = area or ("universal" if "universal" in scopes else scopes[0])
+    title = NAV.get(view, "Thread")
+    if view == "board":
+        body = board(agora, actor, csrf, q, area)
+    elif view == "directory":
+        body = directory(agora, actor, scope)
+    elif view == "thread":
+        body = thread(agora, actor, csrf, q, idx)
+    elif view in ("work", "scopes"):
+        body = browse(agora, actor, scope, q, view == "work")
+    elif view == "members":
+        body = members(agora, actor, csrf, scope)
+    elif view == "audit":
+        body = audit(agora, actor, area, q)
+    else:
+        raise AgoraError("not_found")
+    nav = ""
+    for key, label in NAV.items():
+        current = ' aria-current="page"' if key == view else ""
+        nav += f'<a href="?view={key}&amp;scope={e(area)}"{current}>{icon(key)}{label}</a>'
+    logout = form(csrf, "logout", "Sign out") if auth else ""
+    controls = ""
+    if view != "thread":
+        options = ["", *scopes] if view in ("board", "audit") else scopes
+        controls = ('<form class="filters">' + hidden(view=view)
+                    + select("scope", options, area if "" in options else scope, "All scopes")
+                    + '<button>Show</button></form>')
+    heading = (f'<div class="line"><h1>{title}</h1>{controls}</div>'
+               if view != "thread" else '<a href="/agora/">← Catch-up board</a>')
+    return page(title, f'<div class="shell"><nav>{BRAND}<div>{nav}</div>'
+                f'<footer><span class="avatar">{e(actor.name[:2].upper())}</span>'
+                f'<div>{e(actor.name)}{logout}</div></footer></nav><main data-after="{cursor}">'
+                '<header><span>Data Olympus</span><span id="status" role="status">Connecting</span>'
+                '<button id="refresh" hidden>New activity · Refresh</button></header>'
+                f'{heading}{body}</main></div>')

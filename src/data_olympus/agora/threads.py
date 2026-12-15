@@ -456,7 +456,7 @@ class ThreadService:
 
     # --- reading ------------------------------------------------------------
     def get(self, actor: Participant, thread_id: str, *, around: str | None = None,
-            before: int = 10, after: int = 10) -> ThreadView:
+            before: int = 10, after: int = 10, mark_seen: bool = True) -> ThreadView:
         thread = self.load(actor, thread_id)
         store = self.ctx.store
         if around is not None:
@@ -468,7 +468,8 @@ class ThreadService:
         else:
             messages = store.list_messages(thread.id, limit=MAX_MESSAGES)
         votes = store.list_votes(thread.id)
-        store.mark_seen(actor.name, thread.id, self.ctx.clock())
+        if mark_seen:
+            store.mark_seen(actor.name, thread.id, self.ctx.clock())
         return ThreadView(thread, messages, votes)
 
     def list(self, actor: Participant, *, scope: str, kinds: Sequence[str] | None = None,

@@ -131,11 +131,13 @@ def register_agora_routes(
     app: FastMCP, agora: Agora, registry: PrincipalRegistry,
     operations: dict[str, Callable[..., dict[str, Any]]], idx: Index, max_body_bytes: int,
 ) -> None:
+    from data_olympus.agora.web import register_web
     from data_olympus.server import _current_principal
 
     if operations.keys() != AGORA_TOOL_CAPABILITY.keys():
         raise RuntimeError("Agora operation and capability sets differ")
     connections: Counter[str] = Counter()
+    register_web(app, agora, registry, operations, idx, connections, max_body_bytes)
 
     def register(name: str, operation: Callable[..., dict[str, Any]]) -> None:
         @app.custom_route(ROOT + name.removeprefix("agora_"), methods=["POST"], name=name)
