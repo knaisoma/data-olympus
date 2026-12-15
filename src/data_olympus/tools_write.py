@@ -1265,6 +1265,7 @@ def commit_multifile_in_worktree(
     writing_rule_sink: list[str] | None = None,
     writing_rule_exempt: bool = False,
     new_files_only: bool = False,
+    principal: str = "",
 ) -> tuple[str, str]:
     """Serialized multi-file write -> add -> ONE commit -> enqueue (Codex Blocker 2).
 
@@ -1314,6 +1315,7 @@ def commit_multifile_in_worktree(
             agent_identity=agent_identity, confidence_original=confidence,
             operator_confirmed=False, proposal_type="edit",
             target_tier=target_tier, target_path=target_path_for_msg,
+            principal=principal or None,
         )
 
         # Rejection precedence (issue #259, explicit and tested):
