@@ -1,0 +1,207 @@
+"""Authenticated HTTP mirror and bounded, resumable server-sent events."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections import Counter
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
+from starlette.responses import JSONResponse, Response, StreamingResponse
+
+from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.render import envelope, error
+from data_olympus.agora.safety import new_nonce, quote_untrusted
+from data_olympus.agora.status import participant, status
+from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_POST, CAP_AGORA_READ
+from data_olympus.rest_api import _authorize, _offload, _read_json_capped
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+
+    from fastmcp import FastMCP
+    from starlette.requests import Request
+    from starlette.types import Receive, Scope, Send
+
+    from data_olympus.agora.bundle import Agora
+    from data_olympus.agora.models import Event, Participant
+    from data_olympus.index import Index
+    from data_olympus.principals import PrincipalRegistry
+
+ROOT = "/api/v1/agora/"
+HTTP_ERRORS = {
+    "invalid": 400, "secret_detected": 400, "forbidden": 403, "contact_required": 403,
+    "not_found": 404, "conflict": 409, "too_large": 413, "rate_limited": 429,
+}
+HEARTBEAT_SECONDS = 25
+PAGE_SIZE = 256
+
+
+def _response(data: dict[str, Any]) -> JSONResponse:
+    code = 200 if data.get("ok") is True else HTTP_ERRORS.get(data.get("error", ""), 400)
+    return JSONResponse(data, status_code=code)
+
+
+class EventStream(StreamingResponse):
+    """Count from admission to disconnect, even if sending the headers fails."""
+
+    def __init__(self, content: AsyncIterator[bytes], counts: Counter[str], name: str):
+        super().__init__(content, media_type="text/event-stream",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        self.counts = counts
+        self.name = name
+        counts[name] += 1
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def bounded_send(message: Any) -> None:
+            async with asyncio.timeout(HEARTBEAT_SECONDS):
+                await send(message)
+        try:
+            await super().__call__(scope, receive, bounded_send)
+        except (TimeoutError, ClientDisconnect):
+            # Drop a stalled reader. It can replay from its last received id.
+            return
+        finally:
+            self.counts[self.name] -= 1
+            if not self.counts[self.name]:
+                del self.counts[self.name]
+
+
+def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> bytes | None:
+    store = agora.ctx.store
+    thread = store.get_thread(event.thread_id) if event.thread_id else None
+    if kinds and (not thread or thread.kind not in kinds):
+        return None
+    highlight = store.get_highlight(event.highlight_id) if event.highlight_id else None
+    title = ""
+    if highlight:
+        title = quote_untrusted(highlight.headline, author=highlight.actor, scope=event.scope,
+                                nonce=new_nonce())
+    elif thread:
+        title = quote_untrusted(thread.title, author=thread.originator, scope=event.scope,
+                                nonce=new_nonce())
+    # Page selection may precede a revocation. Check again on every send.
+    if not agora.events.visible(actor, event):
+        return None
+    payload = envelope(seq=event.seq, type=event.type, scope=event.scope,
+                       thread_id=event.thread_id, kind=thread.kind if thread else None,
+                       title=title)
+    return f"id: {event.seq}\ndata: {json.dumps(payload)}\n\n".encode()
+
+
+async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | None,
+                  scopes: set[str], kinds: set[str], needs_me: bool) -> AsyncIterator[bytes]:
+    # Pull one bounded page only when the previous send drained. SQLite is the
+    # durable backlog, so a reconnect does not depend on an in-memory queue.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HEARTBEAT_SECONDS
+    yield b": connected\n\n"
+    while True:
+        high = await _offload(agora.ctx.store.max_event_seq)
+        page = []
+        if high > cursor:
+            try:
+                page = await _offload(agora.events.list_for, actor, after_seq=cursor,
+                                      limit=PAGE_SIZE, needs_me=needs_me,
+                                      scope=next(iter(scopes)) if len(scopes) == 1 else None)
+            except AgoraError:
+                return
+        for event in page:
+            cursor = event.seq
+            if scopes and event.scope not in scopes:
+                continue
+            frame = await _offload(_frame, agora, actor, event, kinds)
+            if frame:
+                yield frame
+        if loop.time() >= deadline:
+            if session:
+                try:
+                    await _offload(agora.sessions.heartbeat, actor, session)
+                except AgoraError:
+                    return
+            yield b": heartbeat\n\n"
+            deadline = loop.time() + HEARTBEAT_SECONDS
+        if len(page) < PAGE_SIZE:
+            cursor = max(high, cursor)
+            await asyncio.sleep(0.5)
+
+
+def register_agora_routes(
+    app: FastMCP, agora: Agora, registry: PrincipalRegistry,
+    operations: dict[str, Callable[..., dict[str, Any]]], idx: Index, max_body_bytes: int,
+) -> None:
+    from data_olympus.server import _current_principal
+
+    if operations.keys() != AGORA_TOOL_CAPABILITY.keys():
+        raise RuntimeError("Agora operation and capability sets differ")
+    connections: Counter[str] = Counter()
+
+    def register(name: str, operation: Callable[..., dict[str, Any]]) -> None:
+        @app.custom_route(ROOT + name.removeprefix("agora_"), methods=["POST"], name=name)
+        async def invoke(request: Request) -> JSONResponse:
+            principal, denied = _authorize(request, registry, AGORA_TOOL_CAPABILITY[name])
+            if denied is not None:
+                return denied
+            args, bad = await _read_json_capped(request, max_body_bytes)
+            if bad is not None:
+                return bad
+            if not isinstance(args, dict):
+                return _response(error("invalid", "expected a JSON object"))
+            token = _current_principal.set(principal)
+            try:
+                return _response(await _offload(operation, **args))
+            except ValidationError:
+                return _response(error("invalid", "invalid operation arguments"))
+            finally:
+                _current_principal.reset(token)
+
+    for name, operation in operations.items():
+        register(name, operation)
+
+    @app.custom_route(ROOT + "status", methods=["GET"])
+    async def agora_status(request: Request) -> JSONResponse:
+        principal, denied = _authorize(request, registry, CAP_AGORA_READ)
+        if denied is not None:
+            return denied
+        q = request.query_params
+        try:
+            actor = participant(agora, principal, q.get("agent_identity", ""))
+            return _response(await _offload(status, agora, actor, idx, q.get("remote_url", ""),
+                                            q.get("session")))
+        except AgoraError as exc:
+            return _response(error(exc.code, exc.message))
+
+    @app.custom_route(ROOT + "events", methods=["GET"])
+    async def agora_events(request: Request) -> Response:
+        principal, denied = _authorize(request, registry, CAP_AGORA_READ)
+        if denied is not None:
+            return denied
+        q = request.query_params
+        session = q.get("session")
+        try:
+            actor = participant(agora, principal, q.get("agent_identity", ""))
+            last = request.headers.get("last-event-id", "0")
+            if not last.isascii() or not last.isdecimal() or len(last) > 19 or int(last) >= 2**63:
+                raise AgoraError("invalid", "invalid event cursor")
+            scopes = {s for key in ("scope", "scopes") for v in q.getlist(key)
+                      for s in v.split(",") if s}
+            kinds = {s for v in q.getlist("kinds") for s in v.split(",") if s}
+            needs = q.get("needs_me", "false").lower()
+            if needs not in {"0", "1", "true", "false"}:
+                raise AgoraError("invalid", "invalid needs_me")
+            for scope in scopes:
+                await _offload(agora.events.list_for, actor, limit=1, scope=scope)
+            if session:
+                if not principal.has(CAP_AGORA_POST):
+                    raise AgoraError("forbidden", "session heartbeats require agora_post")
+                await _offload(agora.sessions.require, actor, session)
+            settings = agora.ctx.settings
+            if (connections[actor.name] >= settings.agora_stream_max_per_participant
+                    or connections.total() >= settings.agora_stream_max_total):
+                raise AgoraError("rate_limited", "stream connection limit reached")
+            content = _stream(agora, actor, int(last), session, scopes, kinds,
+                              needs in {"1", "true"})
+            return EventStream(content, connections, actor.name)
+        except AgoraError as exc:
+            return _response(error(exc.code, exc.message))

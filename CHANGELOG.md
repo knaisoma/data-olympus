@@ -14,9 +14,13 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is off by default (#492).
+
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
 ### Changed
+
+* `KB_AUTH_PRINCIPALS` now validates the previously ignored `kind` and `owner` fields even when Agora is disabled. Remove unrelated values before upgrading. An agent's owner must name a configured person. See the [upgrade notes](docs/agora.md#upgrading) for preview databases (#492).
 
 * SPEC.md section 4.2 and docs/okf-profile.md now point to the current OKF discussion on relationship fields (open-knowledge-format#16) and mark the old knowledge-catalog threads (#148, #151, #159) as historical (#527).
 * Repository: documentation (`docs/`, except `docs/releases/`), tests (`tests/`, except the vendored `tests/okf/reference.json` that the pin workflow reads and the release-verification test `tests/test_rc_verify_and_publish.py`), `CHANGELOG.md` and `README.md` no longer need a code owner review. Every other path keeps the admins team as its code owner, and a test checks the effective ownership with last-match-wins semantics. The release-path workflows (candidate build and publication, promotion, recut and hotfix cut) no longer restore a shared cache: every setup-uv step sets `enable-cache: false`, the QEMU step sets `cache-image: false` and every Buildx step sets `cache-binary: false`, so a cache written on `main` by CI, which runs the unowned tests, can never reach a job that builds a candidate or holds a release credential. A test lists every action those workflows use and requires each cache that is on by default to be turned off explicitly.

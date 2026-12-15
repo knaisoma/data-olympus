@@ -112,6 +112,7 @@ packages = ["src/data_olympus"]
 [tool.hatch.build.targets.wheel.force-include]
 "bin/kb" = "data_olympus/_bin/kb"
 "bin/kb-enforce-hook" = "data_olympus/_bin/kb-enforce-hook"
+"bin/_kb_agora.py" = "data_olympus/_bin/_kb_agora.py"
 "bin/_kb_enforce.py" = "data_olympus/_bin/_kb_enforce.py"
 "bin/_kb_fallback.py" = "data_olympus/_bin/_kb_fallback.py"
 "bin/_kb_detect_workspace.sh" = "data_olympus/_bin/_kb_detect_workspace.sh"

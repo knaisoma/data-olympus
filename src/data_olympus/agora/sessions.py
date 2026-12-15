@@ -1,0 +1,126 @@
+"""Session ownership, liveness and recovery for agent instances."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
+
+from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.models import AgentSession, Autonomy, new_id
+from data_olympus.agora.safety import validate_text
+from data_olympus.agora.scopes import parse_scope
+from data_olympus.agora.service import validate_tags
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from data_olympus.agora.access import Access
+    from data_olympus.agora.context import AgoraContext
+    from data_olympus.agora.lifecycle import HandoverService
+    from data_olympus.agora.models import Participant, SessionNotice, Thread
+
+SESSION_TOOLS = ("claude-code", "codex", "opencode", "gemini", "other")
+HOST_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MAX_SESSIONS_PER_PARTICIPANT = 32
+
+
+@dataclass(frozen=True, slots=True)
+class HeldItem:
+    thread: Thread
+    checkpoint: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionStart:
+    session: AgentSession
+    held: list[HeldItem]
+    notices: list[SessionNotice]
+
+
+class SessionService:
+    def __init__(self, ctx: AgoraContext, access: Access) -> None:
+        self.ctx = ctx
+        self.access = access
+        self.handovers: HandoverService | None = None
+
+    def bind(self, handovers: HandoverService) -> None:
+        self.handovers = handovers
+
+    def start(self, actor: Participant, *, scope: str, tool: str, host: str,
+              skills: Sequence[str] = (), autonomy: str = "notify",
+              resume: str | None = None) -> SessionStart:
+        if not parse_scope(scope).project:
+            raise AgoraError("invalid", "a session attends a project or component")
+        record = self.access.resolve_scope(actor, scope, claim=False)
+        self.access.require(self.access.can_read_scope(actor, record), "cannot attend this scope")
+        if (tool not in SESSION_TOOLS or not isinstance(host, str)
+                or not HOST_PATTERN.fullmatch(host)):
+            raise AgoraError("invalid", "invalid session tool or host label")
+        validate_text(host, field="host", max_bytes=64, required=True)
+        validate_text(tool, field="tool", max_bytes=64, required=True)
+        tags = validate_tags(skills, field="skills", limit=20)
+        if autonomy not in ("notify", "reply", "act"):
+            raise AgoraError("invalid", "invalid autonomy")
+        self.refresh()
+        held: list[HeldItem] = []
+        if resume is not None:
+            old = self._owned(actor, resume)
+            if old.scope != scope:
+                raise AgoraError("invalid", "a session attends one scope; end it and start another")
+            session = self._renew(actor, old)
+            if self.handovers:
+                held = [item for item in self.handovers.held_items(session.id)
+                        if self.access.can_read_thread(actor, item.thread)]
+            self.ctx.record("session.resume", actor, session=session.id, scope=scope)
+        else:
+            now = self.ctx.clock()
+            session = AgentSession(new_id("ses"), actor.name, scope, tool, host, tags,
+                                   cast("Autonomy", autonomy), "active", now, now)
+            self.ctx.store.create_session(session, limit=MAX_SESSIONS_PER_PARTICIPANT)
+            self.ctx.record("session.start", actor, session=session.id, scope=scope)
+        return SessionStart(session, held, self.notices(session.id))
+
+    def _owned(self, actor: Participant, session_id: str) -> AgentSession:
+        s = self.ctx.store.get_session(session_id)
+        if s is None or s.participant != actor.name or s.state == "ended":
+            raise AgoraError("not_found", "no such live session")
+        return s
+
+    def _renew(self, actor: Participant, old: AgentSession) -> AgentSession:
+        self.access.require(self.access.can_read_scope(actor, self.access.scope_record(old.scope)),
+                            "cannot attend this scope")
+        s = self.ctx.store.heartbeat_session(old.id, actor.name, self.ctx.clock())
+        if s is None:
+            raise AgoraError("not_found", "no such live session")
+        # A previous process may have persisted the heartbeat and stopped
+        # before restoring the lease. Reconcile even if already active.
+        if self.handovers:
+            self.handovers.on_session_back(s)
+        return s
+
+    def heartbeat(self, actor: Participant, session_id: str) -> AgentSession:
+        self.refresh()
+        return self._renew(actor, self._owned(actor, session_id))
+
+    def require(self, actor: Participant, session_id: str) -> AgentSession:
+        return self.heartbeat(actor, session_id)
+
+    def end(self, actor: Participant, session_id: str) -> AgentSession:
+        self.refresh()
+        s = self.ctx.store.end_session(session_id, actor.name, self.ctx.clock())
+        if s is None:
+            raise AgoraError("not_found", "no such live session")
+        self.ctx.record("session.end", actor, session=s.id, scope=s.scope)
+        return s
+
+    def refresh(self) -> list[tuple[AgentSession, str]]:
+        settings = self.ctx.settings
+        changes = self.ctx.store.refresh_sessions(
+            self.ctx.clock(), settings.agora_session_stale_sec, settings.agora_session_expire_sec)
+        for s, _ in changes:
+            if s.state == "ended":
+                self.ctx.record("session.expire", None, session=s.id, scope=s.scope)
+        return changes
+
+    def notices(self, session_id: str) -> list[SessionNotice]:
+        return self.ctx.store.take_notices(session_id)

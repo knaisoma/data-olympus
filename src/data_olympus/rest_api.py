@@ -965,6 +965,7 @@ def register_routes(
                 # audited but never clear the gate. Omitted -> explicit (old
                 # clients are real agent calls).
                 trigger=body.get("trigger", "explicit"),
+                agora=state.agora, principal=principal,
             )
             return JSONResponse(resp.model_dump(exclude_none=True))
 

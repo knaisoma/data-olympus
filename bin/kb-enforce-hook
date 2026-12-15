@@ -262,7 +262,10 @@ print(json.dumps({"event_type":"gate_degraded","workspace":sys.argv[1],
 
 case "$MODE" in
   session-start)
-    emit_context "[KB] data-olympus enforcement active (endpoint: $KB_ENDPOINT)."
+    CWD="$(json_field cwd)"
+    STATUS="$(cd -- "${CWD:-$PWD}" 2>/dev/null && "$HERE/kb" agora status --agent "$AGENT" \
+      --attend --parent "$PPID" 2>/dev/null)" || STATUS=""
+    [[ -z "$STATUS" ]] || emit_context "$STATUS"
     exit 0
     ;;
   user-prompt)
@@ -285,17 +288,22 @@ print(json.dumps({"workspace":sys.argv[1],"intent":sys.argv[2],
       echo "[KB] warn: consult endpoint unreachable; proceeding without injected rules." >&2
       exit 0
     fi
-    GOV="$(json_field_from "$RESP_BODY" is_governed_decision)"
-    if [[ "$GOV" == "true" ]]; then
-      RULES="$(echo "$RESP_BODY" | python3 -c 'import json,sys
+    RULES="$(printf '%s' "$RESP_BODY" | python3 -c 'import json,sys
 d=json.load(sys.stdin)
-lines=["=== GOVERNING RULES (data-olympus) ==="]
-for r in d.get("rules",[]):
-    lines.append(f"- {r.get('"'"'id'"'"')}: {r.get('"'"'title'"'"')}")
-lines.append("=== consult these before deciding ===")
+lines=[]
+if d.get("is_governed_decision") is True:
+    lines.append("=== GOVERNING RULES (data-olympus) ===")
+    for r in d.get("rules",[]):
+        lines.append(f"- {r.get('"'"'id'"'"')}: {r.get('"'"'title'"'"')}")
+    lines.append("=== consult these before deciding ===")
+for item in d.get("pending_actions") or []:
+    if isinstance(item, dict) and item.get("kind") == "agora":
+        n, h = item.get("count",0), item.get("new_headlines",0)
+        note = " Partial count. Check agora_inbox." if item.get("truncated") else ""
+        if type(n) is int and type(h) is int and (n or h or note):
+            lines.append(f"Agora has {n} items for you and {h} new headlines.{note}")
 print("\n".join(lines))')"
-      emit_context "$RULES"
-    fi
+    [[ -z "$RULES" ]] || emit_context "$RULES"
     exit 0
     ;;
   pre-tool)
