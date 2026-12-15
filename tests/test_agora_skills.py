@@ -44,7 +44,9 @@ async def test_workflow_arguments_match_tool_schemas(tmp_kb, tmp_index_path, tmp
         "agora_thread_get": {"thread_id", "around"},
         "agora_threads": {"scope", "kinds", "open_work"},
         "agora_session_start": {"scope", "host", "tool", "resume"},
-        "agora_post": {"scope", "audience", "kind", "title", "body", "decision", "handover"},
+        "agora_post": {"scope", "audience", "kind", "title", "body", "decision", "handover",
+                       "tickets"},
+        "agora_reply": {"thread_id", "body", "refs"},
         "agora_handover_respond": {
             "thread_id", "action", "session", "expected_version", "checkpoint",
         },

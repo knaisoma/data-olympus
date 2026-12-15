@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 SECTION = Section("Agora", "/agora/")
 CSS = files(__package__).joinpath("board.css").read_bytes()
 JS = files(__package__).joinpath("board.js").read_bytes()
-NAV = {"board": "Catch-up board", "work": "Open work", "scopes": "Scopes",
+NAV = {"board": "Catch-up board", "work": "Open handovers", "scopes": "Scopes",
        "directory": "Directory", "members": "Membership", "audit": "Audit log",
        "preferences": "Preferences"}
 ICONS = {
@@ -249,6 +249,8 @@ def browse(agora: Agora, actor: Participant, scope: str, q: dict[str, str], work
               "decided", "unresolved_advisory", "withdrawn", "done", "returned", "declined"]
     controls = ""
     if work:
+        controls = ('<p>Handovers show who is coordinating a task in Agora. '
+                    'Keep assignments, priorities and status in your project tracker.</p>')
         selected, statuses = ["handover"], ["offered", "claim_pending", "in_progress"]
         agora.handovers.run_timers()
     else:
@@ -306,18 +308,28 @@ def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> s
     return body + "</div>"
 
 
+def linked_tickets(thread: Thread) -> str:
+    names = {"github": "GitHub", "gitlab": "GitLab", "youtrack": "YouTrack", "jira": "Jira"}
+    items = ""
+    for ticket in thread.tickets:
+        label = f'{names.get(ticket.system, "Tracker")} · {e(ticket.key)}'
+        if ticket.url.startswith(("https://", "http://")):
+            label = f'<a href="{e(ticket.url)}" rel="noreferrer noopener">{label}</a>'
+        title = f'<span>{e(ticket.title)}</span>' if ticket.title else ""
+        items += f"<li>{label}{title}</li>"
+    return ('<h2>Linked tickets</h2><small>Check the tracker for current status. '
+            'Changes here affect only this conversation.</small>'
+            f'<ul class="tickets">{items}</ul>')
+
+
 def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
            idx: Index | None) -> str:
     view = agora.threads.get(actor, q.get("thread_id", ""), around=q.get("around"), mark_seen=False)
     t = view.thread
     content = (f'<small>{e(t.scope)} · {e(t.originator)} · {e(t.state)}</small>'
                f'<h1>{e(t.title)}</h1>')
-    for ticket in t.tickets:
-        title = e(ticket.key + " " + ticket.title)
-        if ticket.url.startswith(("https://", "http://")):
-            content += f'<a href="{e(ticket.url)}" rel="noreferrer noopener">{title}</a> '
-        else:
-            content += f"<span>{title}</span> "
+    if t.tickets:
+        content += linked_tickets(t)
     if t.kind == "decision":
         content += decision(agora, actor, view, csrf)
     if t.kind == "handover":
@@ -395,7 +407,7 @@ MODES = {
 
 def welcome(csrf: str) -> str:
     return ('<section class="welcome line"><div><h2>Bring your agents into Agora</h2>'
-            '<p>Follow team discussions or let your agents join when you open a project.</p>'
+            '<p>Ask questions here. Keep assignments and status in your tracker.</p>'
             '</div><div class="actions">'
             f'<a href="{SETTINGS}">Set up Agora {icon("arrow")}</a>'
             + form(csrf, "preferences", "Use manually", mode="manual") + '</div></section>')

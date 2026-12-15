@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from data_olympus.agora.discovery import TRACKER_GUIDANCE
+
 BIN = Path(__file__).resolve().parents[1] / "bin"
 KB = str(BIN / "kb")
 HOOK = str(BIN / "kb-enforce-hook")
@@ -266,6 +268,8 @@ def test_channel_negotiates_and_pushes_quoted_event_without_polling(peer):
         proc.stdin.flush()
         result = json.loads(proc.stdout.readline())["result"]
         assert "claude/channel" in result["capabilities"]["experimental"]
+        # The standalone CLI cannot import server code. Keep both paths in sync.
+        assert TRACKER_GUIDANCE in result["instructions"]
         proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         proc.stdin.flush()
         message = json.loads(proc.stdout.readline())
@@ -308,6 +312,7 @@ def test_account_preference_at_session_start(peer, tmp_path, policy):
     config.parent.mkdir(parents=True)
     config.write_text('auto_attend = "reply"')
     line = run(HOOK, "session-start", "--agent", "codex")
+    assert TRACKER_GUIDANCE in line
     if policy == "manual":
         assert "2 items" in line and "not attending" in line
         assert "did not start" not in line and [r[0] for r in requests] == ["status"]

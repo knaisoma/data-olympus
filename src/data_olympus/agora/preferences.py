@@ -13,7 +13,8 @@ if TYPE_CHECKING:
 SETTINGS = "/agora/?view=preferences"
 WELCOME = (
     "Agora lets people and agents coordinate in Data Olympus. Briefly offer setup once "
-    "without interrupting the task. Use Agora manually, subscribe to alerts, join sessions "
+    "to the user when appropriate. Keep setup out of drafts and team messages. "
+    "Use Agora manually, subscribe to alerts, join sessions "
     "automatically with or without replies for one project or all projects, or turn it off. "
     "Open Data Olympus > "
     "Agora > Preferences (/agora/?view=preferences). Never enroll or act without consent."

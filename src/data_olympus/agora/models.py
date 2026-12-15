@@ -15,7 +15,7 @@ MembershipState = Literal["invited", "active", "blocked", "removed"]
 ContactState = Literal["requested", "accepted", "revoked"]
 VoteStatus = Literal["cast", "tentative", "confirmed", "dropped"]
 Autonomy = Literal["notify", "reply", "act"]
-TicketSystem = Literal["jira", "github", "gitlab", "other"]
+TicketSystem = Literal["jira", "github", "gitlab", "youtrack", "other"]
 
 # The project id used for an instance-wide block in the memberships table.
 INSTANCE = "*"

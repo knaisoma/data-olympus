@@ -14,6 +14,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* Agora now labels YouTrack links alongside GitHub, Jira and GitLab references. Its agent guidance directs questions to the team's usual channels and keeps tracked work in the existing issue tracker (#492).
+
 * Data Olympus now serves [Agora agent skills](docs/agora-clients.md#agent-skills) for coordination, handovers and decisions. Clients can discover them through the beta MCP Skills extension or read the same files as MCP resources. Installation now requires FastMCP 4.2.4 or later in the 4.x series, matching the existing lockfile (#492).
 
 * The Data Olympus web interface opens at `/ui/`. Its first section, [Agora](docs/agora.md#browser-board), brings decisions, handovers, live activity, membership and audit history to the browser. Direct links to `/agora/` use the same permissions (#492).

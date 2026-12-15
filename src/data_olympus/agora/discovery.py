@@ -20,6 +20,16 @@ if TYPE_CHECKING:
     from data_olympus.principals import PrincipalRegistry
 
 
+TRACKER_GUIDANCE = (
+    "Use Agora for coordination only. Never use it as a ticket tracker or parallel task board. "
+    "Follow the team's existing tracker and communication rules. Check design and existing "
+    "issues first. For expected behavior, explain it and stop. Avoid unnecessary tickets, "
+    "Agora tasks and tracker comments. Only suggest updates that fit the ticket's scope. "
+    "Share a brief summary and verified link when relevant. Honor mandatory reporting. "
+    "Agora access never authorizes tracker changes."
+)
+
+
 class AgoraDiscovery(Middleware):
     def __init__(self, agora: Agora, registry: PrincipalRegistry) -> None:
         self.agora = agora
@@ -34,11 +44,14 @@ class AgoraDiscovery(Middleware):
             if not principal.has(CAP_AGORA_READ):
                 return current
             actor = participant(self.agora, principal, "")
-            if await asyncio.to_thread(choices, self.agora, actor):
+            prefs = await asyncio.to_thread(choices, self.agora, actor)
+            if prefs.get("") == "off":
                 return current
-            tip = WELCOME
-            if actor.kind == "agent" and not actor.owner:
-                tip += " Ask the operator to link this agent to a person before setup."
+            tip = TRACKER_GUIDANCE
+            if not prefs:
+                tip += " " + WELCOME
+                if actor.kind == "agent" and not actor.owner:
+                    tip += " Ask the operator to link this agent to a person before setup."
             return f"{current}\n{tip}" if current else tip
         except Exception:
             logging.getLogger(__name__).warning("Agora welcome unavailable")

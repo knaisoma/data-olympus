@@ -65,6 +65,35 @@ async def test_data_olympus_entry_and_section(tmp_kb, tmp_index_path, tmp_path):
         assert "board.js" not in problem.text
 
 
+async def test_tracker_links_and_agora_state_are_separate(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with client(app) as c:
+        await login(c)
+        tickets = [
+            {"system": "youtrack", "key": "OPS-21", "url": "https://yt.example/issue/OPS-21"},
+            {"system": "github", "key": "team/app#9", "url": "https://github.com/team/app/issues/9"},
+            {"system": "jira", "key": "APP-7", "title": "<private>"},
+        ]
+        response = await c.post(ROOT + "post", headers=ANA, json={
+            "scope": "universal", "audience": "everyone", "kind": "question",
+            "title": "Expected delay?", "body": "Is the delay intentional?", "tickets": tickets})
+        assert response.is_success
+        tid = response.json()["thread"]["id"]
+        closed = await c.post(ROOT + "thread_state", headers=ANA, json={
+            "thread_id": tid, "state": "answered", "outcome": "Expected per the design."})
+        assert closed.is_success
+        thread = (await c.post(ROOT + "thread_get", headers=ANA,
+                               json={"thread_id": tid})).json()["thread"]
+        assert thread["state"] == "answered"
+        assert [ref["key"] for ref in thread["tickets"]] == [t["key"] for t in tickets]
+        page = await c.get(UI, params={"view": "thread", "thread_id": tid})
+        for name in ("YouTrack", "GitHub", "Jira"):
+            assert name in page.text
+        for ticket in tickets[:2]:
+            assert f'href="{ticket["url"]}"' in page.text
+        assert "&lt;private&gt;" in page.text and "<private>" not in page.text
+
+
 async def test_cookie_and_csrf(tmp_kb, tmp_index_path, tmp_path):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
     async with client(app) as c:

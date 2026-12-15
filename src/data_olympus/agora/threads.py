@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from data_olympus.agora.context import body_fields
 from data_olympus.agora.errors import AgoraError
-from data_olympus.agora.models import EventSpec, Message, Thread, TicketRef, new_id
+from data_olympus.agora.models import EventSpec, Message, Thread, TicketRef, TicketSystem, new_id
 from data_olympus.agora.safety import fts_query, validate_text
 from data_olympus.agora.service import (
     SHORT_TEXT_MAX_CHARS,
@@ -35,7 +35,7 @@ TITLE_MAX_CHARS = 200
 MAX_REFS = 20
 REF_MAX_CHARS = 500
 MAX_TICKETS = 10
-TICKET_SYSTEMS = ("jira", "github", "gitlab", "other")
+TICKET_SYSTEMS = get_args(TicketSystem)
 # Ticket keys, URLs and refs are returned as plain values, so they are held to
 # formats that cannot carry prose: no whitespace and no fence characters.
 TICKET_KEY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/#:@-]{0,99}")

@@ -23,6 +23,7 @@ async def test_personal_discovery_without_enrollment(tmp_kb, tmp_index_path, tmp
     _as(monkeypatch, "t-ac")
     async with Client(app, mode=mode) as c:
         assert "Preferences" in c.instructions
+        assert "tracker" in c.instructions
         assert "onboarding" in await _call(c, "agora_inbox", {})
         assert "agora_preferences" not in {tool.name for tool in await c.list_tools()}
     with sqlite3.connect(tmp_path / "agora" / "agora.db") as db:
@@ -35,10 +36,18 @@ async def test_personal_discovery_without_enrollment(tmp_kb, tmp_index_path, tmp
     _as(monkeypatch, "t-ac")
     async with Client(app, mode=mode) as c:
         assert "Preferences" not in (c.instructions or "")
+        assert "tracker" in c.instructions
         assert "onboarding" not in await _call(c, "agora_inbox", {})
     _as(monkeypatch, "t-ben")
     async with Client(app, mode=mode) as c:
         assert "Preferences" in c.instructions
+    async with client(app) as web:
+        page = await login(web)
+        assert (await web.post(UI, data={"csrf": csrf(page), "action": "preferences",
+                                        "mode": "off"})).status_code == 303
+    _as(monkeypatch, "t-ac")
+    async with Client(app, mode=mode) as c:
+        assert "Agora" not in (c.instructions or "")
 
 
 async def test_person_project_and_component_override(tmp_kb, tmp_index_path, tmp_path):

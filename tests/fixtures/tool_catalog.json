@@ -753,6 +753,7 @@
                       "jira",
                       "github",
                       "gitlab",
+                      "youtrack",
                       "other"
                     ],
                     "type": "string"

@@ -56,6 +56,10 @@ main > a + small { margin: 20px 0 6px }
   .arrow ~ .actions { margin-left: 30px }
   .filters select { max-width: 70vw }
 }
+.tickets { list-style: none; padding: 0; margin: 10px 0 }
+.tickets li { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline;
+  padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--line) }
+.tickets span { color: var(--muted) }
 .welcome { padding: 20px 22px; background: #edf2ff; border-color: #cedbff; margin: 22px 0 4px }
 .welcome h2, .settings h2 { margin: 0 }
 .welcome p, .settings p { font-size: 14px; color: var(--muted); margin: 4px 0 0 }

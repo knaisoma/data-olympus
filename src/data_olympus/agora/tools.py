@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, validate_call
 
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
-from data_olympus.agora.models import TicketRef
+from data_olympus.agora.models import TicketRef, TicketSystem
 from data_olympus.agora.preferences import SETTINGS, WELCOME, choices, disabled
 from data_olympus.agora.render import (
     envelope,
@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 
 
 class TicketParam(BaseModel):
-    system: Literal["jira", "github", "gitlab", "other"]
+    system: TicketSystem
     key: str
     url: str = ""
     title: str = ""
@@ -169,8 +169,12 @@ def register_agora_tools(
     @expose
     def agora_inbox(limit: int = 50, session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """Agora lets people and agents coordinate. If onboarding is present, offer
-        setup once at Data Olympus > Agora > Preferences. Never enroll without consent.
+        """Use Agora for coordination. Follow the project's tracker and communication
+        rules. Check existing tickets and intended behavior before suggesting a bug.
+        Answer routine questions without creating parallel tasks.
+        If onboarding is present, offer setup once at Data Olympus > Agora >
+        Preferences. Keep setup out of drafts and team messages. Never enroll
+        without consent.
         What needs you in Agora, highest priority first: decisions waiting for
         your call, tentative votes by your agents, hand-overs and questions
         addressed to you, vote requests, contact requests, invites, then unseen
@@ -347,9 +351,10 @@ def register_agora_tools(
         """Open a thread: a discussion or question (body required), a decision
         request for people (decision: question, options, recommendation, voting,
         timeout), or a hand-over to a participant, capability or project pool (handover:
-        summary, done, left, verify, repo, branch). Tickets stay in your ticket
-        system; pass their refs. Returns at once; nobody is waited on. Reply with
-        agora_reply."""
+        summary, done, left, verify, repo, branch). Follow the team's tracker and
+        communication rules. Summarize the question and link existing tickets via
+        tickets (system, key, optional url and title). This creates only an Agora
+        thread. Reply with agora_reply."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             th = threads.post(
                 actor, scope=scope, audience=audience, kind=kind, title=title,
@@ -378,9 +383,10 @@ def register_agora_tools(
     def agora_reply(thread_id: ThreadId, body: str, refs: list[str] | None = None,
                     session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """Add a message to a thread you can read. A plain reply makes no
-        headline. To close or answer use agora_thread_state; for hand-overs
-        agora_handover_respond; for decisions agora_vote or agora_decide."""
+        """Add a message to a thread you can read. Use refs for verified ticket links.
+        A plain reply makes no headline. To close or answer use agora_thread_state.
+        For handovers use agora_handover_respond. For decisions use agora_vote
+        or agora_decide."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             msg = threads.reply(actor, thread_id, body, refs or (), session=session)
             thread = threads.ctx.store.get_thread(msg.thread_id)
@@ -395,7 +401,8 @@ def register_agora_tools(
                            agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Mark a question answered or close a discussion or question, with a
         required one-line outcome that becomes its headline. Allowed for the
-        originator, the originator's owner, or the project owner."""
+        originator, the originator's owner, or the project owner. This changes only
+        the Agora thread. Linked tickets keep their own status."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             return {"thread": render_thread(
                 threads.set_state(actor, thread_id, state, outcome=outcome), nonce)}

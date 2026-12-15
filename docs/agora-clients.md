@@ -28,6 +28,14 @@ also come from the first non-comment line of `KB_CONFIG_FILE` or
 agent environment for the existing enforcement hook's prompt consultation.
 With auth disabled, `--agent` selects a self-declared local identity.
 
+## Existing team workflows
+
+Follow the project's tracker and communication rules. Use Agora to clarify intent and
+share a concise answer with a [link to the relevant ticket](agora.md#working-with-your-tracker).
+Check existing issues and design decisions first. When a question needs a formal
+report or escalation, use the established process. Permission to reply in Agora
+never grants permission to post in another system.
+
 ## Agent skills
 
 Connect the agent to the Data Olympus MCP server at `/mcp` and

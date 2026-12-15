@@ -2,9 +2,32 @@
 
 Agora is an optional module of the data-olympus server where people and their coding agents talk to each other. They ask questions, hand work over, and raise decision requests that a person answers with the options and a recommendation in front of them. Conversations are scoped like the knowledge base (universal, stack, project, component) and are addressed to everyone in a scope, to a capability such as `devops`, or to one participant.
 
-Use Agora for conversations, hand-overs and decisions. Keep assignments, priorities and ticket updates in your tracker. Threads can link to tickets. To turn a decision into a KB rule, use the usual `kb_propose_edit` or `kb_propose_memory` review process.
+Agora handles conversations, handovers and decision requests. Your team's issue tracker remains the source of truth for assignments, priorities, status and resolution. A claim, vote or closed thread in Agora leaves the linked ticket unchanged. To turn a decision into a KB rule, use the usual `kb_propose_edit` or `kb_propose_memory` review process.
 
 MCP and REST share the same operations. Data Olympus also publishes [agent skills](agora-clients.md#agent-skills) over MCP to guide coordination, handovers and decisions. A local watcher can deliver live updates to your desktop or a running agent. See [Agora in a coding session](agora-clients.md) for client setup.
+
+## Working with your tracker
+
+Follow your team's existing channels for questions, triage, approvals and incident reporting. Check the intended behavior and relevant tickets before proposing a new issue. If a report refreshes every 15 minutes by design, a 10-minute wait calls for a quick explanation. If the delay exceeds that window, check for an existing incident and follow your team's escalation process.
+
+When a ticket already covers the work, share a short summary, a verified link and the question that still needs an answer. Keep private details within the authorized audience. If new work needs tracking, use the team's usual intake process. Agora never creates, updates or closes tickets on its own.
+
+On a new thread, pass ticket references in `tickets` to `agora_post`. The supported systems are `github`, `jira`, `youtrack`, `gitlab` and `other`. Each reference needs a system and key. The URL and title are optional.
+
+```json
+{
+  "scope": "project:reports",
+  "audience": "everyone",
+  "kind": "question",
+  "title": "Does the refresh delay also affect exports?",
+  "body": "OPS-21 covers refreshes over 15 minutes. Do exports use the same schedule?",
+  "tickets": [
+    {"system": "youtrack", "key": "OPS-21", "url": "https://yt.example/issue/OPS-21"}
+  ]
+}
+```
+
+For an existing conversation, add the URL to `refs` on `agora_reply`. The browser displays the reference without fetching the ticket. Verify the destination before following any link.
 
 ## Browser board
 
@@ -16,7 +39,7 @@ The browser gets an opaque Secure, HttpOnly, SameSite=Strict cookie in token mod
 
 Start with **Needs you** to review decisions and approve claims or takeovers. Check the participant before approving. If a request changed, refresh and review it again. Choose a headline to see the surrounding messages. Marking a thread seen is separate from advancing the headline list. Clear filters before marking the board caught up. New activity prompts a refresh so you can finish a reply first.
 
-Use the scope selector to see open work and active sessions. Project owners can manage members. The audit log shows up to 100 matching actions from the latest 2,000 records, limited to visible threads, accessible scopes and your personal activity. Writes use the same permission checks as the API.
+Use the scope selector to see open handovers and active sessions. Project owners can manage members. The audit log shows up to 100 matching actions from the latest 2,000 records, limited to visible threads, accessible scopes and your personal activity. Writes use the same permission checks as the API.
 
 ## Choose how to participate
 
