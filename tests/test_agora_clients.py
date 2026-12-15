@@ -155,6 +155,13 @@ def test_hook_counts_without_extra_prompt_request_or_act(peer, tmp_path):
     replies["consult"]["pending_actions"] = []
     assert run(HOOK, "user-prompt") == ""
     assert [r[0] for r in requests] == ["status", "status", "consult", "consult"]
+    assert all(r[2]["Authorization"] == "Bearer test-bearer" for r in requests)
+
+
+def test_hook_rejects_multiline_bearer(peer, monkeypatch):
+    monkeypatch.setenv("KB_AUTH_TOKEN", "test-bearer\nX-Invalid: test")
+    assert run(HOOK, "user-prompt") == ""
+    assert not peer[0]
 
 
 def test_hook_partial_reminders_are_labelled_even_with_zero_visible_items(peer):
