@@ -1497,14 +1497,20 @@ def build_app(
         principals=list(config.auth_principals),
         agora_implicit_caps=config.agora_enabled and config.agora_implicit_caps,
     )
+    from data_olympus.ui import Shell
+
+    ui = Shell()
     # Agora (issue #492): optional, off by default. Checked against the
     # effective config (loaded_config may replace this function's arguments).
     # Never on a read-only replica: Agora writes to its own state.
     agora = None
     if config.agora_enabled and not config.read_only:
+        from collections import Counter
+
         from data_olympus.agora.bundle import build_agora
         from data_olympus.agora.rest import register_agora_routes
         from data_olympus.agora.tools import register_agora_tools
+        from data_olympus.agora.web import register_web
 
         agora = build_agora(config, idx=idx, registry=registry)
         agora_limiter = (
@@ -1513,10 +1519,14 @@ def build_app(
         )
         operations = register_agora_tools(
             app, agora, get_principal=_current_principal.get, limiter=agora_limiter)
-        register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes)
+        connections: Counter[str] = Counter()
+        register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes,
+                              connections)
+        register_web(app, agora, registry, operations, idx, connections, config.max_body_bytes, ui)
     elif config.agora_enabled:
         log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
     state.agora = agora
+    ui.mount(app)
     # Outermost: keep submitted tool input out of validation and unknown-tool
     # errors and out of FastMCP's logs (see mcp_sanitize).
     from data_olympus.mcp_sanitize import ArgumentSanitizingMiddleware, install_log_filter

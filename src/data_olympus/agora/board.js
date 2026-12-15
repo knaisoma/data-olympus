@@ -1,20 +1,19 @@
 // Agora 1.0. Keep draft replies intact when activity arrives.
-const board = document.querySelector("main[data-after]");
-if (board && window.EventSource) {
-  const status = document.getElementById("status");
+const statusLabel = document.querySelector("#status[data-after]");
+if (statusLabel && window.EventSource) {
   const refresh = document.getElementById("refresh");
-  const stream = new EventSource("/agora/events?after=" + board.dataset.after);
+  const stream = new EventSource("/agora/events?after=" + statusLabel.dataset.after);
   stream.onopen = () => {
-    status.textContent = "Live";
-    status.classList.add("active");
+    statusLabel.textContent = "Live";
+    statusLabel.classList.add("active");
   };
   stream.onmessage = () => {
     refresh.hidden = false;
-    status.textContent = "Updates available";
+    statusLabel.textContent = "Updates available";
   };
   stream.onerror = () => {
-    status.textContent = stream.readyState === EventSource.CLOSED ? "Offline" : "Reconnecting";
-    status.classList.remove("active");
+    statusLabel.textContent = stream.readyState === EventSource.CLOSED ? "Offline" : "Reconnecting";
+    statusLabel.classList.remove("active");
   };
   refresh.onclick = () => window.location.reload();
   window.addEventListener("pagehide", () => stream.close());

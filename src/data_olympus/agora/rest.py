@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
@@ -18,6 +17,7 @@ from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_POST, CAP_A
 from data_olympus.rest_api import _authorize, _offload, _read_json_capped
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import AsyncIterator, Callable
 
     from fastmcp import FastMCP
@@ -130,14 +130,12 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
 def register_agora_routes(
     app: FastMCP, agora: Agora, registry: PrincipalRegistry,
     operations: dict[str, Callable[..., dict[str, Any]]], idx: Index, max_body_bytes: int,
+    connections: Counter[str],
 ) -> None:
-    from data_olympus.agora.web import register_web
     from data_olympus.server import _current_principal
 
     if operations.keys() != AGORA_TOOL_CAPABILITY.keys():
         raise RuntimeError("Agora operation and capability sets differ")
-    connections: Counter[str] = Counter()
-    register_web(app, agora, registry, operations, idx, connections, max_body_bytes)
 
     def register(name: str, operation: Callable[..., dict[str, Any]]) -> None:
         @app.custom_route(ROOT + name.removeprefix("agora_"), methods=["POST"], name=name)

@@ -18,6 +18,7 @@ from data_olympus.agora.status import participant
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_READ, CAP_READ
 from data_olympus.rate_limit import SlidingWindowLimiter
 from data_olympus.rest_api import _offload
+from data_olympus.ui import HEADERS
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -29,18 +30,10 @@ if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
     from data_olympus.index import Index
     from data_olympus.principals import Principal, PrincipalRegistry
+    from data_olympus.ui import Shell
 
-ROOT = "/agora/"
+ROOT = views.SECTION.root
 TTL = 8 * 3600
-HEADERS = {
-    "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    # A no-referrer document sends Origin: null on form submissions.
-    "Referrer-Policy": "same-origin",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-}
 
 
 @dataclass(frozen=True)
@@ -146,9 +139,10 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
 
 def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                  operations: dict[str, Callable[..., dict[str, Any]]], idx: Index,
-                 connections: Counter[str], max_body_bytes: int) -> None:
+                 connections: Counter[str], max_body_bytes: int, shell: Shell) -> None:
     from data_olympus.server import _current_principal
 
+    shell.sections.append(views.SECTION)
     auth = registry.auth_configured
     sessions = Sessions(auth)
     attempts = SlidingWindowLimiter(max_per_hour=30)
@@ -231,7 +225,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 actor = participant(agora, session.principal, "")
                 page = await _offload(views.render, agora, actor, session.csrf,
                                       dict(request.query_params), auth,
-                                      idx if session.principal.has(CAP_READ) else None)
+                                      idx if session.principal.has(CAP_READ) else None, shell)
             else:
                 page = views.login(session.csrf)
             response = HTMLResponse(page, headers=HEADERS)

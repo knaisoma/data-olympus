@@ -14,7 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-* Agora now has a [browser board](docs/agora.md#browser-board) at `/agora/` for decisions, handovers, live activity, membership and audit history. It follows the existing Agora switch and permissions (#492).
+* The Data Olympus web interface opens at `/ui/`. Its first section, [Agora](docs/agora.md#browser-board), brings decisions, handovers, live activity, membership and audit history to the browser. Direct links to `/agora/` use the same permissions (#492).
 
 * [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is off by default (#492).
 

@@ -44,6 +44,19 @@ does not churn:
   window) sets how often an in-flight stream is re-stamped. `kb_health` /
   `/api/v1/health` and a periodic log surface the live session count.
 
+## Data Olympus web interface
+
+Open `/ui/` to reach the first enabled section. Select the Data Olympus logo
+to return there. On small screens, **Menu** opens the navigation and account
+controls. Each section has its own URL and permissions. When no section is
+enabled, the web interface returns 404.
+
+[Agora](agora.md#browser-board) is the first section. Set `KB_AGORA_ENABLED=on`
+on the write-enabled server to make its catch-up board available at `/agora/`.
+The server includes all browser assets. If you use a reverse proxy, route
+both `/ui/` and `/agora/` to that server on the same origin. Preserve the
+original host and HTTPS scheme and allow streaming on `/agora/events`.
+
 ## Core configuration reference
 
 A few server-wide settings, beyond the feature-specific env vars documented in
@@ -139,8 +152,9 @@ trigram, auth, audit rotation):
   `all` restores the complete native catalog in `tools/list`. Any other value
   fails startup.
 - `KB_AGORA_ENABLED`: turns on Agora, the optional communication hub for
-  people and their agents (see `docs/agora.md`). Off by default; with it off no
-  `agora_*` tool is registered and nothing is created on the state volume.
+  people and their agents (see [Agora](agora.md)). It is off by default.
+  While disabled, no `agora_*` tool is registered and nothing is created
+  on the state volume.
   Accepts the same strict boolean values as `KB_DISABLE_VERSION_CHECK`; any
   other value fails startup. Ignored, with one warning, on a read-only replica.
 - `KB_AGORA_STATE_PATH` (default `/state/agora/agora.db`): the Agora SQLite

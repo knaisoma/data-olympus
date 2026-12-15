@@ -1,8 +1,6 @@
 """Server-rendered Agora views. Escape participant data at the HTML boundary."""
 from __future__ import annotations
 
-import base64
-import hashlib
 from datetime import UTC, datetime
 from html import escape
 from importlib.resources import files
@@ -12,13 +10,16 @@ from urllib.parse import urlencode
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
+from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
     from data_olympus.agora.models import Participant, Thread
     from data_olympus.agora.threads import InboxItem, ThreadView
     from data_olympus.index import Index
+    from data_olympus.ui import Shell
 
+SECTION = Section("Agora", "/agora/")
 CSS = files(__package__).joinpath("board.css").read_bytes()
 JS = files(__package__).joinpath("board.js").read_bytes()
 NAV = {"board": "Catch-up board", "work": "Open work", "scopes": "Scopes",
@@ -37,10 +38,6 @@ ICONS = {
     "discussion": "M3 4h18v13H9l-6 4zM8 9h8M8 12h5",
     "arrow": "M4 12h16m-6-6 6 6-6 6",
 }
-BRAND = ('<strong class="brand"><svg aria-hidden="true" viewBox="0 0 32 32">'
-         '<path fill="#94acff" d="M1 10 16 1l15 9v4L16 6 1 14z"/>'
-         '<path fill="currentColor" d="M4 16l5-3v13l-5 3zm9-5 3-2 3 2v17h-6zm10 2 5 3v13l-5-3z"/>'
-         '</svg>Agora</strong>')
 
 
 def icon(name: str) -> str:
@@ -52,19 +49,6 @@ def icon(name: str) -> str:
 
 def e(value: object) -> str:
     return escape(str(value))
-
-
-def sri(asset: bytes) -> str:
-    return "sha384-" + base64.b64encode(hashlib.sha384(asset).digest()).decode()
-
-
-def page(title: str, main: str) -> str:
-    return ('<!doctype html><html lang="en"><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{e(title)} · Agora</title>'
-            f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
-            f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>'
-            f'<body>{main}</body></html>')
 
 
 def hidden(**values: object) -> str:
@@ -81,15 +65,13 @@ def form(csrf: str, action: str, label: str, fields: str = "", **kwargs: object)
 def login(csrf: str) -> str:
     field = ('<label>Personal token<input type="password" name="token" autocomplete="off" '
              'required autofocus></label>')
-    return page("Sign in", f'<main class="login">{BRAND}<h1>Sign in</h1>'
-                '<p>Use your Data Olympus person token to open your board.</p>'
-                + form(csrf, "login", "Sign in", field) + '</main>')
+    return prompt("Sign in", '<p>Continue to Agora with your personal token.</p>'
+                  + form(csrf, "login", "Sign in", field))
 
 
 def problem(message: str) -> str:
-    return page("Request declined", f'<main class="login">{BRAND}<h1>Request declined</h1>'
-                f'<p>{e(message or "Check your session and try again.")}</p>'
-                '<a href="/agora/">Back to Agora</a></main>')
+    return prompt("Request declined", f'<p>{e(message or "Check your session and try again.")}</p>'
+                  '<a href="/agora/">Back to Agora</a>')
 
 
 def select(name: str, options: list[str], current: str, label: str) -> str:
@@ -394,7 +376,7 @@ def audit(agora: Agora, actor: Participant, scope: str, q: dict[str, str]) -> st
 
 
 def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
-           auth: bool, idx: Index | None) -> str:
+           auth: bool, idx: Index | None, shell: Shell) -> str:
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
     scopes = [s.id for s in agora.core.scopes(actor)]
@@ -417,10 +399,8 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         body = audit(agora, actor, area, q)
     else:
         raise AgoraError("not_found")
-    nav = ""
-    for key, label in NAV.items():
-        current = ' aria-current="page"' if key == view else ""
-        nav += f'<a href="?view={key}&amp;scope={e(area)}"{current}>{icon(key)}{label}</a>'
+    links = [Link(label, SECTION.root + "?" + urlencode({"view": key, "scope": area}),
+                  icon(key), key == view) for key, label in NAV.items()]
     logout = form(csrf, "logout", "Sign out") if auth else ""
     controls = ""
     if view != "thread":
@@ -430,9 +410,9 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
                     + '<button>Show</button></form>')
     heading = (f'<div class="line"><h1>{title}</h1>{controls}</div>'
                if view != "thread" else '<a href="/agora/">← Catch-up board</a>')
-    return page(title, f'<div class="shell"><nav>{BRAND}<div>{nav}</div>'
-                f'<footer><span class="avatar">{e(actor.name[:2].upper())}</span>'
-                f'<div>{e(actor.name)}{logout}</div></footer></nav><main data-after="{cursor}">'
-                '<header><span>Data Olympus</span><span id="status" role="status">Connecting</span>'
-                '<button id="refresh" hidden>New activity · Refresh</button></header>'
-                f'{heading}{body}</main></div>')
+    toolbar = (f'<span id="status" role="status" data-after="{cursor}">Connecting</span>'
+               '<button id="refresh" hidden>New activity · Refresh</button>')
+    assets = (f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
+              f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>')
+    return shell.workspace(SECTION, title, links=links, user=actor.name, account=logout,
+                           content=heading + body, toolbar=toolbar, assets=assets)

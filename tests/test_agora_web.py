@@ -37,6 +37,32 @@ async def test_off(tmp_kb, tmp_index_path, tmp_path, settings):
     async with client(_app(tmp_kb, tmp_index_path, tmp_path, **settings)) as c:
         for path in ("", "events", "board.js", "board.css"):
             assert (await c.get(UI + path)).status_code == 404
+        for path in ("/ui/", "/ui/shell.css"):
+            assert (await c.get(path)).status_code == 404
+
+
+async def test_data_olympus_entry_and_section(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with client(app) as c:
+        entry = await c.get("/ui/")
+        assert entry.status_code == 303 and entry.headers["location"] == UI
+        login_page = await c.get(UI)
+        assert "<title>Sign in · Data Olympus</title>" in login_page.text
+        assert "Continue to Agora" in login_page.text
+        assert "board.js" not in login_page.text
+        board = await login(c)
+        assert "<title>Catch-up board · Agora · Data Olympus</title>" in board.text
+        assert 'aria-label="Data Olympus"' in board.text
+        assert 'aria-label="Agora"' in board.text
+        assert board.text.count('aria-current="page"') == 1
+        for path in ("/ui/shell.css", "/agora/board.css", "/agora/board.js"):
+            assert f'href="{path}"' in board.text or f'src="{path}"' in board.text
+            assert (await c.get(path)).is_success
+        problem = await c.get(UI + "?view=bogus")
+        assert problem.status_code == 404
+        assert "<title>Request declined · Data Olympus</title>" in problem.text
+        assert "Back to Agora" in problem.text
+        assert "board.js" not in problem.text
 
 
 async def test_cookie_and_csrf(tmp_kb, tmp_index_path, tmp_path):
