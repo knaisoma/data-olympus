@@ -195,6 +195,14 @@ The default Agora folder sits on the existing state volume, so turning Agora on
 does not change the deployment's volumes. Mounting a dedicated volume at that
 folder, or pointing the two path settings elsewhere, is optional.
 
+## MCP skills
+
+Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
+The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta
+Skills extension and the standard resource methods. Both tool discovery modes
+serve the same skill catalog. If your environment pins FastMCP, use
+`fastmcp>=4.2.4,<5`. No additional service or package extra is required.
+
 ## MCP tool discovery
 
 The default `KB_TOOL_DISCOVERY_MODE=search` keeps the initial MCP catalog small

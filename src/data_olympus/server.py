@@ -1509,10 +1509,12 @@ def build_app(
 
         from data_olympus.agora.bundle import build_agora
         from data_olympus.agora.rest import register_agora_routes
+        from data_olympus.agora.skill_catalog import AgoraSkills
         from data_olympus.agora.tools import register_agora_tools
         from data_olympus.agora.web import register_web
 
         agora = build_agora(config, idx=idx, registry=registry)
+        app.add_provider(AgoraSkills(registry))
         agora_limiter = (
             SlidingWindowLimiter(max_per_hour=config.agora_rate_limit_per_hour)
             if config.agora_rate_limit_per_hour > 0 else None

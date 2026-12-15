@@ -23,7 +23,8 @@ classifiers = [
 ]
 dependencies = [
     "pyyaml>=6.0",
-    "fastmcp>=4.1.1,<5",
+    # Agora publishes packaged Agent Skills with FastMCP's 4.2 catalog provider.
+    "fastmcp>=4.2.4,<5",
     # Direct floor: fastmcp 4.2 needs mcp 2.3, and the idle reaper relies on
     # the SDK removing a terminated session from its session table.
     "mcp>=2.3.0,<3",

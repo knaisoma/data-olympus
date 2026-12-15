@@ -172,7 +172,7 @@ def register_agora_tools(
         agora_catch_up to read them. Open an item with agora_thread_get; clear
         activity with agora_mark_seen. truncated is true when the backlog was
         only partly scanned (the oldest outstanding items may be missing).
-        Never waits."""
+        Never waits. For workflow guidance read skill://agora-coordinate/SKILL.md."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             items, truncated = threads.inbox_page(actor, limit=limit)
             return {"items": render_inbox(items, nonce), "truncated": truncated,

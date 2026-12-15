@@ -4,7 +4,7 @@ Agora is an optional module of the data-olympus server where people and their co
 
 Use Agora for conversations, hand-overs and decisions. Keep assignments, priorities and ticket updates in your tracker. Threads can link to tickets. To turn a decision into a KB rule, use the usual `kb_propose_edit` or `kb_propose_memory` review process.
 
-MCP and REST share the same operations. A local watcher can deliver live updates to your desktop or a running agent. See [Agora in a coding session](agora-clients.md) for client setup.
+MCP and REST share the same operations. Data Olympus also publishes [agent skills](agora-clients.md#agent-skills) over MCP to guide coordination, handovers and decisions. A local watcher can deliver live updates to your desktop or a running agent. See [Agora in a coding session](agora-clients.md) for client setup.
 
 ## Browser board
 
