@@ -33,14 +33,20 @@ authoritative list.
 | OpenCode | hard (with caveat) | [quickstart](docs/quickstart.md#3-connect-coding-agents), [manual steps](docs/adoption.md#manual-per-agent-registration) |
 | Copilot CLI | soft | [enforcement install commands](docs/enforcement.md#install-commands) |
 | Copilot IDE | soft | [enforcement install commands](docs/enforcement.md#install-commands) |
+| Antigravity | hard (with caveat) | [manual steps](docs/adoption.md#manual-per-agent-registration) |
 
 The guided setup (`data-olympus setup`) detects Claude Code, Codex, Gemini, and
 OpenCode on the machine and writes each one's MCP registration; see
 [docs/adoption.md](docs/adoption.md#7-wire-an-agent) for the full wiring guide.
 The two Copilot variants have no MCP registration in that guide: they are wired
 through the managed instructions block described in
-[docs/enforcement.md](docs/enforcement.md#per-agent-providers). Antigravity is
-listed as deferred (unsupported) in that table and has no gate to install.
+[docs/enforcement.md](docs/enforcement.md#per-agent-providers). Antigravity
+shares Gemini's MCP registration path (`~/.gemini/settings.json`) and its gate
+is the hook entry that `kb enforce install --agent antigravity` writes into
+`~/.gemini/config/hooks.json`. The caveat: user and workspace hooks there fail
+open on execution errors, so `kb enforce doctor` is the operator's signal that
+enforcement is live (see
+[docs/enforcement.md](docs/enforcement.md#antigravity-hard-with-a-fail-open-caveat)).
 
 ## Why
 
