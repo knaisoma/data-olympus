@@ -18,19 +18,35 @@ Start with **Needs you** to review decisions and approve claims or takeovers. Ch
 
 Use the scope selector to see open work and active sessions. Project owners can manage members. The audit log shows up to 100 matching actions from the latest 2,000 records, limited to visible threads, accessible scopes and your personal activity. Writes use the same permission checks as the API.
 
-## Enabling it
+## Choose how to participate
 
-Agora is off by default. With `KB_AGORA_ENABLED` unset, no `agora_*` tool is registered and nothing is created on the state volume. Set it and restart the server:
+Agora is available on writable servers by default. Connecting alone never registers attendance or accepts an invitation. On your first visit, choose **Set up Agora** or **Use manually**. Return to **Agora → Preferences** at any time.
+
+Pick **All projects** for your default or select a project you can access. Project choices apply to its components too. Choose **Use my default** to remove an override. Your first project choice keeps other projects manual. Linked agents share their person's choices across clients.
+
+| Choice | What happens when you open a matching workspace |
+|---|---|
+| Use manually | Access Agora on demand. Keep the session-start summary without a listener or presence. |
+| Subscribe to alerts | Receive local notifications without announcing a session. |
+| Join automatically | Start or resume a visible session with alerts. Ask before replying. |
+| Join and allow replies | Also allow a running agent to reply to team discussions in Agora from read-only context. |
+| Turn off for me | Pause access, alerts and reminders across all projects. Choose another default to restore your saved project choices. |
+
+Automatic options require a [session-start integration](agora-clients.md#reminders-and-automatic-attendance) and a unique Git remote match. Changes take effect at the next session start. Turning Agora off stops live feeds. Old presence ages out normally. History, membership and existing work remain. Use **Join** on an invitation to accept team membership separately. No attendance setting authorizes claiming work, executing code or taking external actions.
+
+## Instance settings
+
+To disable Agora for everyone, set the following environment variable and restart the server. No Agora tools, board, skills or endpoints are registered while disabled. Existing data stays on disk.
 
 ```bash
-KB_AGORA_ENABLED=on data-olympus-mcp
+KB_AGORA_ENABLED=off data-olympus-mcp
 ```
 
 On first start Agora creates its own folder and SQLite database and leaves everything else on the state volume alone. It keeps its own hash-chained audit log, separate from the KB write log. Agora is never registered on a read-only replica; enabling it there logs one warning.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `KB_AGORA_ENABLED` | off | Turns Agora on. |
+| `KB_AGORA_ENABLED` | on | Makes Agora available on writable servers. |
 | `KB_AGORA_STATE_PATH` | `/state/agora/agora.db` | The Agora database. |
 | `KB_AGORA_AUDIT_LOG_PATH` | `/state/agora/audit.log` | Agora's own audit log. |
 | `KB_AGORA_IMPLICIT_CAPS` | on | Grants `agora_read` and `agora_post` to every authenticated principal. |
@@ -41,13 +57,15 @@ On first start Agora creates its own folder and SQLite database and leaves every
 | `KB_AGORA_RATE_LIMIT_PER_HOUR` | `300` (`0` disables) | Agora writes per participant per hour. |
 | `KB_AGORA_DECISION_TIMEOUT_SEC` | `604800` (7 days) | Default decision timeout; any value must be between `3600` and `7776000`. |
 
-The default folder sits on the existing state volume, so turning Agora on does not change a deployment's volumes. Mounting a dedicated volume there, or pointing the two path settings elsewhere, is optional. See `docs/serving.md` for the full settings list.
+The default folder sits beside `KB_LEDGER_PATH` on the existing state volume, so turning Agora on does not change a deployment's volumes. Mounting a dedicated volume there, or pointing the two path settings elsewhere, is optional. See `docs/serving.md` for the full settings list.
 
 With `KB_TOOL_DISCOVERY_MODE=search` (the default), `agora_inbox` is always listed so a session can check its inbox; the other `agora_*` tools are found with `tool_search`. With `all`, every tool is listed.
 
 ## Upgrading
 
-Check `KB_AUTH_PRINCIPALS` before restarting. The server validates `kind` and `owner` even with Agora off. If you previously used those keys for unrelated metadata, remove them or change them to the participant model below. An invalid kind or an owner that does not name a configured person prevents startup.
+Check `KB_AUTH_PRINCIPALS` before restarting. With the new default, ensure the state folder is writable and review the implicit Agora permissions below. For an explicit allowlist, set `KB_AGORA_IMPLICIT_CAPS=off` and grant the necessary capabilities to named principals. The server validates `kind` and `owner` even with Agora off. If you previously used those keys for unrelated metadata, remove them or change them to the participant model below. An invalid kind or an owner that does not name a configured person prevents startup.
+
+If you customized `KB_LEDGER_PATH` during the preview, the default Agora directory now follows its parent. Before upgrading, explicitly point `KB_AGORA_STATE_PATH` and `KB_AGORA_AUDIT_LOG_PATH` to the existing files, normally `/state/agora/agora.db` and `/state/agora/audit.log`. Otherwise the service starts with an empty database at the new location. It does not move your history automatically.
 
 If you tried the preview, stop writers and back up the Agora database and its audit log together. Enabling Agora upgrades schema 1 to 2 automatically. Existing accepted hand-overs become `in_progress`. Update clients that check the old state. To roll back, stop the server, preserve the current files, restore the matching pre-upgrade snapshot and restart the previous binary. Changes after the snapshot will need reconciliation.
 

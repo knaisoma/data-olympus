@@ -35,6 +35,12 @@ def test_distinct_sessions_and_resume(sessions):
     assert sessions.ctx.store.get_session(a.id).skills == ("python",)
 
 
+def test_resume_honors_a_reduced_reply_preference(sessions):
+    session = start(sessions, autonomy="reply")
+    assert start(sessions, resume=session.id, autonomy="notify").autonomy == "notify"
+    assert sessions.heartbeat(participant("ana-claude"), session.id).autonomy == "notify"
+
+
 @pytest.mark.parametrize("kwargs,code", [
     ({"scope": "stack:python"}, "invalid"),
     ({"scope": "universal"}, "invalid"),

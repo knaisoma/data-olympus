@@ -40,6 +40,12 @@ def _force_git_default_branch_main(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_agora_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "hub" / "agora.db"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "hub" / "audit.log"))
+
+
+@pytest.fixture(autouse=True)
 def _reset_configured_secret_patterns() -> Iterator[None]:
     """Building an app from a Config installs its extra secret-scan patterns
     process-wide; restore the environment fallback after every test."""

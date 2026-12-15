@@ -67,7 +67,7 @@ class SessionService:
             old = self._owned(actor, resume)
             if old.scope != scope:
                 raise AgoraError("invalid", "a session attends one scope; end it and start another")
-            session = self._renew(actor, old)
+            session = self._renew(actor, old, autonomy)
             if self.handovers:
                 held = [item for item in self.handovers.held_items(session.id)
                         if self.access.can_read_thread(actor, item.thread)]
@@ -86,10 +86,11 @@ class SessionService:
             raise AgoraError("not_found", "no such live session")
         return s
 
-    def _renew(self, actor: Participant, old: AgentSession) -> AgentSession:
+    def _renew(self, actor: Participant, old: AgentSession,
+               autonomy: str | None = None) -> AgentSession:
         self.access.require(self.access.can_read_scope(actor, self.access.scope_record(old.scope)),
                             "cannot attend this scope")
-        s = self.ctx.store.heartbeat_session(old.id, actor.name, self.ctx.clock())
+        s = self.ctx.store.heartbeat_session(old.id, actor.name, self.ctx.clock(), autonomy)
         if s is None:
             raise AgoraError("not_found", "no such live session")
         # A previous process may have persisted the heartbeat and stopped

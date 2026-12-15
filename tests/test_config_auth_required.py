@@ -254,6 +254,8 @@ async def test_explicit_flag_is_reported_when_loaded_config_disagrees(
         kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="dummy",
         sync_interval_sec=60, staleness_degraded_sec=600, confidence_threshold=0.5,
         http_port=8080, auth_token=_TOKEN, auth_required=False,
+        agora_state_path=str(tmp_path / "agora.db"),
+        agora_audit_log_path=str(tmp_path / "agora.log"),
         worktree_root=str(tmp_path / "wts"), pending_root=str(tmp_path / "pending"),
         push_queue_root=str(tmp_path / "pq"),
     )

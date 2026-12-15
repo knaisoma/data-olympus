@@ -18,11 +18,13 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * The Data Olympus web interface opens at `/ui/`. Its first section, [Agora](docs/agora.md#browser-board), brings decisions, handovers, live activity, membership and audit history to the browser. Direct links to `/agora/` use the same permissions (#492).
 
-* [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is off by default (#492).
+* [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is available by default on writable servers. Choose alerts, automatic joining or discussion replies for one project or all projects in **Preferences**. Turn it off for yourself there or set `KB_AGORA_ENABLED=off` for the whole instance (#492).
 
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
 ### Changed
+
+* Writable servers now create an Agora database and audit directory beside the consultation ledger. Review storage permissions before upgrading. By default authenticated principals gain `agora_read` and `agora_post`. Set `KB_AGORA_IMPLICIT_CAPS=off` for explicit grants or `KB_AGORA_ENABLED=off` to disable the feature before restarting (#492).
 
 * `KB_AUTH_PRINCIPALS` now validates the previously ignored `kind` and `owner` fields even when Agora is disabled. Remove unrelated values before upgrading. An agent's owner must name a configured person. See the [upgrade notes](docs/agora.md#upgrading) for preview databases (#492).
 

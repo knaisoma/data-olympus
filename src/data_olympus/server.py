@@ -31,6 +31,7 @@ from data_olympus.config import (
     Config,
     check_auth_required,
     corpus_path_problem,
+    load_agora_settings,
     load_config,
 )
 from data_olympus.cooccurrence import (
@@ -604,6 +605,8 @@ def build_app(
         kb_index_path_source=kb_index_path_source,
         kb_git_branch=kb_git_branch,
     )
+    if loaded_config is None:
+        config_kwargs.update(load_agora_settings(confidence_threshold))
     if audit_log_path is not None:
         config_kwargs["audit_log_path"] = audit_log_path
     config = Config(**config_kwargs)  # type: ignore[arg-type]
@@ -834,6 +837,7 @@ def build_app(
             last_successful_refresh_at=state.last_successful_refresh_at,
             remote_head_sha=state.remote_head_sha,
             live_sessions=state.live_session_count(),
+            agora_enabled=state.agora is not None,
             latest_version=state.latest_version,
             update_available=state.update_available,
         )
@@ -1500,7 +1504,7 @@ def build_app(
     from data_olympus.ui import Shell
 
     ui = Shell()
-    # Agora (issue #492): optional, off by default. Checked against the
+    # Agora (issue #492): available on writable instances. Checked against the
     # effective config (loaded_config may replace this function's arguments).
     # Never on a read-only replica: Agora writes to its own state.
     agora = None
@@ -1508,13 +1512,15 @@ def build_app(
         from collections import Counter
 
         from data_olympus.agora.bundle import build_agora
+        from data_olympus.agora.discovery import AgoraDiscovery
         from data_olympus.agora.rest import register_agora_routes
         from data_olympus.agora.skill_catalog import AgoraSkills
         from data_olympus.agora.tools import register_agora_tools
         from data_olympus.agora.web import register_web
 
         agora = build_agora(config, idx=idx, registry=registry)
-        app.add_provider(AgoraSkills(registry))
+        app.add_middleware(AgoraDiscovery(agora, registry))
+        app.add_provider(AgoraSkills(registry, agora))
         agora_limiter = (
             SlidingWindowLimiter(max_per_hour=config.agora_rate_limit_per_hour)
             if config.agora_rate_limit_per_hour > 0 else None

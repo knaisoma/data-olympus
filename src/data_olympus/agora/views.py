@@ -7,9 +7,11 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
+from data_olympus.agora.preferences import SETTINGS, choices
 from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
@@ -23,8 +25,10 @@ SECTION = Section("Agora", "/agora/")
 CSS = files(__package__).joinpath("board.css").read_bytes()
 JS = files(__package__).joinpath("board.js").read_bytes()
 NAV = {"board": "Catch-up board", "work": "Open work", "scopes": "Scopes",
-       "directory": "Directory", "members": "Membership", "audit": "Audit log"}
+       "directory": "Directory", "members": "Membership", "audit": "Audit log",
+       "preferences": "Preferences"}
 ICONS = {
+    "preferences": "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
     "board": "M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z",
     "work": "M9 5V3h6v2M3 6h18v14H3zM3 11q9 5 18 0M12 12v3",
     "scopes": "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
@@ -62,9 +66,11 @@ def form(csrf: str, action: str, label: str, fields: str = "", **kwargs: object)
             + fields + f'<button>{e(label)}</button></form>')
 
 
-def login(csrf: str) -> str:
+def login(csrf: str, preferences: bool = False) -> str:
     field = ('<label>Personal token<input type="password" name="token" autocomplete="off" '
              'required autofocus></label>')
+    if preferences:
+        field += hidden(destination="preferences")
     return prompt("Sign in", '<p>Continue to Agora with your personal token.</p>'
                   + form(csrf, "login", "Sign in", field))
 
@@ -375,18 +381,86 @@ def audit(agora: Agora, actor: Participant, scope: str, q: dict[str, str]) -> st
             + panel("".join(rows), "No matching events."))
 
 
+MODES = {
+    "manual": ("Use manually", "Open Agora when you need it. No automatic alerts or attendance."),
+    "notify": ("Subscribe to alerts", "Get workspace updates without showing up as present."),
+    "join": ("Join automatically", "Show your agent as present and receive alerts. "
+             "Ask before replying."),
+    "reply": ("Join and allow replies", "Also let a running agent answer team discussions "
+              "in Agora using read-only context."),
+    "off": ("Turn off for me", "Stop access, alerts and reminders for you and your linked "
+            "agents. Keep history and project choices."),
+}
+
+
+def welcome(csrf: str) -> str:
+    return ('<section class="welcome line"><div><h2>Bring your agents into Agora</h2>'
+            '<p>Follow team discussions or let your agents join when you open a project.</p>'
+            '</div><div class="actions">'
+            f'<a href="{SETTINGS}">Set up Agora {icon("arrow")}</a>'
+            + form(csrf, "preferences", "Use manually", mode="manual") + '</div></section>')
+
+
+def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: str,
+                saved: bool) -> str:
+    default = prefs.get("", "manual")
+    selected = prefs.get(project, "inherit" if project else "manual")
+    options = dict(MODES)
+    target = e(project.removeprefix("project:")) if project else "All projects"
+    if project:
+        del options["off"]
+        options = {"inherit": ("Use my default", MODES[default][0]), **options}
+    rows = "".join(
+        f'<label><input type="radio" name="mode" value="{key}"'
+        f'{" checked" if key == selected else ""} required><span>{title}'
+        f'<small>{hint}</small></span></label>' for key, (title, hint) in options.items())
+    notice = (f'<p role="status" class="active">Saved for {target} · '
+              f'{options[selected][0]}</p>' if saved else "")
+    links = f'<a href="{SETTINGS}">All projects</a><small>{MODES[default][0]}</small>'
+    if default != "off":
+        for key in projects:
+            label = MODES[prefs[key]][0] if key in prefs else "Uses default"
+            href = SETTINGS + "&" + urlencode({"scope": key})
+            links += (f'<a href="{e(href)}">{e(key.removeprefix("project:"))}</a>'
+                      f'<small>{label}</small>')
+        if not projects:
+            links += '<p>After you join a project, you can give it a different setting here.</p>'
+    else:
+        links += '<p>Agora is off. Save another default to resume your project choices.</p>'
+    back = '' if default == "off" else '<a href="/agora/">Back to board</a>'
+    return ('<p>One choice for you and your linked agents. Choose a project to override '
+            'your default.</p><div class="settings"><aside><h2>Applies to</h2>'
+            f'<section>{links}</section></aside><div>{notice}'
+            + form(csrf, "preferences", "Save preferences",
+                   f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project)
+            + '<p>Automatic settings apply at the next session start in a supported client '
+              'when the workspace matches one accessible project or component. '
+              'Team invitations, work claims and external actions still need approval.</p>'
+            + back + '</div></div>')
+
+
 def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
            auth: bool, idx: Index | None, shell: Shell) -> str:
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
-    scopes = [s.id for s in agora.core.scopes(actor)]
-    if not scopes or (q.get("scope") and q["scope"] not in scopes):
+    prefs = choices(agora, actor)
+    off = prefs.get("") == "off"
+    if off:
+        view = "preferences"
+        q = {"saved": q.get("saved", "")}
+    scopes = [] if off else [s.id for s in agora.core.scopes(actor)]
+    if view != "preferences" and (not scopes or (q.get("scope") and q["scope"] not in scopes)):
         raise AgoraError("forbidden", "Scope unavailable.")
     area = q.get("scope", "")
-    scope = area or ("universal" if "universal" in scopes else scopes[0])
+    scope = area or ("universal" if not scopes or "universal" in scopes else scopes[0])
     title = NAV.get(view, "Thread")
     if view == "board":
-        body = board(agora, actor, csrf, q, area)
+        body = ("" if prefs else welcome(csrf)) + board(agora, actor, csrf, q, area)
+    elif view == "preferences":
+        projects = sorted(s for s in scopes if s.startswith("project:"))
+        if area and area not in projects:
+            raise AgoraError("forbidden", "Project unavailable.")
+        body = preferences(csrf, prefs, projects, area, q.get("saved") == "1")
     elif view == "directory":
         body = directory(agora, actor, scope)
     elif view == "thread":
@@ -399,11 +473,13 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         body = audit(agora, actor, area, q)
     else:
         raise AgoraError("not_found")
-    links = [Link(label, SECTION.root + "?" + urlencode({"view": key, "scope": area}),
-                  icon(key), key == view) for key, label in NAV.items()]
+    project = project_of(area) if area else ""
+    links = [Link(label, SECTION.root + "?" + urlencode({
+        "view": key, "scope": (project or "") if key == "preferences" else area}),
+        icon(key), key == view) for key, label in NAV.items() if not off or key == "preferences"]
     logout = form(csrf, "logout", "Sign out") if auth else ""
     controls = ""
-    if view != "thread":
+    if view not in ("thread", "preferences"):
         options = ["", *scopes] if view in ("board", "audit") else scopes
         controls = ('<form class="filters">' + hidden(view=view)
                     + select("scope", options, area if "" in options else scope, "All scopes")
@@ -414,5 +490,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
                '<button id="refresh" hidden>New activity · Refresh</button>')
     assets = (f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
               f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>')
+    if view == "preferences":
+        toolbar = "<span>Agora is off</span>" if off else ""
     return shell.workspace(SECTION, title, links=links, user=actor.name, account=logout,
                            content=heading + body, toolbar=toolbar, assets=assets)

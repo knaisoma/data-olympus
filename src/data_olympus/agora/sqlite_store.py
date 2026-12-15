@@ -126,6 +126,10 @@ CREATE TABLE IF NOT EXISTS seen (
     participant TEXT NOT NULL, thread_id TEXT NOT NULL, ts REAL NOT NULL,
     PRIMARY KEY (participant, thread_id)
 );
+CREATE TABLE IF NOT EXISTS preferences (
+    person TEXT NOT NULL, project TEXT NOT NULL, mode TEXT NOT NULL,
+    PRIMARY KEY (person, project)
+);
 CREATE TABLE IF NOT EXISTS subscriptions (
     participant TEXT NOT NULL, scope TEXT NOT NULL, autonomy TEXT NOT NULL,
     kinds TEXT NOT NULL, PRIMARY KEY (participant, scope)
@@ -905,6 +909,24 @@ class SQLiteAgoraStore:
             if cur.rowcount:
                 self._insert_event(conn, event, scope=scope, created_at=now)
 
+    def preferences(self, person: str) -> dict[str, str]:
+        with self._read() as conn:
+            return dict(conn.execute(
+                "SELECT project, mode FROM preferences WHERE person = ?", (person,)))
+
+    def set_preference(self, person: str, project: str, mode: str) -> None:
+        with self._write() as conn:
+            if project:
+                # A first project choice keeps other projects manual.
+                conn.execute("INSERT OR IGNORE INTO preferences VALUES (?, '', 'manual')",
+                             (person,))
+            if mode == "inherit":
+                conn.execute("DELETE FROM preferences WHERE person = ? AND project = ?",
+                             (person, project))
+            else:
+                conn.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?, ?)",
+                             (person, project, mode))
+
     def list_subscriptions(self, participant: str) -> list[Subscription]:
         with self._read() as conn:
             rows = conn.execute(
@@ -1085,12 +1107,14 @@ class SQLiteAgoraStore:
             row = conn.execute("SELECT * FROM agent_sessions WHERE id=?", (id,)).fetchone()
             return self._session(row) if row else None
 
-    def heartbeat_session(self, id: str, participant: str, now: float) -> AgentSession | None:
+    def heartbeat_session(self, id: str, participant: str, now: float,
+                          autonomy: str | None = None) -> AgentSession | None:
         with self._write() as conn:
             row = conn.execute(
-                "UPDATE agent_sessions SET state='active', last_heartbeat=MAX(last_heartbeat, ?) "
+                "UPDATE agent_sessions SET state='active', autonomy=COALESCE(?, autonomy), "
+                "last_heartbeat=MAX(last_heartbeat, ?) "
                 "WHERE id=? AND participant=? AND state!='ended' RETURNING *",
-                (now, id, participant)).fetchone()
+                (autonomy, now, id, participant)).fetchone()
             return self._session(row) if row else None
 
     def end_session(self, id: str, participant: str, now: float) -> AgentSession | None:

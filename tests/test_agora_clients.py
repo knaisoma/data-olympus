@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -296,3 +297,84 @@ def test_quiet_hours_hold_then_release_one_digest(monkeypatch):
     assert not sent
     digest.flush("07:00")
     assert len(sent) == 1 and "2 events" in sent[0]
+
+
+@pytest.mark.parametrize("policy", ["manual", "notify", "join", "reply"])
+def test_account_preference_at_session_start(peer, tmp_path, policy):
+    requests, replies, streams = peer
+    replies["status"]["automatic"] = policy
+    streams.append("")
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('auto_attend = "reply"')
+    line = run(HOOK, "session-start", "--agent", "codex")
+    if policy == "manual":
+        assert "2 items" in line and "not attending" in line
+        assert "did not start" not in line and [r[0] for r in requests] == ["status"]
+        return
+    assert "Alerts requested" in line
+    assert ("may reply in Agora" in line) == (policy == "reply")
+    for _ in range(150):
+        if any(r[0] == "events" for r in requests):
+            break
+        time.sleep(0.01)
+    starts = [r[1] for r in requests if r[0] == "session_start"]
+    events = [r[1] for r in requests if r[0] == "events"]
+    assert events and events[0]["scope"] == [SCOPE]
+    if policy == "notify":
+        assert not starts and "session" not in events[0]
+    else:
+        assert starts[0]["autonomy"] == ("reply" if policy == "reply" else "notify")
+        assert events[0]["session"] == ["test-id"]
+
+
+def test_hook_introduces_agora_without_attending(peer):
+    requests, replies, _ = peer
+    replies["status"]["onboarding"] = True
+    assert "Preferences" in run(HOOK, "session-start", "--agent", "codex")
+    assert [r[0] for r in requests] == ["status"]
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
+def test_installed_opencode_intro_once_per_session(peer, tmp_path):
+    requests, replies, _ = peer
+    replies["status"]["onboarding"] = True
+    executable = tmp_path / "opencode"
+    for major in (1, 2):
+        executable.write_text(f"#!/bin/sh\necho 'opencode v{major}.0.0'\n")
+        executable.chmod(0o700)
+        install = tmp_path / f"plugin{major}"
+        subprocess.run([KB, "enforce", "install", "--agent", "opencode",
+                        "--settings", str(install)], check=True,
+                       env={**os.environ, "PATH": str(tmp_path) + ":" + os.environ["PATH"]})
+    script = tmp_path / "hook.ts"
+    script.write_text("""
+        import * as legacy from "./plugin1/data-olympus-gate.ts"
+        import plugin from "./plugin2/data-olympus-gate.ts"
+        let hooks
+        for (const [, init] of Object.entries(legacy)) {
+          hooks = await init({ directory: process.cwd() })
+          if (!hooks["tool.execute.before"]) throw new Error("Missing legacy gate")
+        }
+        const output = { system: [] }
+        for (const sessionID of ["one", "one", "two"]) {
+          await hooks["experimental.chat.system.transform"]({sessionID}, output)
+        }
+        let transform, gate
+        await plugin.setup({
+          location: {directory: process.cwd()},
+          session: {hook: (key, fn) => { if (key === "context") transform = fn }},
+          tool: {hook: (key, fn) => { if (key === "execute.before") gate = fn }},
+        })
+        if (!gate || !transform) throw new Error("Missing OpenCode 2 hook")
+        const context = {sessionID: "current", system: []}
+        await transform(context)
+        await transform(context)
+        console.log(JSON.stringify([...output.system, ...context.system.map(s => s.text)]))
+    """)
+    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                            timeout=8, check=True)
+    lines = json.loads(result.stdout)
+    assert len(lines) == 3 and all("Preferences" in line for line in lines)
+    assert [r[0] for r in requests] == ["status", "status", "status"]
+    assert requests[0][1]["agent_identity"] == ["opencode"]

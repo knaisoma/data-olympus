@@ -233,13 +233,13 @@ class Config:
     disable_version_check: bool = False
     version_check_interval_sec: int = 86400
     # Agora (issue #492): an optional communication hub for people and their
-    # agents. Off by default; with it off no agora_* tool is registered and
+    # agents. Available by default. When disabled, no agora_* tool is registered and
     # nothing is created on the state volume. The default folder sits on the
     # existing state volume, so enabling it never changes a StatefulSet's
     # volumes; a deployment may mount a dedicated volume there instead.
-    agora_enabled: bool = False
-    agora_state_path: str = "/state/agora/agora.db"
-    agora_audit_log_path: str = "/state/agora/audit.log"
+    agora_enabled: bool = True
+    agora_state_path: str = ""
+    agora_audit_log_path: str = ""
     agora_implicit_caps: bool = True
     agora_local_person: str = "local"
     agora_agent_votes: bool = True
@@ -254,6 +254,13 @@ class Config:
     agora_takeover_grace_sec: int = 14400
     agora_stream_max_per_participant: int = 8
     agora_stream_max_total: int = 256
+
+    def __post_init__(self) -> None:
+        base = Path(self.ledger_path).parent / "agora"
+        if not self.agora_state_path:
+            object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
+        if not self.agora_audit_log_path:
+            object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
 
 
 # Agora participant names (principal names, self-declared agent identities and
@@ -295,15 +302,13 @@ def _default_local_person() -> str:
     return name
 
 
-def _load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
+def load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
     """Parse the KB_AGORA_* settings. Every error names its setting."""
-    enabled = _env_bool_strict("KB_AGORA_ENABLED", default=False)
+    enabled = _env_bool_strict("KB_AGORA_ENABLED", default=True)
     implicit_caps = _env_bool_strict("KB_AGORA_IMPLICIT_CAPS", default=True)
     agent_votes = _env_bool_strict("KB_AGORA_AGENT_VOTES", default=True)
-    state_path = os.getenv("KB_AGORA_STATE_PATH", "").strip() or "/state/agora/agora.db"
-    audit_path = (
-        os.getenv("KB_AGORA_AUDIT_LOG_PATH", "").strip() or "/state/agora/audit.log"
-    )
+    state_path = os.getenv("KB_AGORA_STATE_PATH", "").strip()
+    audit_path = os.getenv("KB_AGORA_AUDIT_LOG_PATH", "").strip()
     raw_person = os.getenv("KB_AGORA_LOCAL_PERSON", "").strip()
     if raw_person:
         if not AGORA_NAME_PATTERN.fullmatch(raw_person):
@@ -825,7 +830,7 @@ def load_config() -> Config:
     version_check_interval_sec = int(
         os.getenv("KB_VERSION_CHECK_INTERVAL_SEC", "86400")
     )
-    agora = _load_agora_settings(threshold)
+    agora = load_agora_settings(threshold)
     kb_main_path, kb_main_path_source = _env_path("KB_MAIN_PATH", "/kb-main")
     kb_index_path, kb_index_path_source = _env_path(
         "KB_INDEX_PATH", "/index/kb.db"

@@ -51,8 +51,8 @@ to return there. On small screens, **Menu** opens the navigation and account
 controls. Each section has its own URL and permissions. When no section is
 enabled, the web interface returns 404.
 
-[Agora](agora.md#browser-board) is the first section. Set `KB_AGORA_ENABLED=on`
-on the write-enabled server to make its catch-up board available at `/agora/`.
+[Agora](agora.md#browser-board) is the first section. On a writable server the catch-up board is available at `/agora/` by default.
+Set `KB_AGORA_ENABLED=off` and restart to disable it for everyone.
 The server includes all browser assets. If you use a reverse proxy, route
 both `/ui/` and `/agora/` to that server on the same origin. Preserve the
 original host and HTTPS scheme and allow streaming on `/agora/events`.
@@ -152,13 +152,14 @@ trigram, auth, audit rotation):
   `all` restores the complete native catalog in `tools/list`. Any other value
   fails startup.
 - `KB_AGORA_ENABLED`: turns on Agora, the optional communication hub for
-  people and their agents (see [Agora](agora.md)). It is off by default.
+  people and their agents (see [Agora](agora.md)). It is on by default on writable servers.
   While disabled, no `agora_*` tool is registered and nothing is created
   on the state volume.
   Accepts the same strict boolean values as `KB_DISABLE_VERSION_CHECK`; any
   other value fails startup. Ignored, with one warning, on a read-only replica.
 - `KB_AGORA_STATE_PATH` (default `/state/agora/agora.db`): the Agora SQLite
-  database. Its folder is created on first start with Agora enabled.
+  database. The default folder for both files is `agora/` beside `KB_LEDGER_PATH`.
+  The server creates this folder on first start with Agora enabled.
 - `KB_AGORA_AUDIT_LOG_PATH` (default `/state/agora/audit.log`): Agora's own
   hash-chained audit log, kept apart from the KB write log.
 - `KB_AGORA_IMPLICIT_CAPS` (default `on`): grants `agora_read` and

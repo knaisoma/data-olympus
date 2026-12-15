@@ -13,6 +13,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from data_olympus.agora import views
 from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.preferences import SETTINGS, disabled, save
 from data_olympus.agora.rest import HTTP_ERRORS, EventStream, _stream
 from data_olympus.agora.status import participant
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_READ, CAP_READ
@@ -188,8 +189,16 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                     and principal.has(CAP_AGORA_READ)):
                 raise AgoraError("forbidden", "Sign in with a person token with Agora access.")
             sessions.discard(sid)
+            if data.get("destination") == "preferences":
+                redirect = RedirectResponse(SETTINGS, status_code=303, headers=HEADERS)
             sessions.issue(redirect, principal)
             return redirect
+        if data.get("action") == "preferences":
+            actor = participant(agora, principal, "")
+            project = data.get("project", "")
+            await _offload(save, agora, actor, project, data.get("mode", ""))
+            location = SETTINGS + "&" + urlencode({"scope": project, "saved": "1"})
+            return RedirectResponse(location, status_code=303, headers=HEADERS)
         try:
             op, args, location = _operation(data)
         except (KeyError, ValueError):
@@ -227,7 +236,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                                       dict(request.query_params), auth,
                                       idx if session.principal.has(CAP_READ) else None, shell)
             else:
-                page = views.login(session.csrf)
+                page = views.login(session.csrf, request.query_params.get("view") == "preferences")
             response = HTMLResponse(page, headers=HEADERS)
             if "set-cookie" in pending.headers:
                 response.headers["set-cookie"] = pending.headers["set-cookie"]
@@ -244,6 +253,8 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
             return Response(status_code=403, headers=HEADERS)
         actor = participant(agora, session.principal, "")
+        if await _offload(disabled, agora, actor):
+            return Response(status_code=403, headers=HEADERS)
         last = request.headers.get("last-event-id", request.query_params.get("after", "0"))
         if not last.isascii() or not last.isdecimal() or len(last) > 19 or int(last) >= 2**63:
             return Response(status_code=400, headers=HEADERS)

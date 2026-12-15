@@ -92,6 +92,7 @@ def _build_health(state: ServerState, *, include_path_locks: bool = True) -> Hea
         last_successful_refresh_at=state.last_successful_refresh_at,
         remote_head_sha=state.remote_head_sha,
         live_sessions=state.live_session_count(),
+        agora_enabled=state.agora is not None,
         latest_version=state.latest_version,
         update_available=state.update_available,
     )

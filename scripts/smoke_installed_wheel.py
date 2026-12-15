@@ -24,7 +24,7 @@ CORE = {
     "kb_consult", "kb_search", "kb_get", "kb_health", "kb_gate_check",
     "kb_record_event", "kb_session_recap",
 }
-SEARCH = CORE | {"tool_search", "call_tool"}
+SEARCH = CORE | {"agora_inbox", "tool_search", "call_tool"}
 
 async def probe() -> None:
     endpoint, mode = sys.argv[1:3]
@@ -51,6 +51,7 @@ required = {
     "kb",
     "kb-enforce-hook",
     "_kb_enforce.py",
+    "_kb_agora.py",
     "_kb_fallback.py",
     "_kb_detect_workspace.sh",
     "opencode/data-olympus-gate.ts",
@@ -163,6 +164,8 @@ def _server_env(
             "KB_PUSH_QUEUE_ROOT": str(scratch / f"push-queue-{mode}"),
             "KB_AUDIT_LOG_PATH": str(scratch / f"audit-{mode}.log"),
             "KB_LEDGER_PATH": str(scratch / f"ledger-{mode}.json"),
+            "KB_AGORA_STATE_PATH": str(scratch / f"agora-{mode}.db"),
+            "KB_AGORA_AUDIT_LOG_PATH": str(scratch / f"agora-{mode}.log"),
             "KB_HTTP_PORT": str(port),
             "KB_TOOL_DISCOVERY_MODE": mode,
             "KB_DISABLE_VERSION_CHECK": "1",

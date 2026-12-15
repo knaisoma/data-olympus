@@ -10,6 +10,7 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.preferences import choices, disabled
 from data_olympus.agora.render import envelope, error
 from data_olympus.agora.safety import new_nonce, quote_untrusted
 from data_olympus.agora.status import participant, status
@@ -82,7 +83,7 @@ def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> b
         title = quote_untrusted(thread.title, author=thread.originator, scope=event.scope,
                                 nonce=new_nonce())
     # Page selection may precede a revocation. Check again on every send.
-    if not agora.events.visible(actor, event):
+    if disabled(agora, actor) or not agora.events.visible(actor, event):
         return None
     payload = envelope(seq=event.seq, type=event.type, scope=event.scope,
                        thread_id=event.thread_id, kind=thread.kind if thread else None,
@@ -96,9 +97,15 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
     # durable backlog, so a reconnect does not depend on an in-memory queue.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + HEARTBEAT_SECONDS
+    initial = await _offload(choices, agora, actor)
+    if initial.get("") == "off":
+        return
     yield b": connected\n\n"
     while True:
         high = await _offload(agora.ctx.store.max_event_seq)
+        if ((high > cursor or loop.time() >= deadline)
+                and await _offload(choices, agora, actor) != initial):
+            return
         page = []
         if high > cursor:
             try:
@@ -181,6 +188,8 @@ def register_agora_routes(
         session = q.get("session")
         try:
             actor = participant(agora, principal, q.get("agent_identity", ""))
+            if await _offload(disabled, agora, actor):
+                raise AgoraError("forbidden", "Agora is off for you.")
             last = request.headers.get("last-event-id", "0")
             if not last.isascii() or not last.isdecimal() or len(last) > 19 or int(last) >= 2**63:
                 raise AgoraError("invalid", "invalid event cursor")

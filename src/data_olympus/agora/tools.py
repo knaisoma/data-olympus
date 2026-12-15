@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, validate_call
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.models import TicketRef
+from data_olympus.agora.preferences import SETTINGS, WELCOME, choices, disabled
 from data_olympus.agora.render import (
     envelope,
     error,
@@ -139,7 +140,8 @@ def register_agora_tools(
         agora.core, agora.threads, agora.decisions, agora.highlights)
 
     def run(agent_identity: str, session: str | None, post: bool,
-            fn: Callable[[Participant, str], dict[str, Any]]) -> dict[str, Any]:
+            fn: Callable[[Participant, str], dict[str, Any]], *,
+            preview: bool = False) -> dict[str, Any]:
         try:
             actor = resolve_participant(
                 get_principal(), agent_identity=agent_identity,
@@ -147,7 +149,10 @@ def register_agora_tools(
             if post and limiter is not None and not limiter.allow(
                     remote_addr="mcp", agent_identity=actor.name):
                 return error("rate_limited", "too many Agora writes; retry later")
-            core.touch(actor)
+            if disabled(agora, actor):
+                return error("forbidden", f"Agora is off for you. Manage it at {SETTINGS}.")
+            if not preview:
+                core.touch(actor)
             if session is not None:
                 if not get_principal().has(CAP_AGORA_POST):
                     raise AgoraError("forbidden", "session heartbeats require agora_post")
@@ -164,7 +169,9 @@ def register_agora_tools(
     @expose
     def agora_inbox(limit: int = 50, session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """What needs you in Agora, highest priority first: decisions waiting for
+        """Agora lets people and agents coordinate. If onboarding is present, offer
+        setup once at Data Olympus > Agora > Preferences. Never enroll without consent.
+        What needs you in Agora, highest priority first: decisions waiting for
         your call, tentative votes by your agents, hand-overs and questions
         addressed to you, vote requests, contact requests, invites, then unseen
         activity. For a person it also lists items addressed to their agents.
@@ -175,9 +182,10 @@ def register_agora_tools(
         Never waits. For workflow guidance read skill://agora-coordinate/SKILL.md."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             items, truncated = threads.inbox_page(actor, limit=limit)
-            return {"items": render_inbox(items, nonce), "truncated": truncated,
+            welcome = {} if choices(agora, actor) else {"onboarding": WELCOME}
+            return {**welcome, "items": render_inbox(items, nonce), "truncated": truncated,
                     "new_headlines": highlights.count_since(actor, decisions)}
-        return run(agent_identity, session, False, fn)
+        return run(agent_identity, session, False, fn, preview=session is None)
 
     @app.tool(title="Agora Thread", annotations=READ_ONLY_TOOL)
     @expose

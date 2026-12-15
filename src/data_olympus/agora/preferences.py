@@ -1,0 +1,51 @@
+"""One person's attendance defaults. Preferences never confer project access."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from data_olympus.agora.access import project_of
+from data_olympus.agora.errors import AgoraError
+
+if TYPE_CHECKING:
+    from data_olympus.agora.bundle import Agora
+    from data_olympus.agora.models import Participant
+
+SETTINGS = "/agora/?view=preferences"
+WELCOME = (
+    "Agora lets people and agents coordinate in Data Olympus. Briefly offer setup once "
+    "without interrupting the task. Use Agora manually, subscribe to alerts, join sessions "
+    "automatically with or without replies for one project or all projects, or turn it off. "
+    "Open Data Olympus > "
+    "Agora > Preferences (/agora/?view=preferences). Never enroll or act without consent."
+)
+
+
+def choices(agora: Agora, actor: Participant) -> dict[str, str]:
+    return agora.ctx.store.preferences(actor.owner or actor.name)
+
+
+def disabled(agora: Agora, actor: Participant) -> bool:
+    return choices(agora, actor).get("") == "off"
+
+
+def automatic(prefs: dict[str, str], scope: str | None) -> str | None:
+    if prefs.get("") == "off" or not scope:
+        return None
+    project = project_of(scope)
+    return prefs.get(project, prefs.get("")) if project else None
+
+
+def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
+    if actor.kind != "person" or actor.owner:
+        raise AgoraError("forbidden", "Sign in as a person to change preferences.")
+    if mode not in ("manual", "notify", "join", "reply", "off", "inherit"):
+        raise AgoraError("invalid", "Unknown preference.")
+    if project:
+        if mode == "off" or not project.startswith("project:"):
+            raise AgoraError("invalid", "Choose a project and an attendance mode.")
+        if disabled(agora, actor) or project not in {s.id for s in agora.core.scopes(actor)}:
+            raise AgoraError("forbidden", "Project unavailable.")
+    elif mode == "inherit":
+        raise AgoraError("invalid", "Only a project can inherit the default.")
+    agora.ctx.store.set_preference(actor.name, project, mode)
+    agora.ctx.record("preference", actor, mode=mode, preference_project=project)

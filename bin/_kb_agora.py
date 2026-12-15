@@ -68,6 +68,10 @@ def origin() -> str:
     return f"{url.scheme}://{host}{url.path}"
 
 
+class Disabled(PermissionError):
+    """The server explicitly disabled Agora for this caller."""
+
+
 class Client:
     def __init__(self, agent: str):
         endpoint = os.getenv("KB_ENDPOINT")
@@ -136,8 +140,10 @@ class Client:
 
     def status(self, session):
         result = self.call("status", remote_url=self.remote, session=session)
+        if result.get("ok") is True and result.get("enabled") is False:
+            raise Disabled("disabled")
         if result.get("ok") is not True or result.get("enabled") is not True:
-            raise ValueError("disabled")
+            raise ValueError("invalid status")
         return result
 
     def saved(self):
@@ -174,23 +180,37 @@ def notice_summary(notices):
 def attend(client, status, parent):
     config = CONFIG / "agora.toml"
     scope = status["scope"]
-    if not client.remote or not scope or not config.is_file():
+    if not client.remote or not scope or not parent:
         return
-    settings = tomllib.loads(config.read_text())
-    mode = settings.get("auto_attend", "off")
-    scopes = settings.get("scopes", [scope])
-    if mode not in ("notify", "reply") or not isinstance(scopes, list) or scope not in scopes:
+    settings = tomllib.loads(config.read_text()) if config.is_file() else {}
+    policy = status.get("automatic")
+    if policy is None:
+        if status.get("onboarding") is False:
+            return
+        scopes = settings.get("scopes", [scope])
+        mode = settings.get("auto_attend", "off")
+        if mode not in ("notify", "reply") or not isinstance(scopes, list) or scope not in scopes:
+            return
+    elif policy in ("notify", "join", "reply"):
+        mode = "reply" if policy == "reply" else "notify"
+    else:
         return
-    status["notices"] = client.start(scope, mode)
-    status["attending"] = True
+    client.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if policy != "notify":
+        status["notices"] = client.start(scope, mode)
+        status["attending"] = True
+        status["reply"] = mode == "reply"
     args = [sys.executable, "-I", __file__, "watch", "--agent", client.agent,
             "--scope", scope, "--parent", str(parent), "--after", str(status["cursor"])]
+    if policy:
+        args.extend(["--policy", policy])
     if settings.get("quiet_hours"):
         args.extend(["--quiet-hours", settings["quiet_hours"]])
     if "batch_seconds" in settings:
         args.extend(["--batch", str(settings["batch_seconds"])])
     subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    status["watching"] = True
 
 
 def show_status(args):
@@ -211,6 +231,19 @@ def show_status(args):
                 attend(client, status, args.parent)
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
+        if status.get("onboarding") and not status.get("watching"):
+            note += (" Briefly offer Agora setup once in Data Olympus > Agora > Preferences "
+                     "(/agora/?view=preferences). Alerts, automatic attendance and discussion "
+                     "replies are optional. Never enroll without consent.")
+        elif status.get("watching"):
+            note += " Alerts requested."
+            if status.get("reply"):
+                note += (" You may reply in Agora to team discussions in this scope using "
+                         "read-only context. No work claims or external actions.")
+            else:
+                note += " Ask before replying or acting."
+        elif args.attend and status.get("automatic") in ("notify", "join", "reply"):
+            note += " Automatic setup did not start. Check the client and project access."
         print(f"Agora is on for {scope or 'an unmapped workspace'}, {attendance}. "
               f"{int(status['items'])} items for you, {int(status['open_work'])} open hand-overs, "
               f"{int(status['stalled'])} stalled, {int(status['new_headlines'])} new headlines."
@@ -302,7 +335,8 @@ def wanted(event, subscriptions, args):
 
 
 def listen(client, args, send):
-    session = args.session or client.saved()
+    policy = getattr(args, "policy", None)
+    session = None if policy == "notify" else args.session or client.saved()
     try:
         status = client.status(session)
     except FAILURES:
@@ -314,7 +348,10 @@ def listen(client, args, send):
                    needs_me="true" if args.needs_me else None)
     next_poll = 0
     previous = set()
+    delay = 1
     while True:
+        if args.parent and (status.get("automatic") != policy or status.get("scope") != args.scope):
+            return
         subscriptions = {s["scope"]: s for s in status["subscriptions"]}
         try:
             with client.request("events", cursor=cursor, **filters) as response:
@@ -349,6 +386,18 @@ def listen(client, args, send):
                         current.add(key)
                     previous = current
         time.sleep(1)
+        # Reconnect only while the same preference still applies. Never send
+        # through a stale subscription after losing contact with the server.
+        while args.parent:
+            try:
+                status = client.status(session)
+                delay = 1
+                break
+            except Disabled:
+                return
+            except FAILURES:
+                time.sleep(delay)
+                delay = min(delay * 2, 30)
 
 
 def watch(args):
@@ -423,6 +472,8 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--agent", default="claude-code" if name == "channel" else "")
         command.add_argument("--session")
+        command.add_argument("--policy", choices=("notify", "join", "reply"),
+                             help=argparse.SUPPRESS)
         command.add_argument("--parent", type=int, help=argparse.SUPPRESS)
         command.add_argument("--attend", action="store_true", help=argparse.SUPPRESS)
         if name != "status":

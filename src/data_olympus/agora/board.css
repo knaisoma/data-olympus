@@ -56,3 +56,32 @@ main > a + small { margin: 20px 0 6px }
   .arrow ~ .actions { margin-left: 30px }
   .filters select { max-width: 70vw }
 }
+.welcome { padding: 20px 22px; background: #edf2ff; border-color: #cedbff; margin: 22px 0 4px }
+.welcome h2, .settings h2 { margin: 0 }
+.welcome p, .settings p { font-size: 14px; color: var(--muted); margin: 4px 0 0 }
+.welcome .actions { margin: 0; gap: 16px; flex-wrap: wrap }
+.welcome a { display: flex; align-items: center; gap: 6px; background: var(--blue);
+  color: white; border-radius: 7px; padding: 8px 14px }
+.welcome button { background: transparent; padding-inline: 0; border: 0 }
+.settings { display: grid; grid-template-columns: minmax(0, 620px) minmax(206px, 280px);
+  gap: 32px; margin-top: 24px; align-items: start }
+.settings aside { grid-column: 2; grid-row: 1 }
+.settings section { padding: 4px 20px 16px }
+.settings section a { display: block; padding-top: 12px }
+.settings section small + a { margin-top: 12px; border-top: 1px solid var(--line) }
+.settings form { display: grid; gap: 18px; justify-items: start }
+.settings fieldset { border: none; margin: 0; padding: 0; min-width: 0; width: 100% }
+.settings legend { font-weight: 650; font-size: 19px; margin-bottom: 14px; padding: 0 }
+.settings label { grid-template-columns: auto 1fr; align-items: start; gap: 12px;
+  padding: 15px 18px; font-size: 15px; cursor: pointer; border: 1px solid var(--line);
+  background: white; border-radius: 10px; margin-bottom: 8px }
+.settings label:has(:checked) { border-color: var(--blue); background: #eef3ff }
+.settings input { margin: 3px 0; width: 17px; height: 17px; accent-color: var(--blue) }
+.settings small { font-weight: 400; margin: 2px 0 0 }
+.settings p { margin: 15px 0 }
+.settings p.active { margin-top: 0; color: #08705b; font-weight: 600 }
+@media (max-width: 920px) {
+  .settings { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .settings aside { grid-column: 1 }
+  .settings section { max-height: 165px; overflow: auto }
+}

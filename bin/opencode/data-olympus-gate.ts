@@ -1,15 +1,18 @@
-// data-olympus-enforce (managed) v1 -- installed by `kb enforce install --agent opencode`.
+// data-olympus-enforce (managed) v2 -- installed by `kb enforce install --agent opencode`.
 // Gates file-mutating tools through the data-olympus gate. Remove via
 // `kb enforce uninstall --agent opencode`.
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { basename } from "node:path"
 import type { Plugin, Hooks } from "@opencode-ai/plugin"
+import type { Plugin as CurrentPlugin } from "@opencode/plugin"
 
+// The installer binds the CLI path. Never resolve an executable in the project.
+const AGORA_CLI: string = "__DATA_OLYMPUS_CLI__"
 const ENDPOINT = process.env.KB_ENDPOINT ?? "http://localhost:8080"
 const FAIL_MODE = process.env.KB_ENFORCE_FAIL_MODE ?? "open"
 const TOKEN = process.env.KB_AUTH_TOKEN ?? ""
 // Gate mutating tools. "bash" is included because shell-driven writes surface as bash.
-const GATED = new Set(["edit", "write", "patch", "multiedit", "bash"])
+const GATED = new Set(["edit", "write", "patch", "multiedit", "bash", "shell"])
 
 // Resolve the workspace key the SAME way bin/kb-enforce-hook's resolve_workspace
 // does: the MAIN git worktree basename (worktree-invariant, so a consult recorded
@@ -47,9 +50,23 @@ export function resolveWorkspace(dir: string): string {
   return basename(dir) || dir
 }
 
-export const DataOlympusGate: Plugin = async ({ directory, worktree }) => {
+function createHooks(directory: string, worktree?: string) {
   const workspace = resolveWorkspace(worktree ?? directory)
+  const started = new Set<string>()
   return {
+    "experimental.chat.system.transform": async (input: { sessionID?: string }, output) => {
+      const session = input.sessionID
+      if (!session || started.has(session) || !AGORA_CLI.startsWith("/")) return
+      if (started.size >= 256) started.delete(started.values().next().value!)
+      started.add(session)
+      // Use the same time-bounded status and consent logic as the other clients.
+      const status = await new Promise<string>((resolve) => {
+        execFile(AGORA_CLI, ["agora", "status", "--agent", "opencode", "--attend",
+          "--parent", String(process.pid)], { cwd: directory, timeout: 1900, maxBuffer: 4096 },
+          (err, stdout) => resolve(err ? "" : stdout.trim()))
+      })
+      if (status.startsWith("Agora is on for ") && !status.includes("\n")) output.system.push(status)
+    },
     "tool.execute.before": async (input, output) => {
       if (!GATED.has(input.tool)) return
       const headers: Record<string, string> = { "content-type": "application/json" }
@@ -100,3 +117,22 @@ export const DataOlympusGate: Plugin = async ({ directory, worktree }) => {
     },
   } satisfies Hooks
 }
+
+export const DataOlympusGate: Plugin = async ({ directory, worktree }) =>
+  createHooks(directory, worktree)
+
+// OpenCode 2 loads the default definition and has separate session and tool hooks.
+export default {
+  id: "data-olympus",
+  async setup(ctx) {
+    const hooks = createHooks(ctx.location.directory)
+    await ctx.session.hook("context", async (input) => {
+      const system: string[] = []
+      await hooks["experimental.chat.system.transform"](input, { system })
+      for (const text of system) input.system.push({ type: "text", text })
+    })
+    await ctx.tool.hook("execute.before", async (input) => {
+      await hooks["tool.execute.before"]({ ...input, callID: input.id }, { args: input.input })
+    })
+  },
+} satisfies CurrentPlugin.Plugin

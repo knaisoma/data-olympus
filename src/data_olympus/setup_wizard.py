@@ -86,6 +86,7 @@ class HealthResult:
     endpoint: str
     detail: str
     kb_commit: str | None = None
+    agora_enabled: bool = False
 
 
 def probe_endpoint(
@@ -118,13 +119,15 @@ def probe_endpoint(
     if status != 200:
         return HealthResult(False, endpoint, f"{url} returned HTTP {status}")
     kb_commit = None
+    agora_enabled = False
     try:
         payload = json.loads(body.decode() if isinstance(body, bytes) else body)
         if isinstance(payload, dict):
+            agora_enabled = payload.get("agora_enabled") is True
             kb_commit = payload.get("kb_commit") or payload.get("commit")
     except (ValueError, AttributeError):
         pass
-    return HealthResult(True, endpoint, f"{url} reachable (HTTP 200)", kb_commit)
+    return HealthResult(True, endpoint, f"{url} reachable (HTTP 200)", kb_commit, agora_enabled)
 
 
 def _default_opener(url: str, timeout: float) -> object:  # pragma: no cover
@@ -704,6 +707,10 @@ def run(
     health = probe_endpoint(endpoint, opener=opener)
     mark = "OK" if health.reachable else "WARNING"
     out(f"[{mark}] {health.detail}")
+    if health.agora_enabled:
+        out("Agora is available for team discussions and handovers.")
+        out(f"Choose alerts or automatic attendance at {health.endpoint}/agora/?view=preferences")
+        out("Setup leaves your participation unchanged.")
     if not health.reachable:
         out(
             "  The endpoint is not reachable now. Registration will still be written; "

@@ -18,7 +18,7 @@ def _clean_agora_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_agora_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KB_CONFIDENCE_THRESHOLD", "0.9")
     cfg = load_config()
-    assert cfg.agora_enabled is False
+    assert cfg.agora_enabled is True
     assert cfg.agora_state_path == "/state/agora/agora.db"
     assert cfg.agora_audit_log_path == "/state/agora/audit.log"
     assert cfg.agora_implicit_caps is True and cfg.agora_agent_votes is True
@@ -33,6 +33,13 @@ def test_agora_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.agora_takeover_grace_sec == 14400
     assert cfg.agora_stream_max_per_participant == 8
     assert cfg.agora_stream_max_total == 256
+
+
+def test_agora_custom_ledger_location(monkeypatch, tmp_path):
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    cfg = load_config()
+    assert cfg.agora_state_path == str(tmp_path / "agora/agora.db")
+    assert cfg.agora_audit_log_path == str(tmp_path / "agora/audit.log")
 
 
 def test_agora_threshold_default_without_kb_threshold() -> None:

@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.identity import resolve_participant
+from data_olympus.agora.preferences import automatic, choices, disabled
 from data_olympus.agora.render import render_subscription
 from data_olympus.git_ops import normalize_remote_url
 from data_olympus.principals import CAP_AGORA_READ
@@ -36,7 +37,10 @@ def reminder(agora: Agora, principal: Principal, identity: str) -> dict[str, obj
     if not principal.has(CAP_AGORA_READ):
         return None
     try:
-        summary = counts(agora, participant(agora, principal, identity))
+        actor = participant(agora, principal, identity)
+        if disabled(agora, actor):
+            return None
+        summary = counts(agora, actor)
     except Exception:
         # A failed reminder must never invalidate a KB consultation.
         logging.getLogger(__name__).warning("Agora reminder unavailable")
@@ -53,6 +57,9 @@ def reminder(agora: Agora, principal: Principal, identity: str) -> dict[str, obj
 
 def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
            session: str | None) -> dict[str, Any]:
+    prefs = choices(agora, actor)
+    if prefs.get("") == "off":
+        return {"ok": True, "enabled": False}
     store = agora.ctx.store
     cursor = store.max_event_seq()
     summary = counts(agora, actor)
@@ -79,6 +86,7 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     offers = store.count_open_work(scope, agora.access.direct_for(actor)) if scope else 0
     return {"ok": True, "enabled": True, "scope": scope, "attending": attending,
             "open_work": offers, "cursor": cursor, **summary,
+            "onboarding": not prefs, "automatic": automatic(prefs, scope),
             "subscriptions": [render_subscription(sub)
                               for sub in store.list_subscriptions(actor.name)
                               if sub.scope in scopes]}
