@@ -23,6 +23,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
+
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
 * Project bootstrap commits now record the authenticated principal in the `KB-Principal` trailer, matching the audit log. Startup rejects principal names with embedded line breaks, NUL characters or invalid Unicode that would prevent this attribution (#536).
 
