@@ -366,16 +366,19 @@ def switch_fixture(tmp_path, monkeypatch):
     base = cut.git("rev-parse", "v0.12.2^{commit}")
     for n in range(1, 10):
         cut.git("tag", "-a", f"0.12.3-rc.{n}", "-m", "candidate", f"{old}~{10-n}")
-    objects = tuple(cut.git("rev-parse", f"0.12.3-rc.{n}") for n in range(1, 10))
-    monkeypatch.setattr(recut, "_PRIOR_TAGS", objects, raising=False)
     snapshot = [[i, old] for i in range(1, 24)]
     raw = json.dumps(snapshot, separators=(",", ":")) + "\n"
-    monkeypatch.setattr(recut, "_PRESERVED_PRS", hashlib.sha256(raw.encode()).hexdigest(),
-                        raising=False)
+    monkeypatch.setattr(recut, "_PRESERVED_PRS", hashlib.sha256(raw.encode()).hexdigest())
     cut.git("checkout", "-q", "--detach", cut.c)
     cut.git("branch", "-f", "release/new", old)
     backup = f"{recut.PRESERVE}release-new/{old}"
     cut.git("update-ref", backup, old)
+    # Include legitimate prior release history in the frozen inventory.
+    cut.git("tag", "0.12.2-rc.3", base)
+    history = cut.git("for-each-ref", "--format=%(objectname)%09%(refname)",
+                      "refs/tags", recut.PRESERVE)
+    frozen = hashlib.sha256((history + "\n").encode()).hexdigest()
+    monkeypatch.setattr(recut, "_FROZEN_REFS", frozen)
     return cut, backup, dict(
         cwd=cut.path, remote=str(cut.path), mode="adopt-584", expected_main=cut.c,
         expected_head=old, expected_base=base, tag="v0.12.2",
@@ -473,4 +476,24 @@ def test_switch_cli_requires_explicit_empty_source_snapshot(tmp_path, monkeypatc
     ]
     assert recut.main([*command, "--pull-requests-json", "[]"]) == 0
     assert recut.main([*command, "--apply"]) == 1
+    assert cut.git("rev-parse", recut.RELEASE) == args["expected_head"]
+
+
+@pytest.mark.parametrize("ref", [
+    "refs/tags/0.13.0-rc.11", "refs/tags/0.12.4-hotfix.rc.1", "refs/tags/0.12.2-rc.3",
+    "refs/heads/sdlc-preserve/another",
+])
+def test_switch_rechecks_frozen_refs_between_jobs(tmp_path, monkeypatch, ref):
+    from scripts import sdlc_recut as recut
+
+    cut, _, args = switch_fixture(tmp_path, monkeypatch)
+    first = recut.prepare_plan(**args)
+    assert first["ready"]
+    cut.git("update-ref", ref, args["expected_head"])
+    # Both re-planning from scratch in the apply job and reuse of the
+    # original plan must fail before deletion, even for an unrelated target.
+    with pytest.raises(recut.RecutError):
+        recut.prepare_plan(**args)
+    with pytest.raises(recut.RecutError):
+        recut.apply_plan(cut.path, str(cut.path), first)
     assert cut.git("rev-parse", recut.RELEASE) == args["expected_head"]

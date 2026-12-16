@@ -42,7 +42,13 @@ on:
 # per-run group, so a refused dispatch can never cancel a pending
 # publication, promotion or recut.
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' && vars.SDLC_PIPELINE == 'enabled') && 'data-olympus-promotion' || format('sdlc-branch-noop-{0}', github.run_id) }}
+  group: >-
+    ${{ (github.ref == 'refs/heads/main' && vars.SDLC_PIPELINE == 'enabled' &&
+         (github.event.inputs.adopt_584 != 'true' ||
+          (github.actor_id == '26556447' && github.run_attempt == '1' &&
+           github.sha == inputs.main_sha &&
+           inputs.head_sha == '771435bff6242380bde3fa3b87f4358990f93fa7'))) &&
+         'data-olympus-promotion' || format('sdlc-branch-noop-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -53,7 +59,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      RECUT_MODE: ${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}
+      RECUT_MODE: ${{ github.event.inputs.adopt_584 == 'true' && 'adopt-584' || 'recut' }}
       MAIN_SHA: ${{ inputs.main_sha }}
       HEAD_SHA: ${{ inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
@@ -138,7 +144,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      RECUT_MODE: ${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}
+      RECUT_MODE: ${{ github.event.inputs.adopt_584 == 'true' && 'adopt-584' || 'recut' }}
       MAIN_SHA: ${{ inputs.main_sha }}
       HEAD_SHA: ${{ inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}

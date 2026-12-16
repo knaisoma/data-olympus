@@ -214,30 +214,19 @@ def _replay_check(cwd, onto, steps):
                        "commit-tree", tree, "-p", current, "-m", "chore: validate replay")
 
 
-# Original annotated tag objects in RC order, followed by the version
-# engine's RC10. The PR digest binds the reviewed 23 numbers and head SHAs.
-_PRIOR_TAGS = (
-    "cf1bd0ed61f537abc187b8878d6a0175e5f08dcb",
-    "219561bec48e0f33bcac6577751da3b575417172",
-    "570a5ef4e381cdbb89dda3bd49922e9b8285afa0",
-    "52a5f52c95723797f30361f88ae387b186dc9c69",
-    "c1da6633b896d40f9cfe3033c0d1579488de341a",
-    "c33f456a2ea6a3cbf6727dba1f55e9280d24b666",
-    "1e2a2ca08c65c2ed466cc3c2312f9c900b324962",
-    "401aeb3150fd3974604b09d08a29e78924ea567b",
-    "e50c86f82b7dc2eb854ad79da83509d3c16fdec9",
-)
+# Both jobs check the same reviewed inventory from the trusted dispatch
+# revision. It covers every tag object (including past releases) and all
+# preservation refs including the required RC10 backup. See the #584 runbook.
+_FROZEN_REFS = "c48b76ce375f3c92f48453248cb42b6c62b42d7949147f38e31c21fbb92a7823"
 _PRESERVED_PRS = "7ae618f554b09075c977a2460675e30ff57149a3fd8bcd591f84220ed2e44ec9"
 
 
 def _verified_inventory(refs, preserved):
-    target = "refs/tags/0.12.3"
-    expected = {f"{target}-rc.{n}": oid for n, oid in
-                enumerate((*_PRIOR_TAGS, engine._RECOVERY_TAG_OBJECT), 1)}
-    actual = {ref: oid for ref, oid in refs.items()
-              if ref.startswith((target + "-", "refs/tags/v0.12.3-"))}
+    frozen = "".join(f"{refs[ref]}\t{ref}\n" for ref in sorted(refs)
+                     if ref.startswith(("refs/tags/", PRESERVE)))
     raw = json.dumps(preserved, separators=(",", ":")) + "\n"
-    return actual == expected and hashlib.sha256(raw.encode()).hexdigest() == _PRESERVED_PRS
+    return (hashlib.sha256(frozen.encode()).hexdigest() == _FROZEN_REFS
+            and hashlib.sha256(raw.encode()).hexdigest() == _PRESERVED_PRS)
 
 
 def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,

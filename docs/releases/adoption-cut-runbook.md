@@ -560,7 +560,11 @@ publication evidence for a failed release.
    head at `sdlc-preserve/release-new/<full old SHA>`. Verify it remotely,
    temporarily retarget the PRs there and confirm no PR targets
    `release/new`. Stop on any mismatch. Keep the backup after the switch.
-   Both jobs check the original ten tag objects and the preserved PR
+   Both jobs verify the same frozen SHA-256 from the reviewed workflow
+   revision. It covers every tag and preservation branch, including the
+   ten candidate tags and the expected backup. Verify it after backup
+   with `git ls-remote --refs origin 'refs/tags/*' 'refs/heads/sdlc-preserve/*' | LC_ALL=C sort -k2,2 | shasum -a 256`.
+   Both jobs also check the preserved PR
    inventory. Its SHA-256 covers the compact JSON array of 23
    `[number, head SHA]` pairs sorted by PR number, followed by one newline.
    If a head moves, stop and reconcile with the operator.

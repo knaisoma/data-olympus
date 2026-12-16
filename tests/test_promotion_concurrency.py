@@ -51,6 +51,20 @@ ADMISSION = {
 ADMISSION["hotfix-cut.yml"] = ADMISSION["recut-release-branch.yml"]
 ADMISSION["promote-release.yml"] = ADMISSION["recut-release-branch.yml"]
 
+_ADOPT = {
+    **_DISPATCH, "github.event.inputs.adopt_584": "true", "github.actor_id": "26556447",
+    "github.run_attempt": "1", "github.sha": "cut", "inputs.main_sha": "cut",
+    "inputs.head_sha": "771435bff6242380bde3fa3b87f4358990f93fa7",
+}
+ADMISSION["recut-release-branch.yml"] = (
+    [_DISPATCH, _ADOPT],
+    [*ADMISSION["hotfix-cut.yml"][1],
+     *[{**_ADOPT, key: value} for key, value in (
+         ("github.actor_id", "123"), ("github.run_attempt", "2"),
+         ("github.sha", "stale"), ("inputs.head_sha", "unexpected"),
+     )]],
+)
+
 _TOKEN = re.compile(r"\s*(?:('[^']*')|(&&|\|\||==|!=|\(|\)|,)|(format)\b|"
                     r"([A-Za-z_][\w-]*(?:\.[\w-]+)*))")
 

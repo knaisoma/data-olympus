@@ -235,7 +235,9 @@ def test_adoption_is_opt_in_and_bound_to_the_dispatch_revision(workflow):
     flag = workflow["on"]["workflow_dispatch"]["inputs"]["adopt_584"]
     assert flag["type"] == "boolean" and flag["default"] == "false"
     for job in workflow["jobs"].values():
-        assert job["env"]["RECUT_MODE"] == "${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}"
+        assert job["env"]["RECUT_MODE"] == (
+            "${{ github.event.inputs.adopt_584 == 'true' && 'adopt-584' || 'recut' }}"
+        )
         assert any('scripts/sdlc_recut.py "$RECUT_MODE"' in step.get("run", "")
                    for step in job["steps"])
         head = "771435bff6242380bde3fa3b87f4358990f93fa7"
