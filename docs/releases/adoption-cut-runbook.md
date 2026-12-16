@@ -549,6 +549,31 @@ even though the squash put its tree on a separate line of history. An
 overlapping history, changed tag or tagged failed squash blocks recovery.
 After stable promotion, the next branch starts at zero as usual.
 
+For this switch only, replace step 5 with the following procedure. The
+ordinary post-release recut requires a verified publication. Never supply
+publication evidence for a failed release.
+
+1. Verify the record is the sole change at the reviewed main commit
+   `C`. Confirm the engine returns the ratified, non-publishable cut.
+   Check the shared promotion queue is idle. Pause merges and new PRs.
+2. Save all open PR numbers, bases and head SHAs. Preserve the exact old
+   head at `sdlc-preserve/release-new/<full old SHA>`. Verify it remotely,
+   temporarily retarget the PRs there and confirm no PR targets
+   `release/new`. Stop on any mismatch. Keep the backup after the switch.
+3. With the operator's authorization, dispatch `recut-release-branch.yml`
+   on main with `adopt_584=true`, `tag=v0.12.2`, `main_sha=C`,
+   `base_sha` the peeled stable commit, `head_sha` the RC10 commit,
+   `hotfix_sha=absent`, `acknowledge=[]` and `evidence_json` set to
+   `{"issue":584,"anchor":"<full anchor SHA>"}`. Both jobs validate the
+   history. Only the release bot can switch the branch under the shared
+   lock. The option defaults off and cannot be reused after the switch.
+4. Verify the remote cut and preserved head. Restore the original PR
+   bases, check every head and require fresh checks and review. If
+   interrupted, inspect the remote refs and follow the
+   [branch recovery procedure](branch-recut.md) before restoring PRs.
+   Verify no candidate was published at zero. Keep merges paused until
+   the corrected image PR retires the record.
+
 ### Known open items
 
 The commits on `main` after `v0.11.1` (`git log --oneline v0.11.1..origin/main`

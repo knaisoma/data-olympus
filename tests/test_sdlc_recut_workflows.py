@@ -227,3 +227,19 @@ def test_every_action_is_pinned_by_full_commit_sha(workflow):
         for line in text.splitlines():
             if f"uses: {action}@" in line:
                 assert line.strip() == f"uses: {action}@{sha} # {tag}", line
+
+
+def test_adoption_is_opt_in_and_bound_to_the_dispatch_revision(workflow):
+    if workflow["__name__"] != "recut-release-branch.yml":
+        return
+    flag = workflow["on"]["workflow_dispatch"]["inputs"]["adopt_584"]
+    assert flag["type"] == "boolean" and flag["default"] == "false"
+    for job in workflow["jobs"].values():
+        assert job["env"]["RECUT_MODE"] == "${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}"
+        assert any('scripts/sdlc_recut.py "$RECUT_MODE"' in step.get("run", "")
+                   for step in job["steps"])
+        for revision in ("stale", "cut"):
+            result = _run(job["steps"][0]["run"], GITHUB_REF="refs/heads/main",
+                          GITHUB_SHA=revision, MAIN_SHA="cut", RECUT_MODE="adopt-584",
+                          SDLC_PIPELINE="enabled", HAS_APP_ID="true", HAS_APP_KEY="true")
+            assert (result.returncode == 0) == (revision == "cut")

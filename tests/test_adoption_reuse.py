@@ -213,6 +213,7 @@ def recovery_cut(tmp_path, monkeypatch):
 
     cut = Cut(tmp_path / "recovery")
     cut.retire()
+    cut.git("commit", "--amend", "-q", "-m", "release: 0.12.2")
     base = cut.git("rev-parse", "HEAD")
     cut.git("tag", "-a", "v0.12.2", "-m", "stable", base)
     for n in range(1, 11):
@@ -354,3 +355,86 @@ def test_recovery_refuses_stable_tag_moved_to_the_record_itself(tmp_path, monkey
     cut.git("tag", "-f", "-a", "v0.12.2", "-m", "wrong cut", cut.c)
     with pytest.raises(VersionError, match="recovery"):
         cut.trusted()
+
+
+def switch_fixture(tmp_path, monkeypatch):
+    from scripts import sdlc_recut as recut
+
+    cut = recovery_cut(tmp_path, monkeypatch)
+    old = cut.git("rev-parse", "0.12.3-rc.10^{commit}")
+    base = cut.git("rev-parse", "v0.12.2^{commit}")
+    for n in range(1, 10):
+        cut.git("tag", "-a", f"0.12.3-rc.{n}", "-m", "candidate", f"{old}~{10-n}")
+    cut.git("checkout", "-q", "--detach", cut.c)
+    cut.git("branch", "-f", "release/new", old)
+    backup = f"{recut.PRESERVE}release-new/{old}"
+    cut.git("update-ref", backup, old)
+    return cut, backup, dict(
+        cwd=cut.path, remote=str(cut.path), mode="adopt-584", expected_main=cut.c,
+        expected_head=old, expected_base=base, tag="v0.12.2",
+        evidence={"issue": 584, "anchor": cut.anchor}, pull_requests=[],
+    )
+
+
+def test_switch_preserves_rc10_and_only_creates_the_unpublishable_cut(tmp_path, monkeypatch):
+    from scripts import sdlc_recut as recut
+
+    cut, backup, args = switch_fixture(tmp_path, monkeypatch)
+    plan = recut.prepare_plan(**args)
+    assert plan["mode"] == "adopt-584"
+    assert plan["candidate"]["N"] == 0 and not plan["candidate"]["promotable"]
+    assert plan["updates"] == {recut.RELEASE: cut.c}
+    old = args["expected_head"]
+    recut.apply_plan(cut.path, str(cut.path), plan)
+    assert cut.git("rev-parse", backup) == old
+    assert cut.git("rev-parse", recut.RELEASE) == cut.c
+    args["expected_head"] = cut.c
+    with pytest.raises(recut.RecutError):
+        recut.prepare_plan(**args)
+
+
+@pytest.mark.parametrize("change", [
+    "ordinary", "prs", "missing_snapshot", "backup", "anchor", "hotfix", "pending",
+    "base", "tag", "published", "extra", "rc_annotation", "next_rc", "acknowledgement",
+])
+def test_switch_fails_closed(tmp_path, monkeypatch, change):
+    from scripts import sdlc_recut as recut
+
+    cut, backup, args = switch_fixture(tmp_path, monkeypatch)
+    if change == "ordinary":
+        args["mode"] = "recut"
+    elif change == "prs":
+        args["pull_requests"] = [{"number": 577}]
+    elif change == "missing_snapshot":
+        del args["pull_requests"]
+    elif change == "backup":
+        cut.git("update-ref", "-d", backup)
+    elif change == "anchor":
+        args["evidence"]["anchor"] = cut.c
+    elif change == "hotfix":
+        cut.git("branch", "hotfix/new", cut.c)
+        args["expected_hotfix"] = cut.c
+    elif change == "pending":
+        cut.git("update-ref", recut.RELEASE, cut.anchor)
+        args["expected_head"] = cut.anchor
+    elif change == "base":
+        args["expected_base"] = cut.c
+    elif change == "tag":
+        args["tag"] = "v0.12.3"
+    elif change == "published":
+        cut.git("tag", "-a", "v0.12.3", "-m", "stable", f"{cut.c}~2")
+    elif change == "extra":
+        cut.write("extra", "another change")
+        cut.git("add", "extra")
+        cut.git("commit", "-q", "--amend", "--no-edit")
+        cut.c = cut.git("rev-parse", "HEAD")
+        cut.git("update-ref", recut.MAIN, cut.c)
+        args["expected_main"] = cut.c
+    elif change == "rc_annotation":
+        cut.git("tag", "-f", "-a", "0.12.3-rc.10", "-m", "new", args["expected_head"])
+    elif change == "next_rc":
+        cut.git("tag", "0.12.3-rc.11", cut.c)
+    elif change == "acknowledgement":
+        args["acknowledge"] = [cut.c]
+    with pytest.raises(recut.RecutError):
+        recut.prepare_plan(**args)

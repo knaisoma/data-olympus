@@ -3,6 +3,10 @@ name: Recut verified release branch
 on:
   workflow_dispatch:
     inputs:
+      adopt_584:
+        description: One-time adoption cut for issue 584 only
+        type: boolean
+        default: false
       tag:
         description: Verified annotated stable tag on main
         required: true
@@ -49,6 +53,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
+      RECUT_MODE: ${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}
       MAIN_SHA: ${{ inputs.main_sha }}
       HEAD_SHA: ${{ inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
@@ -63,6 +68,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${RECUT_MODE:-}" == adopt-584 && "$GITHUB_SHA" != "$MAIN_SHA" ]]; then
+            echo 'blocked: stale adoption workflow' >&2
+            exit 1
+          fi
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             echo 'blocked: dispatch must use main' >&2
             exit 1
@@ -94,7 +103,7 @@ jobs:
             -f per_page=100 | jq -c '[.[][] | {number, url: .html_url,
             headRefName: .head.ref, headRefOid: .head.sha, baseRefName: .base.ref}]')"
           unset GH_TOKEN
-          uv run --no-project --python 3.13 python scripts/sdlc_recut.py recut \
+          uv run --no-project --python 3.13 python scripts/sdlc_recut.py "$RECUT_MODE" \
             --repo . --remote origin --expected-main "$MAIN_SHA" \
             --expected-head "$HEAD_SHA" --expected-base "$BASE_SHA" \
             --expected-hotfix "$HOTFIX_SHA" --tag "$TAG" \
@@ -112,6 +121,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
+      RECUT_MODE: ${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}
       MAIN_SHA: ${{ inputs.main_sha }}
       HEAD_SHA: ${{ inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
@@ -128,6 +138,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${RECUT_MODE:-}" == adopt-584 && "$GITHUB_SHA" != "$MAIN_SHA" ]]; then
+            echo 'blocked: stale adoption workflow' >&2
+            exit 1
+          fi
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             echo 'blocked: dispatch must use main' >&2
             exit 1
@@ -200,7 +214,7 @@ jobs:
           export GIT_CONFIG_KEY_1=credential.helper
           export GIT_CONFIG_VALUE_1=''
           unset SDLC_BOT_TOKEN
-          "$PYTHON" scripts/sdlc_recut.py recut \
+          "$PYTHON" scripts/sdlc_recut.py "$RECUT_MODE" \
             --repo . --remote origin --expected-main "$MAIN_SHA" \
             --expected-head "$HEAD_SHA" --expected-base "$BASE_SHA" \
             --expected-hotfix "$HOTFIX_SHA" --tag "$TAG" \
