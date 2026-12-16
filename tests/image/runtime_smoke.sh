@@ -46,6 +46,12 @@ case "$version" in
     *) fail "image python reports '$version', expected Python $expected_python.x" ;;
 esac
 
+run_once python -I -c 'import sys; sys.exit(sys.version_info[:3] < (3, 15, 3))' \
+    || fail "Python must include the 3.15.3 security fixes"
+run_once apk --no-network info -e 'sqlite-libs>=3.54.1-r1' >/dev/null \
+    || fail "sqlite-libs must include the 3.54.1-r1 security fixes"
+pass "Python and SQLite meet the runtime security minimums"
+
 venv_version=$(run_once /app/.venv/bin/python -c \
     'import sys; print("{}.{}".format(*sys.version_info[:2]))' 2>&1 | tr -d '\r' || true)
 [ "$venv_version" = "$expected_python" ] \

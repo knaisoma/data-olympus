@@ -23,6 +23,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* The container uses Python 3.15.3 and requires Alpine's SQLite library 3.54.1-r1 or later. These updates address CVE-2026-124249 and CVE-2026-119586 (#584).
+
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).

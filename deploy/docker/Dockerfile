@@ -1,20 +1,20 @@
 # syntax=docker/dockerfile:1.7
 
 # Digest-pinned base for reproducible, tamper-resistant builds. This is the
-# multi-arch (linux/amd64, arm64, ...) OCI index digest for python:3.15-alpine
-# (Python 3.15.2 on Alpine Linux, musl libc; every locked runtime dependency
+# multi-arch (linux/amd64, arm64, ...) OCI index digest for python:3.15-alpine3.24
+# (Python 3.15.3 on Alpine Linux, musl libc; every locked runtime dependency
 # ships a musllinux wheel, so nothing is compiled in the image).
 # The build and runtime stages use this same pinned base. To roll the pin
 # forward: resolve the current tag's index digest and replace the tag and the
 # @sha256 on BOTH FROM lines below, e.g.
-#   docker buildx imagetools inspect python:3.15-alpine   # shows the index digest
+#   docker buildx imagetools inspect python:3.15-alpine3.24   # shows the index digest
 # or via the registry API (no docker needed):
 #   TOKEN=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull" | jq -r .token)
 #   curl -sI -H "Authorization: Bearer $TOKEN" \
 #     -H "Accept: application/vnd.oci.image.index.v1+json" \
-#     https://registry-1.docker.io/v2/library/python/manifests/3.15-alpine \
+#     https://registry-1.docker.io/v2/library/python/manifests/3.15-alpine3.24 \
 #     | grep -i docker-content-digest
-FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS build
+FROM python:3.15-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1 AS build
 
 # Build stage: uv and the dependency sync live here only. The runtime stage
 # below copies /app (the virtual environment and the project) and carries no
@@ -58,7 +58,7 @@ COPY bin/ ./bin/
 COPY src/ ./src/
 RUN uv sync --frozen --no-dev
 
-FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS runtime
+FROM python:3.15-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1 AS runtime
 
 # SSH host to trust for git over SSH. Defaults to github.com; override at build
 # time (--build-arg KB_SSH_KEYSCAN_HOST=git.example.com) for a non-GitHub remote.
@@ -81,7 +81,7 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache git openssh-client ca-certificates tini
+    && apk add --no-cache git openssh-client ca-certificates tini 'sqlite-libs>=3.54.1-r1'
 
 # The runtime uses the prebuilt environment. Drop the base image's installer
 # and its bootstrap copy, both of which bundle their own dependency versions.
