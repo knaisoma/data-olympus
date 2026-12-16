@@ -645,6 +645,10 @@ recorded as principal `agent-a`, with the claim visible beside it. For a
 resolve, the principal is the one that resolved, not the default `operator`
 label. With no auth configured the principal is the trusted local one.
 
+Choose a non-sensitive identifier for each principal. Bootstrap and other
+write commits retain the name in Git history, including in existing clones.
+Rotating the audit log or removing a credential leaves that history intact.
+
 Ownership is the **authenticated principal** recorded when the proposal was
 made:
 
@@ -661,7 +665,10 @@ session, and ask for their draft. With no principals configured every caller can
 already resolve any entry, so the readback is open there too and matches the
 posture of every other write surface.
 
-Principal names are ownership identities, so they must be unique. The registry
+Principal names must fit on one line in the `KB-Principal` Git trailer.
+Startup rejects names with embedded line breaks, NUL characters or invalid
+Unicode that cannot be encoded as UTF-8.
+Names are ownership identities, so they must be unique. The registry
 refuses a configuration with two credentials of the same name, including two
 unnamed ones, because they would otherwise share ownership of each other's
 drafts.

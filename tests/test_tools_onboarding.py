@@ -721,7 +721,8 @@ def _real_bootstrap_pieces(tmp_path):
     return reg, pq, pen, rl, bl
 
 
-def test_high_conf_bootstrap_commits_via_serialized_path(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("principal", ["", "bootstrap-service"])
+def test_high_conf_bootstrap_commits_via_serialized_path(tmp_path, monkeypatch, principal) -> None:
     """A high-confidence bootstrap commits one atomic commit through the shared
     serialized/validated write path (Codex Blocker 2), and a path lock is held +
     released around it (not leaked)."""
@@ -749,11 +750,17 @@ def test_high_conf_bootstrap_commits_via_serialized_path(tmp_path, monkeypatch) 
         idx=idx, workspace="p", component=None,
         workspace_remote_url=None, component_remote_url=None,
         files=files, source_session="s", agent_identity="claude",
+        proposer_principal=principal,
         confidence=0.95, confidence_threshold=0.85,
         worktrees=reg, push_queue=pq, pending=pen, rate_limiter=rl, blocklist=bl,
     )
     assert resp.status == "committed"
     assert resp.commit_sha
+    trailers = subprocess.check_output(
+        ["git", "-C", str(tmp_path / "main"), "show", "-s",
+         "--format=%(trailers:key=KB-Principal,valueonly)", resp.commit_sha], text=True,
+    )
+    assert trailers.strip().splitlines() == ([principal] if principal else [])
     assert pq.size() == 1  # one atomic commit enqueued
     assert pen.locks_held() == 0  # all per-path locks released
 
