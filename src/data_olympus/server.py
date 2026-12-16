@@ -1536,7 +1536,7 @@ def build_app(
         register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes,
                               connections)
         register_web(app, agora, registry, operations, idx, connections, config.max_body_bytes,
-                     ui, config.oidc, config.oidc_client_secret)
+                     ui, config.oidc, config.oidc_client_secret, limiter=agora_limiter)
     elif config.agora_enabled:
         log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
     state.agora = agora

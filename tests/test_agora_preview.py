@@ -225,3 +225,28 @@ async def test_browser_contact_and_changed_vote(tmp_kb, tmp_index_path, tmp_path
         fresh = fields(await c.get(UI, params={"view": "thread", "thread_id": tid}), "vote_review")
         assert (await c.post(UI, data=fresh)).status_code == 303
         assert store.list_votes(tid)[0].status == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_one_write_budget_across_transports(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    from tests.test_agora_rest import BEN
+    from tests.test_agora_web import UI, client, csrf, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, mode="all", rate=2)
+    _as(monkeypatch, "t-ana")
+    body = dict(scope="universal", audience="everyone", kind="discussion", title="Plan", body="A")
+    async with client(app) as c, Client(app) as m:
+        page = await login(c)
+        token = csrf(page)
+        opened = await c.post(ROOT + "post", headers=ANA, json=body)
+        assert opened.status_code == 200
+        tid = opened.json()["thread"]["id"]
+        assert (await m.call_tool("agora_post", body)).data["ok"]
+        assert (await c.post(ROOT + "post", headers=ANA, json=body)).status_code == 429
+        assert (await c.post(ROOT + "post", headers=BEN, json=body)).status_code == 200
+        assert (await c.post(ROOT + "inbox", headers=ANA, json={})).status_code == 200
+        for fields in [dict(action="reply", thread_id=tid, body="B"),
+                       dict(action="rename", agent="ana-claude", label="Runner"),
+                       dict(action="preferences", project="", mode="notify")]:
+            assert (await c.post(UI, data=dict(csrf=token, **fields))).status_code == 429
+        assert (await m.call_tool("agora_post", body)).data["error"] == "rate_limited"

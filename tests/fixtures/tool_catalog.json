@@ -1650,6 +1650,17 @@
           ],
           "default": null
         },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "session": {
           "anyOf": [
             {

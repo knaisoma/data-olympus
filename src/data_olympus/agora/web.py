@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from data_olympus.agora import views
+from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import SETTINGS, disabled, save
 from data_olympus.agora.rest import HTTP_ERRORS, EventStream, _stream
@@ -92,7 +93,8 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
 def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                  operations: dict[str, Callable[..., dict[str, Any]]], idx: Index,
                  connections: Counter[str], max_body_bytes: int, shell: Shell,
-                 oidc_config: str = "", client_secret: str = "") -> None:
+                 oidc_config: str = "", client_secret: str = "", *,
+                 limiter: SlidingWindowLimiter | None) -> None:
     from data_olympus.server import _current_principal
 
     shell.sections.append(views.SECTION)
@@ -150,6 +152,10 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 redirect = RedirectResponse(SETTINGS, status_code=303, headers=HEADERS)
             sessions.issue(redirect, principal)
             return redirect
+        # Browser-only actions skip the shared tool wrapper. All other
+        # operations consume the same budget there, exactly once.
+        if data.get("action") in {"rename", "preferences"}:
+            check_write_budget(limiter, participant(agora, principal, ""))
         if data.get("action") == "rename":
             actor = participant(agora, principal, "")
             if (not principal.has(AGORA_TOOL_CAPABILITY["agora_profile_set"])

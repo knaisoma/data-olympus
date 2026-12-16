@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, validate_call
 
+from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.models import TicketRef, TicketSystem
@@ -147,9 +148,8 @@ def register_agora_tools(
             actor = resolve_participant(
                 get_principal(), agent_identity=agent_identity,
                 auth_on=settings.auth_on, local_person=settings.local_person)
-            if post and limiter is not None and not limiter.allow(
-                    remote_addr="mcp", agent_identity=actor.name):
-                return error("rate_limited", "too many Agora writes; retry later")
+            if post:
+                check_write_budget(limiter, actor)
             if disabled(agora, actor):
                 return error("forbidden", f"Agora is off for you. Manage it at {SETTINGS}.")
             if not preview:
@@ -484,7 +484,8 @@ def register_agora_tools(
                           option_id: str | None = None,
                           session: str | None = None,
                           agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """As an agent's owner, confirm, change or drop its tentative vote."""
+        """As an agent's owner, confirm, change or drop its tentative vote.
+        Pass the revision from the displayed vote to reject stale reviews."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             v = decisions.review_vote(actor, thread_id, agent=agent, action=action,
                                       option_id=option_id, revision=revision)

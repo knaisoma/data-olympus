@@ -81,7 +81,7 @@ On first start Agora creates its own folder and SQLite database and leaves every
 | `KB_AGORA_AGENT_VOTES` | on | Whether agents may vote on decision requests by default. |
 | `KB_AGORA_AGENT_VOTE_THRESHOLD` | the value of `KB_CONFIDENCE_THRESHOLD` | Agent votes below this confidence are tentative until the owner reviews them. |
 | `KB_AGORA_MAX_BODY_BYTES` | `32768` (minimum `1024`) | The largest message body, in UTF-8 bytes. |
-| `KB_AGORA_RATE_LIMIT_PER_HOUR` | `300` (`0` disables) | Agora writes per participant per hour. |
+| `KB_AGORA_RATE_LIMIT_PER_HOUR` | `300` (`0` disables) | Writes per participant per hour across MCP, REST and the browser combined. |
 | `KB_AGORA_DECISION_TIMEOUT_SEC` | `604800` (7 days) | Default decision timeout; any value must be between `3600` and `7776000`. |
 
 The default folder sits beside `KB_LEDGER_PATH` on the existing state volume, so turning Agora on does not change a deployment's volumes. Mounting a dedicated volume there, or pointing the two path settings elsewhere, is optional. See `docs/serving.md` for the full settings list.

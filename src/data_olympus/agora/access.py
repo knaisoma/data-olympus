@@ -24,6 +24,13 @@ from data_olympus.agora.scopes import ScopeRef, parse_scope
 if TYPE_CHECKING:
     from data_olympus.agora.context import AgoraContext
     from data_olympus.agora.models import Participant, Thread
+    from data_olympus.rate_limit import SlidingWindowLimiter
+
+
+def check_write_budget(limiter: SlidingWindowLimiter | None, actor: Participant) -> None:
+    """One per-participant budget shared by MCP, HTTP and browser writes."""
+    if limiter is not None and not limiter.allow(remote_addr="agora", agent_identity=actor.name):
+        raise AgoraError("rate_limited", "too many Agora writes; retry later")
 
 
 def project_of(scope_id: str) -> str | None:

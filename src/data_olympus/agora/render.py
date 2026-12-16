@@ -165,7 +165,7 @@ def render_vote(v: Vote, scope: str, nonce: str) -> dict[str, Any]:
     return {"voter": v.voter, "voter_kind": v.voter_kind, "option_id": v.option_id,
             "rationale": _q(v.rationale, author=v.voter, scope=scope, nonce=nonce),
             "confidence": v.confidence, "status": v.status,
-            "reviewed_by": v.reviewed_by, "updated_at": v.updated_at}
+            "reviewed_by": v.reviewed_by, "updated_at": v.updated_at, "revision": v.revision}
 
 
 def render_tally(tally: Tally) -> dict[str, Any]:
