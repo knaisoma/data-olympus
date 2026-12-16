@@ -538,6 +538,56 @@ notes; `N` still counts `B..H`. The first commit on `release/new` retires the
 record; the placeholder is already on `main` after a new-model release, so no
 placeholder commit is needed.
 
+### Recovery of 0.12.3 after the image check blocked publication
+
+For [#584](https://github.com/knaisoma/data-olympus/issues/584), follow the
+[one-time counting rule](../../.rules/versioning.md#0123-recovery-584).
+The cut stays at zero. Retire the record with the first corrected image
+change and expect RC11. The previous ten commits count once. Preserve the
+annotated RC10 tag and the previous branch tip. Recut verifies that tag
+even though the squash put its tree on a separate line of history. An
+overlapping history, changed tag or tagged failed squash blocks recovery.
+After stable promotion, the next branch starts at zero as usual.
+
+For this switch only, replace step 5 with the following procedure. The
+ordinary post-release recut requires a verified publication. Never supply
+publication evidence for a failed release.
+
+1. Verify the record is the sole change at the reviewed main commit
+   `C`. Confirm the engine returns the ratified, non-publishable cut.
+   The record must be a regular file with mode `100644` and only two
+   unique fields, `anchor` and `base`. Check the promotion queue is idle.
+   Pause merges, new PRs, head updates, closures and unrelated
+   retargeting through restoration. Compare the full inventory immediately
+   before dispatch and again before and after restoring PR targets.
+2. Save all open PR numbers, bases and head SHAs. Preserve the exact old
+   head at `sdlc-preserve/release-new/<full old SHA>`. Verify it remotely,
+   temporarily retarget the PRs there and confirm no PR targets
+   `release/new`. Stop on any mismatch. Keep the backup after the switch.
+   Both jobs verify the same frozen SHA-256 from the reviewed workflow
+   revision. It covers every tag and preservation branch, including the
+   ten candidate tags and the expected backup. Verify it after backup
+   with `git ls-remote --refs origin 'refs/tags/*' 'refs/heads/sdlc-preserve/*' | LC_ALL=C sort -k2,2 | shasum -a 256`.
+   Both jobs also check the preserved PR
+   inventory. Its SHA-256 covers the compact JSON array of 23
+   `[number, head SHA]` pairs sorted by PR number, followed by one newline.
+   If a head moves, stop and reconcile with the operator.
+3. The operator must dispatch `recut-release-branch.yml` directly
+   on main with `adopt_584=true`, `tag=v0.12.2`, `main_sha=C`,
+   `base_sha` the peeled stable commit, `head_sha` the RC10 commit,
+   `hotfix_sha=absent`, `acknowledge=[]` and `evidence_json` set to
+   `{"issue":584,"anchor":"<full anchor SHA>"}`. Both jobs validate the
+   history and require the operator's GitHub account ID on the original
+   dispatch for the current cut and exact RC10. Reruns are refused.
+   Only the release bot can switch the branch under the shared
+   lock. The option defaults off and cannot be reused after the switch.
+4. Verify the remote cut and preserved head. Restore the original PR
+   bases, check every head and require fresh checks and review. If
+   interrupted, inspect the remote refs and follow the
+   [branch recovery procedure](branch-recut.md) before restoring PRs.
+   Verify no candidate was published at zero. Keep merges paused until
+   the corrected image PR retires the record.
+
 ### Known open items
 
 The commits on `main` after `v0.11.1` (`git log --oneline v0.11.1..origin/main`

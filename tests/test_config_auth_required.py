@@ -70,6 +70,14 @@ def test_required_with_malformed_principals_names_required(
     assert "KB_AUTH_PRINCIPALS" in str(info.value)
 
 
+def test_malformed_principal_json_never_echoes_credentials(monkeypatch) -> None:
+    monkeypatch.setenv("KB_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("KB_AUTH_PRINCIPALS", '[{"token":"' + _TOKEN + '"')
+    with pytest.raises(ValueError, match="KB_AUTH_PRINCIPALS") as info:
+        load_config()
+    assert _TOKEN not in str(info.value)
+
+
 def test_unset_with_blank_principal_token_keeps_old_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

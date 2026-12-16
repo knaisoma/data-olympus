@@ -542,19 +542,6 @@ def build_app(
     # Before anything large is allocated: keep worker-thread arenas giving back
     # the free memory a rebuild leaves behind (issue #284).
     configure_allocator()
-    if auth_required or (loaded_config is not None and loaded_config.auth_required):
-        src = loaded_config if loaded_config is not None else None
-        check_auth_required(
-            src.auth_token if src else auth_token,
-            src.auth_principals if src else (auth_principals or []),
-        )
-    if auth_required or (loaded_config is not None and loaded_config.auth_required):
-        # Required mode: a blank token must not become a registered credential.
-        if loaded_config is not None:
-            if loaded_config.auth_token and not loaded_config.auth_token.strip():
-                loaded_config = dataclasses.replace(loaded_config, auth_token="")
-        elif not auth_token.strip():
-            auth_token = ""
     config_kwargs: dict[str, object] = dict(
         kb_main_path=kb_main_path,
         kb_index_path=kb_index_path,
@@ -582,7 +569,7 @@ def build_app(
         worktree_idle_sec=worktree_idle_sec,
         git_key_path=git_key_path,
         auth_token=auth_token,
-        auth_principals=auth_principals or [],
+        auth_principals=auth_principals if auth_principals is not None else [],
         auth_required=auth_required,
         audit_hmac_key=audit_hmac_key,
         audit_max_bytes=audit_max_bytes,
@@ -618,9 +605,23 @@ def build_app(
     if loaded_config is not None:
         config = loaded_config
         if auth_required and not config.auth_required:
-            # The startup check above enforced the explicit flag, so health
-            # must report it too.
             config = dataclasses.replace(config, auth_required=True)
+    # Validate the same snapshot used for both transports, before starting
+    # the index or any background work. A one-shot iterable is not a list.
+    if config.auth_required and not isinstance(config.auth_principals, list):
+        raise ValueError("KB_AUTH_REQUIRED needs a list for KB_AUTH_PRINCIPALS")
+    principals = list(config.auth_principals)
+    if config.auth_required:
+        check_auth_required(config.auth_token, principals)
+        if config.auth_token and not config.auth_token.strip():
+            config = dataclasses.replace(config, auth_token="")
+    registry = PrincipalRegistry(
+        auth_token=config.auth_token,
+        principals=principals,
+        agora_implicit_caps=config.agora_enabled and config.agora_implicit_caps,
+    )
+    if config.auth_required and not registry.auth_configured:
+        raise ValueError("KB_AUTH_REQUIRED is set but no usable principal was registered")
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
     # #38, KB_SYNONYMS / KB_SYNONYMS_MODE) composed with corpus co-occurrence
     # expansion (issue #40, KB_COOCCURRENCE_*). Synonyms run FIRST, then
@@ -1493,14 +1494,6 @@ def build_app(
                 return {"recorded": False, "error": str(e)}
             return resp.model_dump()
 
-    # Read from the running config, not this function's own arguments, so the
-    # registry that enforces authentication and state.config cannot disagree
-    # (issue #291). The registry treats None and [] alike.
-    registry = PrincipalRegistry(
-        auth_token=config.auth_token,
-        principals=list(config.auth_principals),
-        agora_implicit_caps=config.agora_enabled and config.agora_implicit_caps,
-    )
     from data_olympus.ui import Shell
 
     ui = Shell()
@@ -1615,7 +1608,7 @@ def build_app_from_config(config: Config, *, bootstrap_now: bool = True) -> Fast
         git_key_path=config.git_key_path,
         kb_git_branch=config.kb_git_branch,
         auth_token=config.auth_token,
-        auth_principals=list(config.auth_principals),
+        auth_principals=config.auth_principals,
         auth_required=config.auth_required,
         audit_hmac_key=config.audit_hmac_key,
         audit_max_bytes=config.audit_max_bytes,

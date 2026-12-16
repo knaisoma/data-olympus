@@ -715,8 +715,11 @@ recorded as principal `agent-a`, with the claim visible beside it. For a
 resolve, the principal is the one that resolved, not the default `operator`
 label. With no auth configured the principal is the trusted local one.
 
-Choose a non-sensitive identifier for each principal. Bootstrap and other
-write commits retain the name in Git history, including in existing clones.
+Choose a non-sensitive identifier for each principal. Anyone who can read
+the audit log can see the principal names stored with events, including
+events recorded before the upgrade. Check access to the audit API and
+review existing identifiers before upgrading. Bootstrap and other write
+commits retain the name in Git history, including in existing clones.
 Rotating the audit log or removing a credential leaves that history intact.
 
 Ownership is the **authenticated principal** recorded when the proposal was

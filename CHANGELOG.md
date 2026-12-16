@@ -48,6 +48,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* When authentication is required, Python callers who supply `auth_principals` must pass a list. A single token still works on its own. Errors for duplicate principal names identify the entry number and keep the name private. Startup verifies that the registry used by REST and MCP has a credential before starting the service (#367).
 * Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` when there is no `action_path` or the tool is not a known file-write tool (missing or unrecognized tool names keep the command net). A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
 * The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).
 * REST: the propose and resolve status maps now fail closed. An unrecognised `rejected_*` status answers 400 on both routes instead of falling through to 200 on resolve, so a refusal added without a mapping can never read as applied.

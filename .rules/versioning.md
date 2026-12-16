@@ -175,3 +175,19 @@ immutable, including every existing release. Refuse collisions on every
 surface, including mapped Python identities. Same-`H` retries verify and reuse
 existing bytes; never overwrite or republish. Different content needs a new
 identity. Follow [release-rollback.md](release-rollback.md) for recovery.
+
+## 0.12.3 recovery (#584)
+
+The operator approved one exception on 2026-12-16. The reviewed 0.12.3
+squash reached main, then image validation blocked publication. Keep the
+product changes in that squash. After the reviewed tooling repair, record
+the single-use amendment 1.5 cut with base 0.12.2 as described in
+[the recovery decision](https://github.com/knaisoma/data-olympus/issues/584).
+Retire the record with the corrected image change.
+
+The cut remains at N=0. Only for the recovered 0.12.3 target, add the ten
+commits from the previous reviewed candidate to the count after the cut.
+The engine checks the exact prior base, candidate, squash, trees and parent
+chain. The first corrected integration is RC11. This preserves the published
+identities of RC1 through RC10. Ordinary cuts and other targets retain the
+usual count. All review, security and publication gates still apply.
