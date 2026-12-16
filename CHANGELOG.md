@@ -23,6 +23,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* The container uses Python 3.15.3 and verifies that the SQLite shell affected by CVE-2026-119586 is absent. The runtime keeps the library for database access and full-text search. A scanner exception through 14 January 2027 covers only sqlite-libs 3.54.1-r1 on AMD64 and 3.54.1-r0 on ARM64 (#584).
+
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
