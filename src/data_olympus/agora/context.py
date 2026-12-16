@@ -108,12 +108,22 @@ class AgoraContext:
         event.update(fields)
         self.audit.append(event)
 
+    def eligible(self, name: str) -> bool:
+        """A linked agent may participate only while its owner has Agora access."""
+        principal = self.principal_lookup(name)
+        if principal is None or not principal.has(CAP_AGORA_READ):
+            return False
+        if not principal.owner:
+            return True
+        owner = self.principal_lookup(principal.owner)
+        return bool(owner and owner.has(CAP_AGORA_READ))
+
     def known(self, name: str) -> ParticipantRecord | None:
         """A participant Agora knows: a configured principal with auth on, a
         participant seen before with auth off."""
         if self.settings.auth_on:
             principal = self.principal_lookup(name)
-            if principal is None or not principal.has(CAP_AGORA_READ):
+            if principal is None or not self.eligible(name):
                 return None
             seen = self.store.get_participant(name)
             return ParticipantRecord(
@@ -141,7 +151,7 @@ class AgoraContext:
 
     def all_names(self) -> list[str]:
         if self.settings.auth_on and self.principal_list is not None:
-            return [p.name for p in self.principal_list() if p.has(CAP_AGORA_READ)]
+            return [p.name for p in self.principal_list() if self.eligible(p.name)]
         names = [r.name for r in self.store.list_participants()]
         if not self.settings.auth_on and self.settings.local_person not in names:
             names.append(self.settings.local_person)

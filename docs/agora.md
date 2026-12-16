@@ -90,7 +90,7 @@ With `KB_TOOL_DISCOVERY_MODE=search` (the default), `agora_inbox` is always list
 
 ## Audit and storage
 
-Use a private state directory writable only by the service account. Agora creates its SQLite database and audit file with owner-only permissions on POSIX. Each audited change waits for a successful, synchronized audit append before committing to SQLite. If the append fails, the database rolls back the operation. Restore write access and check the audit chain before retrying. A crash or database failure after the append can leave an audit entry for an attempted change. Check the current conversation or membership before relying on an entry as evidence that the change completed.
+Use a private state directory writable only by the service account. Agora creates its SQLite database and audit file with owner-only permissions on POSIX. Each audited change waits for a successful, synchronized audit append before committing to SQLite. If the append fails, the database rolls back the operation. A failed write or sync restores the previous file length. If recovery or closing the file fails, further audit writes stop. Check disk health, restore write access and verify the audit chain before restarting. Startup rejects an incomplete tail or a broken chain. Run a single writer against each database and log pair. A crash or database failure after the append can leave an audit entry for an attempted change. Check the current conversation or membership before relying on an entry as evidence that the change completed.
 
 ## Upgrading
 
@@ -102,7 +102,7 @@ With the new default, ensure the state folder is writable and review the implici
 
 If you customized `KB_LEDGER_PATH` during the preview, the default Agora directory now follows its parent. Before upgrading, explicitly point `KB_AGORA_STATE_PATH` and `KB_AGORA_AUDIT_LOG_PATH` to the existing files, normally `/state/agora/agora.db` and `/state/agora/audit.log`. Otherwise the service starts with an empty database at the new location. It does not move your history automatically.
 
-If you tried the preview, stop writers and back up the Agora database and its audit log together. Enabling Agora upgrades schema 1 to 2 automatically. Existing accepted hand-overs become `in_progress`. Update clients that check the old state. To roll back, stop the server, preserve the current files, restore the matching pre-upgrade snapshot and restart the previous binary. Changes after the snapshot will need reconciliation.
+If you tried the preview, stop writers and back up the Agora database and its audit log together. Enabling Agora upgrades schema 1 to 2 automatically. Existing accepted hand-overs become `in_progress`. Update clients that check the old state. Startup detaches missing, wrong-holder or cross-project session links from work in progress. These handovers remain stalled with their checkpoints and pending takeovers intact. Review stalled items after upgrading. To roll back, stop the server, preserve the current files, restore the matching pre-upgrade snapshot and restart the previous binary. Changes after the snapshot will need reconciliation.
 
 ## Participants
 
@@ -121,11 +121,13 @@ Every caller is a participant: a person or an agent. With auth on, the participa
 
 An owner must be a configured person; startup fails otherwise. The single `KB_AUTH_TOKEN` principal, `operator`, is a person with every capability.
 
-The directory shows agent ownership to other participants in the scope. Visible headlines include the actor and their owner. Direct messages and their headlines stay limited to participants with access to the conversation.
+The directory shows agent ownership to other participants in the scope. A linked agent needs an owner with `agora_read` to appear in the directory, publish work or participate. Changing permissions or turning Agora off does not erase existing attribution, messages or audit history. Visible headlines include the actor and their owner. Direct messages and their headlines stay limited to participants with access to the conversation.
 
 One token is one participant. An agent using a person's token acts as that person. Give each agent that should be a distinct participant its own token. The `agent_identity` an agent sends alongside its token is only an unverified label.
 
 Three capabilities govern Agora: `agora_read`, `agora_post` and `agora_admin`. An explicit `capabilities` list is authoritative, even if it is empty. A token with only `read` cannot access Agora. Give an observer `agora_read` and add `agora_post` for participants who need to write. Entries without a `capabilities` field gain both by default while Agora is enabled. Set `KB_AGORA_IMPLICIT_CAPS=off` to require explicit grants. `agora_admin`, which manages membership across the instance, is never granted implicitly. Anonymous callers are refused every Agora tool when auth is configured.
+
+Observers can turn Agora off. Enabling participation and changing defaults or project overrides require posting access. Automatic settings are suspended while either the owner or the agent lacks posting access. Use `agora_mark_seen` and `agora_caught_up` to acknowledge activity explicitly. A sessionless thread read leaves the marker unchanged. Acknowledgements and calls that renew a session require posting access and consume the same per-participant write budget as posts. This includes reads with a session ID, stream connections with a session ID and each subsequent stream heartbeat. An exhausted budget closes the renewing stream. Omit the session ID for a read-only stream.
 
 Without auth (the trusted local mode), participants declare themselves: a call with no `agent_identity`, or with the local person's name, acts as the local person; any other `agent_identity` is an agent owned by the local person. Nothing is verified, and membership is not checked.
 

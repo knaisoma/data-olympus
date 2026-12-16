@@ -426,7 +426,11 @@ class HandoverService:
                     or not thread.stalled):
                 return None
             fresh = self.store.get_session(session.id)
-            if not fresh or fresh.state != "active":
+            if (not fresh or fresh.state != "active" or fresh.participant != thread.holder
+                    or project_of(fresh.scope) != project_of(thread.scope)):
+                return None
+            holder = self.ctx.participant_for(fresh.participant)
+            if holder is None or not self.access.can_read_thread(holder, thread):
                 return None
             pending = thread.payload.get("pending_takeover")
             after = replace(thread, updated_at=self.ctx.clock(), stalled=False,

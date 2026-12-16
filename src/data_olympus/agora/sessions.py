@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import AgentSession, Autonomy, new_id
@@ -72,7 +73,9 @@ class SessionService:
             session = self._renew(actor, old, autonomy)
             if self.handovers:
                 held = [item for item in self.handovers.held_items(session.id)
-                        if self.access.can_read_thread(actor, item.thread)]
+                        if item.thread.holder == actor.name
+                        and project_of(item.thread.scope) == project_of(session.scope)
+                        and self.access.can_read_thread(actor, item.thread)]
             self.ctx.record("session.resume", actor, session=session.id, scope=scope)
         else:
             now = self.ctx.clock()
@@ -88,6 +91,7 @@ class SessionService:
             raise AgoraError("not_found", "no such live session")
         return s
 
+    @audited
     def _renew(self, actor: Participant, old: AgentSession,
                autonomy: str | None = None) -> AgentSession:
         self.access.require(self.access.can_read_scope(actor, self.access.scope_record(old.scope)),
@@ -128,4 +132,13 @@ class SessionService:
         return changes
 
     def notices(self, session_id: str) -> list[SessionNotice]:
-        return self.ctx.store.take_notices(session_id)
+        session = self.ctx.store.get_session(session_id)
+        if session is None:
+            return []
+        actor = self.ctx.participant_for(session.participant)
+        if actor is None:
+            return []
+        return [notice for notice in self.ctx.store.take_notices(session_id)
+                if (thread := self.ctx.store.get_thread(notice.thread_id)) is not None
+                and project_of(thread.scope) == project_of(session.scope)
+                and self.access.can_read_thread(actor, thread)]

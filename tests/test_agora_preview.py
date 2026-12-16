@@ -250,3 +250,247 @@ async def test_one_write_budget_across_transports(tmp_kb, tmp_index_path, tmp_pa
                        dict(action="preferences", project="", mode="notify")]:
             assert (await c.post(UI, data=dict(csrf=token, **fields))).status_code == 429
         assert (await m.call_tool("agora_post", body)).data["error"] == "rate_limited"
+
+
+@pytest.mark.asyncio
+async def test_observer_preferences(tmp_kb, tmp_index_path, tmp_path):
+    from data_olympus.agora.preferences import choices
+    from tests.test_agora_web import UI, client, csrf, login
+
+    principals = [{**PRINCIPALS[0], "capabilities": ["agora_read"]}, *PRINCIPALS[1:]]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    agora = app._dolympus_state.agora
+    project = "project:trial"
+    agora.core.scope_create(agora.ctx.participant_for("ana"), project)
+    agent = agora.ctx.participant_for("ana-claude")
+    async with client(app) as c:
+        token = csrf(await login(c))
+        settings = await c.get(UI, params={"view": "preferences"})
+        assert "Turn Agora off" in settings.text and 'value="reply"' not in settings.text
+        for scope in ("", project):
+            form = dict(csrf=token, action="preferences", project=scope, mode="reply")
+            assert (await c.post(UI, data=form)).status_code == 403
+        assert not agora.ctx.store.preferences("ana")
+        agora.ctx.store.set_preference("ana", project, "reply")
+        assert "reply" not in choices(agora, agent).values()
+        form.update(project="", mode="off")
+        assert (await c.post(UI, data=form)).status_code == 303
+        assert choices(agora, agent).get("") == "off"
+
+
+@pytest.mark.asyncio
+async def test_excluded_owner(tmp_kb, tmp_index_path, tmp_path):
+    from tests.test_agora_rest import AGENT, BEN
+
+    principals = [{**PRINCIPALS[0], "capabilities": []}, *PRINCIPALS[1:]]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    async with _client(app) as c:
+        directory = await c.post(ROOT + "directory", headers=BEN, json={"scope": "universal"})
+        assert directory.status_code == 200 and "ana" not in directory.text
+        card = await c.post(ROOT + "profile_get", headers=BEN, json={"name": "ana-claude"})
+        assert card.status_code == 404
+        assert (await c.post(ROOT + "inbox", headers=AGENT, json={})).status_code == 403
+
+
+def test_revoke_pin_and_vote(world):  # noqa: F811
+    for sender in (world.ben, world.ben_claude):
+        world.core.contact(sender, action="request", other="ana")
+        world.core.contact(world.ana, action="accept", other=sender.name)
+    thread, option = _decision(world.threads, world.ben_claude, audience="participant:ana")
+    world.decisions.vote(world.ben_claude, thread.id, option, confidence=0.1, rationale="A")
+    message = world.threads.reply(world.ben, thread.id, "review")
+    for sender in (world.ben, world.ben_claude):
+        world.core.contact(world.ana, action="revoke", other=sender.name)
+    before = world.store.max_event_seq()
+    with pytest.raises(AgoraError, match="contact"):
+        world.highlights.pin(world.ben, message_id=message.id, headline="update")
+    with pytest.raises(AgoraError, match="contact"):
+        world.decisions.review_vote(world.ben, thread.id, agent="ben-claude", action="confirm")
+    assert world.store.max_event_seq() == before
+
+
+@pytest.mark.parametrize("failure", ["partial", "sync", "persistent"])
+def test_failed_disk_append(world, tmp_path, monkeypatch, failure):  # noqa: F811
+    path = tmp_path / "agora" / "audit.log"
+    before = path.read_bytes()
+    seq = world.store.max_event_seq()
+    sync, write = os.fsync, os.write
+    calls = 0
+
+    def fail(fd):
+        nonlocal calls
+        calls += 1
+        if calls == 1 or failure == "persistent":
+            raise OSError("sync failure")
+        sync(fd)
+
+    with monkeypatch.context() as m:
+        if failure == "partial":
+            m.setattr(os, "write", lambda fd, data: write(fd, data[:len(data) // 2]))
+        else:
+            m.setattr(os, "fsync", fail)
+        with pytest.raises(AgoraError, match="audit"):
+            world.pool_handover()
+    assert path.read_bytes() == before
+    assert world.store.max_event_seq() == seq
+    if failure == "persistent":
+        with pytest.raises(AgoraError, match="audit"):
+            world.pool_handover()
+        assert world.store.max_event_seq() == seq
+        world.ctx.audit = make_ctx(tmp_path).audit
+    assert world.pool_handover().id and world.ctx.audit.verify()[0]
+    with path.open("ab") as f:
+        f.write(b'{"partial":')
+    with pytest.raises(OSError):
+        make_ctx(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_private_invite_stream(world):  # noqa: F811
+    import asyncio
+
+    from data_olympus.agora.rest import _stream
+
+    scope = "project:private"
+    world.core.scope_create(world.ana, scope)
+    cursor = world.store.max_event_seq()
+    stream = _stream(world.agora, world.ben, cursor, None, set(), set(), True)
+    assert b"connected" in await anext(stream)
+    world.core.membership(world.ana, action="invite", project=scope, participant="ben")
+    world.post_handover(world.ana, scope=scope)
+    frame = await asyncio.wait_for(anext(stream), 2)
+    assert b'"membership"' in frame and scope.encode() not in frame
+    await stream.aclose()
+    assert not world.events.list_for(world.carol, after_seq=cursor)
+    assert len(world.events.list_for(world.ben, after_seq=cursor)) == 1
+
+
+@pytest.mark.parametrize("wrong_scope", [True, False])
+def test_legacy_recovery(world, tmp_path, wrong_scope):  # noqa: F811
+    import sqlite3
+
+    from data_olympus.agora.models import SessionNotice
+    from tests.agora_world import stalled_item
+
+    thread = stalled_item(world, world.ben)
+    world.lifecycle.takeover(world.carol, thread.id, "request")
+    assert world.store.get_thread(thread.id).payload["pending_takeover"]
+    scope = "project:other"
+    world.core.scope_create(world.ben, scope)
+    session = start(world, world.ben, scope)
+    with sqlite3.connect(tmp_path / "agora" / "agora.db") as db:
+        db.execute("UPDATE threads SET holding_session=?,holder=? WHERE id=?",
+                   (session.id, "ben" if wrong_scope else "carol", thread.id))
+        if not wrong_scope:
+            db.execute("UPDATE threads SET scope=? WHERE id=?", (scope, thread.id))
+    if wrong_scope:
+        world.remove_member(thread.scope, "ben")
+        world.store.add_notice(SessionNotice(session.id, thread.id, "moved", world.clock()))
+        assert not world.sessions.notices(session.id)
+    before = world.store.get_thread(thread.id)
+    world.sessions.heartbeat(world.ben, session.id)
+    assert world.store.get_thread(thread.id) == before
+    world.store.initialize()
+    fresh = world.store.get_thread(thread.id)
+    assert fresh.stalled and fresh.holding_session is None and fresh.payload == before.payload
+
+
+@pytest.mark.asyncio
+async def test_quota_for_ack_and_leases(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    from tests.test_agora_rest import BEN
+
+    principals = [PRINCIPALS[0], {**PRINCIPALS[1], "capabilities": ["agora_read"]}]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, mode="all", principals=principals, rate=2)
+    _as(monkeypatch, "t-ana")
+    async with _client(app) as c, Client(app) as m:
+        scope = "project:trial"
+        assert (await c.post(ROOT + "scope_create", headers=ANA, json={"scope": scope})).is_success
+        res = await c.post(ROOT + "session_start", headers=ANA,
+                           json=dict(tool="codex", host="dev", scope=scope))
+        sid = res.json()["session"]["id"]
+        for name, args in [("caught_up", {"ack": 0}), ("mark_seen", {"thread_ids": []}),
+                           ("inbox", {"session": sid})]:
+            assert (await c.post(ROOT + name, headers=BEN, json=args)).status_code == 403
+            assert (await c.post(ROOT + name, headers=ANA, json=args)).status_code == 429
+            assert (await m.call_tool("agora_" + name, args)).data["error"] == "rate_limited"
+        events = await c.get(ROOT + "events", headers=ANA, params={"session": sid})
+        assert events.status_code == 429
+        assert (await m.call_tool("agora_inbox", {})).data["ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("mode", ["all", "search"])
+async def test_real_mcp_http_access(tmp_kb, tmp_index_path, tmp_path, local, mode):
+    from tests.agora_world import local as actor
+    from tests.test_agora_skills import URIS
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, mode=mode)
+    agora = app._dolympus_state.agora
+    agora.core.touch(actor("sender"))
+    _decision(agora.threads, actor("sender"), recommend=True)
+    http = app.http_app(transport="streamable-http", json_response=True)
+    ip = "127.0.0.1" if local else "192.0.2.1"
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "preview", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {}}
+    async with http.router.lifespan_context(http), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=http, client=(ip, 4400)), base_url="http://localhost"
+    ) as client:
+        async def rpc(method, **args):
+            headers = {"Accept": "application/json, text/event-stream",
+                       "Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+            if method == "tools/call":
+                headers["Mcp-Name"] = args["name"]
+            if method == "resources/read":
+                headers["Mcp-Name"] = args["uri"]
+            payload = {"jsonrpc": "2.0", "id": 1, "method": method,
+                       "params": {"_meta": meta, **args}}
+            response = await client.post("/mcp", headers=headers, json=payload)
+            return response.json()
+
+        hello = (await rpc("server/discover"))["result"]
+        assert ("Agora lets people" in (hello.get("instructions") or "")) == local
+        skills = (await rpc("skills/list"))["result"]["skills"]
+        assert {s["uri"] for s in skills} == (URIS if local else set())
+        skill = await rpc("resources/read", uri=min(URIS))
+        assert ("result" in skill) == local
+        name, args = "agora_inbox", {}
+        if mode == "search":
+            name, args = "call_tool", {"name": name, "arguments": args}
+        result = await rpc("tools/call", name=name, arguments=args)
+        if local:
+            assert result["result"]["structuredContent"]["ok"]
+        else:
+            assert "unauthorized" in str(result) and "untrusted_notice" not in str(result)
+        consult = await rpc("tools/call", name="kb_consult", arguments={
+            "workspace": "test", "intent": "testing", "source_session": "test",
+            "agent_identity": "aj"})
+        data = consult["result"]["structuredContent"]
+        assert any(p["kind"] == "agora" for p in data.get("pending_actions") or []) == local
+
+
+@pytest.mark.asyncio
+async def test_exhausted_stream_stops_before_renewal(world, monkeypatch):  # noqa: F811
+    from data_olympus.agora import rest
+    from data_olympus.agora.access import check_write_budget
+    from data_olympus.rate_limit import SlidingWindowLimiter
+
+    session = start(world, world.ben)
+    limiter = SlidingWindowLimiter(max_per_hour=1)
+    monkeypatch.setattr(rest, "HEARTBEAT_SECONDS", 0)
+    stream = rest._stream(world.agora, world.ben, world.store.max_event_seq(), session.id,
+                          set(), set(), False, limiter=limiter)
+    assert b"connected" in await anext(stream)
+    check_write_budget(limiter, world.ben)
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+    assert world.store.get_session(session.id) == session
+
+
+def test_repeated_marker_does_not_append(world, tmp_path):  # noqa: F811
+    marker = world.highlights.mark_caught_up(world.ben, world.store.max_seq())
+    log = tmp_path / "agora" / "audit.log"
+    before = log.read_bytes()
+    assert world.highlights.mark_caught_up(world.ben, marker) == marker
+    assert log.read_bytes() == before

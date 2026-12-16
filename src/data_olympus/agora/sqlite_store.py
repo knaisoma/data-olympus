@@ -18,6 +18,7 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import (
     AgentSession,
@@ -292,6 +293,20 @@ class SQLiteAgoraStore:
                 conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
             conn.execute("CREATE INDEX IF NOT EXISTS threads_held "
                          "ON threads(kind, state, holding_session)")
+            # Earlier previews could link work to an unrelated session. Keep
+            # checkpoints and pending takeovers, but discard invalid leases.
+            leases = conn.execute(
+                "SELECT t.id, t.scope, t.holder, s.scope AS attendance, s.participant "
+                "FROM threads t LEFT JOIN agent_sessions s ON t.holding_session=s.id "
+                "WHERE t.kind='handover' AND t.state='in_progress' "
+                "AND t.holding_session IS NOT NULL").fetchall()
+            for lease in leases:
+                project = project_of(lease["scope"])
+                if (not project or not lease["attendance"]
+                        or lease["holder"] != lease["participant"]
+                        or project != project_of(lease["attendance"])):
+                    conn.execute("UPDATE threads SET holding_session=NULL, stalled=1, "
+                                 "version=version+1 WHERE id=?", (lease["id"],))
 
     @staticmethod
     def _migrate_v1(conn: sqlite3.Connection) -> None:
@@ -473,7 +488,9 @@ class SQLiteAgoraStore:
             if not self._keeps_an_owner(conn, m):
                 return False
             self._put_membership(conn, m)
-            self._insert_event(conn, event, scope=m.project, created_at=m.updated_at)
+            # Pending invitees cannot see project events. Wake only their inbox.
+            self._insert_event(conn, event, scope="" if event.private else m.project,
+                               created_at=m.updated_at)
             return True
 
     def list_scopes(self) -> list[Scope]:

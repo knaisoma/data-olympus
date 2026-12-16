@@ -244,6 +244,7 @@ class HighlightService:
             raise AgoraError("not_found", "no such message")
         self.access.require(self.access.can_read_thread(actor, thread),
                             "you cannot read this thread")
+        self.access.require_direct_write(actor, thread)
         h = Highlight(new_id("hl"), 0, thread.scope, thread.id, message.id, "pinned", line,
                       actor.name, tuple(thread.topics), ACTION_WEIGHTS["pinned"],
                       actor.name, self.ctx.clock())
@@ -383,6 +384,9 @@ class HighlightService:
             raise AgoraError("invalid", "ack must be a non-negative integer")
         store = self.ctx.store
         target = min(ack, store.max_seq())
+        marker = store.get_catchup(actor.name)
+        if target <= marker:
+            return marker
         store.set_catchup(actor.name, target)
         marker = store.get_catchup(actor.name)
         self.ctx.record("catchup.mark", actor, seq=marker)

@@ -1534,7 +1534,7 @@ def build_app(
             app, agora, get_principal=_current_principal.get, limiter=agora_limiter)
         connections: Counter[str] = Counter()
         register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes,
-                              connections)
+                              connections, limiter=agora_limiter)
         register_web(app, agora, registry, operations, idx, connections, config.max_body_bytes,
                      ui, config.oidc, config.oidc_client_secret, limiter=agora_limiter)
     elif config.agora_enabled:

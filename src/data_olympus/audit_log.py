@@ -45,6 +45,7 @@ class AuditLog:
     ) -> None:
         self._path = log_path
         self._durable = False
+        self._suspended = False
         self._hmac_key = hmac_key or ""
         # Size-based rotation threshold in bytes. 0 (the default) disables
         # rotation entirely, so an operator who never sets KB_AUDIT_MAX_BYTES keeps
@@ -55,7 +56,7 @@ class AuditLog:
         # concurrently; without this lock two threads read the same _last_hash
         # and produce sibling events that break the hash chain. Reads (verify /
         # iter_filtered) take the same lock so they never observe a torn append.
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._last_hash = self._load_last_hash()
 
     # --- hashing helpers ---------------------------------------------------
@@ -141,8 +142,16 @@ class AuditLog:
         """Check the Agora destination at startup, before accepting writes."""
         os.makedirs(os.path.dirname(self._path) or ".", mode=0o700, exist_ok=True)
         with self._lock:
-            fd = self._private_open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
-            os.close(fd)
+            fd = self._private_open(self._path, os.O_RDWR | os.O_CREAT | os.O_APPEND)
+            try:
+                if os.fstat(fd).st_size:
+                    os.lseek(fd, -1, os.SEEK_END)
+                    if os.read(fd, 1) != b"\n":
+                        raise OSError("incomplete Agora audit record")
+                if not self.verify()[0]:
+                    raise OSError("invalid Agora audit chain")
+            finally:
+                os.close(fd)
             self._durable = True
 
     @staticmethod
@@ -156,6 +165,32 @@ class AuditLog:
             os.close(fd)
             raise
 
+    def _append_durable(self, record: bytes) -> None:
+        """Restore the verified prefix after a short write or failed sync.
+
+        A failed rollback or close leaves durability uncertain. Refuse further
+        writes until an operator checks the log and restarts the single writer.
+        """
+        fd = self._private_open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        try:
+            offset = os.fstat(fd).st_size
+            try:
+                if os.write(fd, record) != len(record):
+                    raise OSError("short Agora audit write")
+                os.fsync(fd)
+            except BaseException:
+                self._suspended = True
+                os.ftruncate(fd, offset)
+                os.fsync(fd)
+                self._suspended = False
+                raise
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                self._suspended = True
+                raise
+
     def append(self, event: dict[str, Any]) -> None:
         """Append a single JSON object as one line, chained to the previous event.
 
@@ -167,18 +202,19 @@ class AuditLog:
         """
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
         with self._lock:
+            if self._suspended:
+                raise OSError("Agora audit writes suspended pending recovery")
             self._maybe_rotate_locked()
             chained = dict(event)
             chained["event_id"] = uuid.uuid4().hex
             chained["prev_hash"] = self._last_hash
             chained["hash"] = self._digest(self._canonical(chained))
             line = json.dumps(chained, ensure_ascii=False)
-            opener = self._private_open if self._durable else None
-            with open(self._path, "a", encoding="utf-8", opener=opener) as f:
-                f.write(line + "\n")
-                if self._durable:
-                    f.flush()
-                    os.fsync(f.fileno())
+            if self._durable:
+                self._append_durable((line + "\n").encode("utf-8"))
+            else:
+                with open(self._path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
             self._last_hash = chained["hash"]
 
     def verify(self) -> tuple[bool, int]:

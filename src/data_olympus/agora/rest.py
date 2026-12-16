@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
+from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import choices, disabled
 from data_olympus.agora.render import envelope, error
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from data_olympus.agora.models import Event, Participant
     from data_olympus.index import Index
     from data_olympus.principals import PrincipalRegistry
+    from data_olympus.rate_limit import SlidingWindowLimiter
 
 ROOT = "/api/v1/agora/"
 HTTP_ERRORS = {
@@ -98,7 +100,8 @@ def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> b
 
 
 async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | None,
-                  scopes: set[str], kinds: set[str], needs_me: bool) -> AsyncIterator[bytes]:
+                  scopes: set[str], kinds: set[str], needs_me: bool,
+                  limiter: SlidingWindowLimiter | None = None) -> AsyncIterator[bytes]:
     # Pull one bounded page only when the previous send drained. SQLite is the
     # durable backlog, so a reconnect does not depend on an in-memory queue.
     loop = asyncio.get_running_loop()
@@ -130,6 +133,7 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
         if loop.time() >= deadline:
             if session:
                 try:
+                    check_write_budget(limiter, actor)
                     await _offload(agora.sessions.heartbeat, actor, session)
                 except AgoraError:
                     return
@@ -143,7 +147,7 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
 def register_agora_routes(
     app: FastMCP, agora: Agora, registry: PrincipalRegistry,
     operations: dict[str, Callable[..., dict[str, Any]]], idx: Index, max_body_bytes: int,
-    connections: Counter[str],
+    connections: Counter[str], *, limiter: SlidingWindowLimiter | None,
 ) -> None:
     from data_olympus.server import _current_principal
 
@@ -220,13 +224,14 @@ def register_agora_routes(
             if session:
                 if not principal.has(CAP_AGORA_POST):
                     raise AgoraError("forbidden", "session heartbeats require agora_post")
+                check_write_budget(limiter, actor)
                 await _offload(agora.sessions.require, actor, session)
             settings = agora.ctx.settings
             if (connections[actor.name] >= settings.agora_stream_max_per_participant
                     or connections.total() >= settings.agora_stream_max_total):
                 raise AgoraError("rate_limited", "stream connection limit reached")
             content = _stream(agora, actor, int(last), session, scopes, kinds,
-                              needs in {"1", "true"})
+                              needs in {"1", "true"}, limiter=limiter)
             return EventStream(content, connections, actor.name)
         except AgoraError as exc:
             return _response(error(exc.code, exc.message))

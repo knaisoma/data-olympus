@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from data_olympus.agora.access import project_of
 from data_olympus.agora.errors import AgoraError
+from data_olympus.principals import CAP_AGORA_POST
 
 if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
@@ -21,10 +22,21 @@ WELCOME = (
 )
 
 
+def can_post(agora: Agora, name: str) -> bool:
+    if not agora.ctx.settings.auth_on:
+        return True
+    principal = agora.ctx.principal_lookup(name)
+    return bool(principal and principal.has(CAP_AGORA_POST))
+
+
 def choices(agora: Agora, actor: Participant) -> dict[str, str]:
     if agora.access.excluded(actor):
         return {"": "off"}
-    return agora.ctx.store.preferences(actor.owner or actor.name)
+    owner = actor.owner or actor.name
+    prefs = agora.ctx.store.preferences(owner)
+    if prefs.get("") != "off" and not (can_post(agora, owner) and can_post(agora, actor.name)):
+        return {"": "manual"}
+    return prefs
 
 
 def disabled(agora: Agora, actor: Participant) -> bool:
@@ -42,6 +54,8 @@ def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
     agora.access.require_active(actor)
     if actor.kind != "person" or actor.owner:
         raise AgoraError("forbidden", "Sign in as a person to change preferences.")
+    if mode != "off" and not can_post(agora, actor.name):
+        raise AgoraError("forbidden", "Changing participation requires agora_post.")
     if mode not in ("manual", "notify", "join", "reply", "off", "inherit"):
         raise AgoraError("invalid", "Unknown preference.")
     if project:

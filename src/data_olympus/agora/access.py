@@ -107,7 +107,7 @@ class Access:
 
     def excluded(self, actor: Participant) -> bool:
         return self.ctx.settings.auth_on and (
-            self.instance_blocked(actor.name) or
+            not self.ctx.eligible(actor.name) or self.instance_blocked(actor.name) or
             bool(actor.owner and self.instance_blocked(actor.owner)))
 
     def require_active(self, actor: Participant) -> None:

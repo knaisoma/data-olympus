@@ -12,7 +12,7 @@ from data_olympus.agora.access import project_of
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
-from data_olympus.agora.preferences import SETTINGS, choices
+from data_olympus.agora.preferences import SETTINGS, can_post, choices
 from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
@@ -542,9 +542,18 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         projects = sorted(s for s in scopes if s.startswith("project:"))
         if area and area not in projects:
             raise AgoraError("forbidden", "Project unavailable.")
-        body = preferences(csrf, prefs, projects, area, q.get("saved") == "1")
+        writable = can_post(agora, actor.name)
+        if writable:
+            body = preferences(csrf, prefs, projects, area, q.get("saved") == "1")
+        elif off:
+            body = "<p>Agora is off. Ask for posting access to turn it back on.</p>"
+        else:
+            body = ("<p>You have read-only access. Automatic attendance requires posting "
+                    "access. If you turn Agora off, you need posting access to resume.</p>"
+                    + form(csrf, "preferences", "Turn Agora off", mode="off"))
         if not off and not area:
-            body += roster(agora, actor, csrf)
+            if writable:
+                body += roster(agora, actor, csrf)
             body += (f'<h2>Desktop alerts</h2><button id="alerts" data-user="{e(actor.name)}" '
                      'hidden>Enable alerts</button><p>Optional alerts on this browser while '
                      'Agora is open. Message text stays in Agora.</p>')

@@ -111,10 +111,12 @@ async def test_no_catalog_when_unavailable(tmp_kb, tmp_index_path, tmp_path, set
 @pytest.mark.asyncio
 async def test_catalog_follows_caller_permissions(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
     monkeypatch.setenv("KB_AGORA_IMPLICIT_CAPS", "off")
-    principals = [PRINCIPALS[0], {**PRINCIPALS[2], "capabilities": ["agora_read"]}]
+    principals = [PRINCIPALS[0], {**PRINCIPALS[2], "owner": None, "capabilities": ["agora_read"]},
+                  {**PRINCIPALS[2], "name": "linked", "token": "t-linked",
+                   "capabilities": ["agora_read"]}]
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
     uri = "skill://agora-decisions/SKILL.md"
-    for token in ("t-ac", "t-ana", None):
+    for token in ("t-ac", "t-linked", "t-ana", None):
         _as(monkeypatch, token)
         async with Client(app, extensions=[SkillsClientExtension()]) as client:
             if token == "t-ac":

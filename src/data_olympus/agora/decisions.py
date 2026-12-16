@@ -291,6 +291,11 @@ class DecisionService:
         rec = self.ctx.known(agent)
         self.access.require(rec is not None and rec.owner == actor.name,
                             "only the agent's owner may review its vote")
+        self.access.require_direct_write(actor, thread)
+        voter = self.ctx.participant_for(agent)
+        if voter is None:
+            raise AgoraError("forbidden", "Agent unavailable")
+        self.access.require_direct_write(voter, thread)
         current = {v.voter: v for v in self.ctx.store.list_votes(thread.id)}.get(agent)
         if current is None or current.status != "tentative":
             raise AgoraError("conflict", "there is no tentative vote to review")

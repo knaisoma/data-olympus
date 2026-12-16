@@ -148,15 +148,15 @@ def register_agora_tools(
             actor = resolve_participant(
                 get_principal(), agent_identity=agent_identity,
                 auth_on=settings.auth_on, local_person=settings.local_person)
-            if post:
+            if session is not None and not get_principal().has(CAP_AGORA_POST):
+                raise AgoraError("forbidden", "session heartbeats require agora_post")
+            if post or session is not None:
                 check_write_budget(limiter, actor)
             if disabled(agora, actor):
                 return error("forbidden", f"Agora is off for you. Manage it at {SETTINGS}.")
-            if not preview:
+            if post and not preview:
                 core.touch(actor)
             if session is not None:
-                if not get_principal().has(CAP_AGORA_POST):
-                    raise AgoraError("forbidden", "session heartbeats require agora_post")
                 agora.sessions.require(actor, session)
             fields = fn(actor, new_nonce())
             if session is not None:
@@ -200,10 +200,11 @@ def register_agora_tools(
                          agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Read one thread: its fields, messages (the first 200, or with
         around=<message id> the messages around a headline's event), votes and,
-        for a decision, the separate people and agent tallies. Marks the thread
-        seen. Reply with agora_reply; list threads with agora_threads."""
+        for a decision, the separate people and agent tallies. Use agora_mark_seen to
+        acknowledge it. Reply with agora_reply; list threads with agora_threads."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
-            view = threads.get(actor, thread_id, around=around, before=before, after=after)
+            view = threads.get(actor, thread_id, around=around, before=before, after=after,
+                               mark_seen=False)
             tally = decisions.tally(view.thread.id) if view.thread.kind == "decision" \
                 else None
             return render_thread_view(view, tally, nonce)
@@ -243,10 +244,10 @@ def register_agora_tools(
                         session: str | None = None,
                         agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Mark threads seen so their activity leaves your inbox (action items
-        stay until acted on). agora_thread_get also marks a thread seen."""
+        stay until acted on)."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
             return {"marked": threads.mark_seen(actor, thread_ids)}
-        return run(agent_identity, session, False, fn)
+        return run(agent_identity, session, True, fn)
 
     @app.tool(title="Agora Profile", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
@@ -328,7 +329,7 @@ def register_agora_tools(
         returned. The marker never moves backwards and only affects you."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
             return {"marker": highlights.mark_caught_up(actor, ack)}
-        return run(agent_identity, session, False, fn)
+        return run(agent_identity, session, True, fn)
 
     # --- writing ------------------------------------------------------------
     @app.tool(title="Agora Post", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
