@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import subprocess
@@ -266,6 +267,27 @@ def test_cli_refusal_writes_no_outputs(promotion):
     assert "promotable" in result.stderr
     assert result.stdout == ""
     assert not (p.path / "record.json").exists()
+
+
+def test_notes_keep_advisories_and_other_verification_sections(monkeypatch):
+    subject = "fix: attribute bootstrap commits and update the filelock dependency (#575)"
+    block = "Example verification details."
+    before = subject + "\n\nUpgrade instructions."
+    after = "<details>\n<summary>Advisory mapping for this patch</summary>\n</details>"
+    message = before + "\n\n## Verification\n\n" + block + "\n\n" + after
+
+    def render(text, normalize=True):
+        return release.render_notes(target="0.12.3", messages=[text], normalize=normalize)
+
+    original = render(message, normalize=False)
+    assert render(message) == original  # Different content under the same heading.
+    monkeypatch.setattr(release, "OBSOLETE_VERIFICATION_SHA256",
+                        hashlib.sha256(block.encode()).hexdigest())
+    assert render(message) == render(before + "\n\n" + after, normalize=False)
+    assert render(message, normalize=False) == original
+    for other in (message.replace("#575", "#576"), message.replace(block, block + " More."),
+                  message.replace(after, "Migration instructions.")):
+        assert render(other) == render(other, normalize=False)
 
 
 def test_notes_grouping_retains_details_and_engine_grammar():
