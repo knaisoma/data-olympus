@@ -147,3 +147,25 @@ def test_evaluator_matches_task_four_conditional_form():
         assert evaluate(group, {**context, "github.run_id": 7}) == LOCK
     for context in refused:
         assert evaluate(group, {**context, "github.run_id": 7}) == "rc-publish-noop-7"
+
+
+def test_recovery_normalizes_matching_sha_inputs_only():
+    # Actions compares strings without case. Keep each computed value
+    # untouched so a condition returning the original input is detected.
+    class Input(str):
+        def __eq__(self, other):
+            return self.lower() == str(other).lower()
+
+    name = "recut-release-branch.yml"
+    doc = _workflow(name)
+    valid = {**_ADOPT, "inputs.main_sha": Input("CUT"),
+             "inputs.head_sha": Input(_ADOPT["inputs.head_sha"].upper())}
+    assert evaluate(doc["concurrency"]["group"], valid) == LOCK
+    for job in doc["jobs"].values():
+        for key, canonical in (("MAIN_SHA", "cut"), ("HEAD_SHA", _ADOPT["inputs.head_sha"])):
+            raw = "inputs." + key.lower()
+            expression = job["env"][key]
+            assert str(evaluate(expression, valid)) == canonical
+            assert evaluate(expression, {**valid, raw: "unexpected"}) == "unexpected"
+            ordinary = {**valid, "github.event.inputs.adopt_584": "false"}
+            assert str(evaluate(expression, ordinary)) == str(valid[raw])

@@ -497,3 +497,29 @@ def test_switch_rechecks_frozen_refs_between_jobs(tmp_path, monkeypatch, ref):
     with pytest.raises(recut.RecutError):
         recut.apply_plan(cut.path, str(cut.path), first)
     assert cut.git("rev-parse", recut.RELEASE) == args["expected_head"]
+
+
+@pytest.mark.parametrize("change", ["extra_field", "duplicate_base", "duplicate_anchor",
+                                    "same_duplicate", "executable", "symlink"])
+def test_switch_requires_exact_recovery_record(tmp_path, monkeypatch, change):
+    from scripts import sdlc_recut as recut
+
+    cut, _, args = switch_fixture(tmp_path, monkeypatch)
+    path = "release/ADOPTION.json"
+    original = cut.git("show", f"HEAD:{path}")
+    if change == "executable":
+        cut.git("update-index", "--chmod=+x", path)
+    elif change == "symlink":
+        blob = cut.git("rev-parse", f"HEAD:{path}")
+        cut.git("update-index", "--cacheinfo", "120000", blob, path)
+    else:
+        prefix = {"extra_field": '"issue":584', "duplicate_base": '"base":"0.12.1"',
+                  "duplicate_anchor": '"anchor":"' + "9" * 40 + '"',
+                  "same_duplicate": '"base":"0.12.2"'}[change]
+        cut.write(path, "{" + prefix + "," + original[1:])
+        cut.git("add", path)
+    cut.git("commit", "-q", "--amend", "--no-edit")
+    args["expected_main"] = cut.git("rev-parse", "HEAD")
+    cut.git("update-ref", recut.MAIN, args["expected_main"])
+    with pytest.raises(recut.RecutError, match="unsafe adoption switch"):
+        recut.prepare_plan(**args)

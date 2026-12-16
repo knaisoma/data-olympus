@@ -555,7 +555,11 @@ publication evidence for a failed release.
 
 1. Verify the record is the sole change at the reviewed main commit
    `C`. Confirm the engine returns the ratified, non-publishable cut.
-   Check the shared promotion queue is idle. Pause merges and new PRs.
+   The record must be a regular file with mode `100644` and only two
+   unique fields, `anchor` and `base`. Check the promotion queue is idle.
+   Pause merges, new PRs, head updates, closures and unrelated
+   retargeting through restoration. Compare the full inventory immediately
+   before dispatch and again before and after restoring PR targets.
 2. Save all open PR numbers, bases and head SHAs. Preserve the exact old
    head at `sdlc-preserve/release-new/<full old SHA>`. Verify it remotely,
    temporarily retarget the PRs there and confirm no PR targets

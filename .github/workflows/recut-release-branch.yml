@@ -60,8 +60,12 @@ jobs:
       pull-requests: read
     env:
       RECUT_MODE: ${{ github.event.inputs.adopt_584 == 'true' && 'adopt-584' || 'recut' }}
-      MAIN_SHA: ${{ inputs.main_sha }}
-      HEAD_SHA: ${{ inputs.head_sha }}
+      # Use the canonical SHAs for equivalent mixed-case recovery inputs.
+      MAIN_SHA: ${{ github.event.inputs.adopt_584 == 'true' && inputs.main_sha == github.sha && github.sha || inputs.main_sha }}
+      HEAD_SHA: >-
+        ${{ github.event.inputs.adopt_584 == 'true' &&
+            inputs.head_sha == '771435bff6242380bde3fa3b87f4358990f93fa7' &&
+            '771435bff6242380bde3fa3b87f4358990f93fa7' || inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
       HOTFIX_SHA: ${{ inputs.hotfix_sha }}
       TAG: ${{ inputs.tag }}
@@ -145,8 +149,12 @@ jobs:
       pull-requests: read
     env:
       RECUT_MODE: ${{ github.event.inputs.adopt_584 == 'true' && 'adopt-584' || 'recut' }}
-      MAIN_SHA: ${{ inputs.main_sha }}
-      HEAD_SHA: ${{ inputs.head_sha }}
+      # Use the canonical SHAs for equivalent mixed-case recovery inputs.
+      MAIN_SHA: ${{ github.event.inputs.adopt_584 == 'true' && inputs.main_sha == github.sha && github.sha || inputs.main_sha }}
+      HEAD_SHA: >-
+        ${{ github.event.inputs.adopt_584 == 'true' &&
+            inputs.head_sha == '771435bff6242380bde3fa3b87f4358990f93fa7' &&
+            '771435bff6242380bde3fa3b87f4358990f93fa7' || inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
       HOTFIX_SHA: ${{ inputs.hotfix_sha }}
       TAG: ${{ inputs.tag }}

@@ -229,6 +229,28 @@ def _verified_inventory(refs, preserved):
             and hashlib.sha256(raw.encode()).hexdigest() == _PRESERVED_PRS)
 
 
+def _exact_recovery_record(cwd, cut, anchor):
+    """Match the two-field release record contract before switching branches."""
+    path = "release/ADOPTION.json"
+    entry = _git(cwd, "ls-tree", cut, "--", path)
+    if not re.fullmatch(r"100644 blob [0-9a-f]{40}\trelease/ADOPTION\.json", entry):
+        return False
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate recovery field")
+        return result
+
+    try:
+        # Keep the original text for JSON validation. Stripping whitespace
+        # could mask a character the release renderer would reject.
+        record = json.loads(engine.Git(cwd).run("show", f"{cut}:{path}"), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return False
+    return record == {"anchor": anchor, "base": "0.12.2"}
+
+
 def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
                    evidence, acknowledge, pull_requests, preserved):
     """Switch only the frozen #584 history. This does not establish publication."""
@@ -242,6 +264,7 @@ def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
         or not tag == latest_tag == "v0.12.2"
         or not expected_base == latest_commit == engine._RECOVERY_BASE
         or not _verified_inventory(refs, preserved)
+        or not _exact_recovery_record(cwd, cut, anchor)
         or _git(cwd, "diff", "--name-status", anchor, cut) != "A\trelease/ADOPTION.json"
     ):
         raise RecutError("unsafe adoption switch for #584")
