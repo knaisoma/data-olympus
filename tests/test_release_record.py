@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import subprocess
@@ -268,6 +269,19 @@ def test_cli_refusal_writes_no_outputs(promotion):
     assert not (p.path / "record.json").exists()
 
 
+def test_complete_recovery_output_matches_the_reviewed_notes():
+    history = subprocess.check_output(
+        ["git", "log", "--no-merges", "-z", "--format=%B",
+         "b0d4dcc8c0b3614686f26e1092fec598c5b6d717..c24ec5d4fe5b22e451e86a55be19ffb48ac1b849"],
+        cwd=Path(__file__).resolve().parents[1],
+    ).decode().removesuffix("\0").split("\0")
+    assert len(history) == 4
+    notes = release.render_notes(target="0.12.3", messages=history)
+    assert hashlib.sha256(notes.encode()).hexdigest() == (
+        "45c03a825c2a80ebb22bbf8ccf79589161615046dcdd95001ee95a75639d8f65"
+    )
+
+
 @pytest.mark.parametrize("commit", [
     "bd71ca30e79539e0559bd4ac85e052e587b8c7a2",  # #585
     "064446df4404008c15459189fa7d3def2db2fe6a",  # #586
@@ -297,19 +311,55 @@ def test_recovery_notes_keep_upgrade_and_advisory_details(commit):
         assert "Both local images" in render(message, normalize=False)
         for omitted in ("Both local images", "reviews approved", "GitHub checks", "before stable"):
             assert omitted not in notes
-        for detail in ("Python", "3.15.3", "SQLite", "CVE-2026-119586", "3.54.1-r1",
-                       "3.54.1-r0", "30-day", "14 January 2027", "#584"):
-            assert detail in notes
+        # Bind the user instructions to the approved entries at the original
+        # commit, even after those time-limited exceptions have been retired.
+        original = json.loads(subprocess.check_output(
+            ["git", "show", f"{commit}:release/exceptions.json"],
+            cwd=Path(__file__).resolve().parents[1],
+        ))
+        cve = "CVE-2026-119586"
+        entries = [e for e in original["exceptions"] if e["finding"] == cve]
+        assert len(entries) == 2
+        versions = {}
+        for entry in entries:
+            scope = entry["scope"]
+            platform, = scope["platforms"]
+            versions[platform] = scope["package_version"]
+            assert scope["package"] == "sqlite-libs"
+            assert scope["severities"] == ["High", "Unknown"]
+            assert (entry["approved_on"], entry["expiry"]) == ("2026-12-16", "2027-01-14")
+        assert versions == {"linux/amd64": "3.54.1-r1", "linux/arm64": "3.54.1-r0"}
+        assert "Python 3.15.3 on Alpine 3.24" in notes
+        assert (f"includes the SQLite library and excludes the command-line shell "
+                f"affected by {cve}") in notes
+        assert (
+            "A 30-day scanner exception through 14 January 2027 covers only "
+            f"sqlite-libs {versions['linux/amd64']} on AMD64 and "
+            f"{versions['linux/arm64']} on ARM64. "
+            "It applies only to High or Unknown severity with no available fix. See #584."
+        ) in notes
     else:
         assert "30 open Dependabot alerts" not in notes
         assert "30 filelock alerts" in notes
-        assert "events recorded before" in notes and "existing clones" in notes
+        assert (
+            "Before upgrading, check audit access and use non-sensitive principal names. "
+            "Audit readers can see names on events recorded before the upgrade. "
+            "Git history retains commit attribution in existing clones even after "
+            "credential removal or audit log rotation."
+        ) in notes
         assert "0.12.3-rc.8" not in notes
         assert "at least 4.4.2" in notes and "4.6.1" in notes
         links = r"https://github.com/[^)]+/GHSA-[a-z0-9-]+"
         assert re.findall(links, notes) == re.findall(links, message)
+        hashes = r"`[a-f0-9]{64}`"
+        assert len(re.findall(hashes, message)) == 2
+        assert re.findall(hashes, notes) == re.findall(hashes, message)
         rows = [line.strip() for line in notes.splitlines() if "github.com/advisories/" in line]
         assert len(rows) == 30
+        lines = [line.strip() for line in message.splitlines()]
+        # Compare each complete mapping, including range and first fixed version.
+        assert rows == [" ".join(lines[i - 1:i + 2]) for i, line in enumerate(lines)
+                        if "github.com/advisories/" in line]
         for number, row in enumerate(rows, start=88):
             assert row.startswith(f"| {number} | [GHSA-") and row.count("|") == 5
             assert row.endswith(" |") and row.count("`") == 2
