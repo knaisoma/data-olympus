@@ -12,6 +12,7 @@ promotion proof, including its recheck once the new stable tag exists.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import TYPE_CHECKING
 
@@ -365,6 +366,12 @@ def switch_fixture(tmp_path, monkeypatch):
     base = cut.git("rev-parse", "v0.12.2^{commit}")
     for n in range(1, 10):
         cut.git("tag", "-a", f"0.12.3-rc.{n}", "-m", "candidate", f"{old}~{10-n}")
+    objects = tuple(cut.git("rev-parse", f"0.12.3-rc.{n}") for n in range(1, 10))
+    monkeypatch.setattr(recut, "_PRIOR_TAGS", objects, raising=False)
+    snapshot = [[i, old] for i in range(1, 24)]
+    raw = json.dumps(snapshot, separators=(",", ":")) + "\n"
+    monkeypatch.setattr(recut, "_PRESERVED_PRS", hashlib.sha256(raw.encode()).hexdigest(),
+                        raising=False)
     cut.git("checkout", "-q", "--detach", cut.c)
     cut.git("branch", "-f", "release/new", old)
     backup = f"{recut.PRESERVE}release-new/{old}"
@@ -372,7 +379,7 @@ def switch_fixture(tmp_path, monkeypatch):
     return cut, backup, dict(
         cwd=cut.path, remote=str(cut.path), mode="adopt-584", expected_main=cut.c,
         expected_head=old, expected_base=base, tag="v0.12.2",
-        evidence={"issue": 584, "anchor": cut.anchor}, pull_requests=[],
+        evidence={"issue": 584, "anchor": cut.anchor}, pull_requests=[], preserved=snapshot,
     )
 
 
@@ -396,6 +403,7 @@ def test_switch_preserves_rc10_and_only_creates_the_unpublishable_cut(tmp_path, 
 @pytest.mark.parametrize("change", [
     "ordinary", "prs", "missing_snapshot", "backup", "anchor", "hotfix", "pending",
     "base", "tag", "published", "extra", "rc_annotation", "next_rc", "acknowledgement",
+    "rc9", "hotfix_rc", "missing_backup_pr", "moved_pr", "replaced_pr", "missing_inventory",
 ])
 def test_switch_fails_closed(tmp_path, monkeypatch, change):
     from scripts import sdlc_recut as recut
@@ -432,9 +440,37 @@ def test_switch_fails_closed(tmp_path, monkeypatch, change):
         args["expected_main"] = cut.c
     elif change == "rc_annotation":
         cut.git("tag", "-f", "-a", "0.12.3-rc.10", "-m", "new", args["expected_head"])
+    elif change == "rc9":
+        cut.git("update-ref", "refs/tags/0.12.3-rc.9", "refs/tags/0.12.3-rc.8")
+    elif change == "hotfix_rc":
+        cut.git("tag", "0.12.3-hotfix.rc.1", cut.c)
+    elif change == "missing_backup_pr":
+        args["preserved"].pop()
+    elif change == "moved_pr":
+        args["preserved"][0][1] = cut.c
+    elif change == "replaced_pr":
+        args["preserved"][0][0] = 100
+    elif change == "missing_inventory":
+        del args["preserved"]
     elif change == "next_rc":
         cut.git("tag", "0.12.3-rc.11", cut.c)
     elif change == "acknowledgement":
         args["acknowledge"] = [cut.c]
     with pytest.raises(recut.RecutError):
         recut.prepare_plan(**args)
+
+
+def test_switch_cli_requires_explicit_empty_source_snapshot(tmp_path, monkeypatch):
+    from scripts import sdlc_recut as recut
+
+    cut, _, args = switch_fixture(tmp_path, monkeypatch)
+    command = [
+        "adopt-584", "--repo", str(cut.path), "--remote", args["remote"],
+        "--expected-main", cut.c, "--expected-base", args["expected_base"],
+        "--expected-head", args["expected_head"], "--tag", args["tag"],
+        "--evidence-json", json.dumps(args["evidence"]),
+        "--preserved-json", json.dumps(args["preserved"]),
+    ]
+    assert recut.main([*command, "--pull-requests-json", "[]"]) == 0
+    assert recut.main([*command, "--apply"]) == 1
+    assert cut.git("rev-parse", recut.RELEASE) == args["expected_head"]

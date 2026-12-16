@@ -560,12 +560,18 @@ publication evidence for a failed release.
    head at `sdlc-preserve/release-new/<full old SHA>`. Verify it remotely,
    temporarily retarget the PRs there and confirm no PR targets
    `release/new`. Stop on any mismatch. Keep the backup after the switch.
-3. With the operator's authorization, dispatch `recut-release-branch.yml`
+   Both jobs check the original ten tag objects and the preserved PR
+   inventory. Its SHA-256 covers the compact JSON array of 23
+   `[number, head SHA]` pairs sorted by PR number, followed by one newline.
+   If a head moves, stop and reconcile with the operator.
+3. The operator must dispatch `recut-release-branch.yml` directly
    on main with `adopt_584=true`, `tag=v0.12.2`, `main_sha=C`,
    `base_sha` the peeled stable commit, `head_sha` the RC10 commit,
    `hotfix_sha=absent`, `acknowledge=[]` and `evidence_json` set to
    `{"issue":584,"anchor":"<full anchor SHA>"}`. Both jobs validate the
-   history. Only the release bot can switch the branch under the shared
+   history and require the operator's GitHub account ID on the original
+   dispatch for the current cut and exact RC10. Reruns are refused.
+   Only the release bot can switch the branch under the shared
    lock. The option defaults off and cannot be reused after the switch.
 4. Verify the remote cut and preserved head. Restore the original PR
    bases, check every head and require fresh checks and review. If

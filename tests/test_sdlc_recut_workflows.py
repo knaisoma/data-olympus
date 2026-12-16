@@ -238,8 +238,20 @@ def test_adoption_is_opt_in_and_bound_to_the_dispatch_revision(workflow):
         assert job["env"]["RECUT_MODE"] == "${{ inputs.adopt_584 && 'adopt-584' || 'recut' }}"
         assert any('scripts/sdlc_recut.py "$RECUT_MODE"' in step.get("run", "")
                    for step in job["steps"])
-        for revision in ("stale", "cut"):
-            result = _run(job["steps"][0]["run"], GITHUB_REF="refs/heads/main",
-                          GITHUB_SHA=revision, MAIN_SHA="cut", RECUT_MODE="adopt-584",
-                          SDLC_PIPELINE="enabled", HAS_APP_ID="true", HAS_APP_KEY="true")
-            assert (result.returncode == 0) == (revision == "cut")
+        head = "771435bff6242380bde3fa3b87f4358990f93fa7"
+        valid = dict(GITHUB_REF="refs/heads/main", GITHUB_SHA="cut", MAIN_SHA="cut",
+                     HEAD_SHA=head, RECUT_MODE="adopt-584", GITHUB_ACTOR_ID="26556447",
+                     GITHUB_RUN_ATTEMPT="1", SDLC_PIPELINE="enabled",
+                     HAS_APP_ID="true", HAS_APP_KEY="true")
+        gate = job["steps"][0]["run"]
+        assert _run(gate, **valid).returncode == 0
+        for change in (dict(GITHUB_ACTOR_ID=""), dict(GITHUB_ACTOR_ID="12345"),
+                       dict(GITHUB_RUN_ATTEMPT="2"), dict(GITHUB_SHA="stale"),
+                       dict(HEAD_SHA="a" * 40)):
+            assert _run(gate, **(valid | change)).returncode != 0
+        snapshot = _step(job, "Plan " if "environment" not in job else "Snapshot ")["run"]
+        assert "base=sdlc-preserve/release-new/$HEAD_SHA" in snapshot
+        assert "sort_by(.[0])" in snapshot
+        assert 'error("missing pull request pages")' in snapshot
+        assert any('--preserved-json "$PRESERVED_JSON"' in step.get("run", "")
+                   for step in job["steps"])

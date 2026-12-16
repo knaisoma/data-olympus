@@ -9,6 +9,7 @@ but changes no branch. Pure plan functions consume the verified facts.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -213,8 +214,34 @@ def _replay_check(cwd, onto, steps):
                        "commit-tree", tree, "-p", current, "-m", "chore: validate replay")
 
 
+# Original annotated tag objects in RC order, followed by the version
+# engine's RC10. The PR digest binds the reviewed 23 numbers and head SHAs.
+_PRIOR_TAGS = (
+    "cf1bd0ed61f537abc187b8878d6a0175e5f08dcb",
+    "219561bec48e0f33bcac6577751da3b575417172",
+    "570a5ef4e381cdbb89dda3bd49922e9b8285afa0",
+    "52a5f52c95723797f30361f88ae387b186dc9c69",
+    "c1da6633b896d40f9cfe3033c0d1579488de341a",
+    "c33f456a2ea6a3cbf6727dba1f55e9280d24b666",
+    "1e2a2ca08c65c2ed466cc3c2312f9c900b324962",
+    "401aeb3150fd3974604b09d08a29e78924ea567b",
+    "e50c86f82b7dc2eb854ad79da83509d3c16fdec9",
+)
+_PRESERVED_PRS = "7ae618f554b09075c977a2460675e30ff57149a3fd8bcd591f84220ed2e44ec9"
+
+
+def _verified_inventory(refs, preserved):
+    target = "refs/tags/0.12.3"
+    expected = {f"{target}-rc.{n}": oid for n, oid in
+                enumerate((*_PRIOR_TAGS, engine._RECOVERY_TAG_OBJECT), 1)}
+    actual = {ref: oid for ref, oid in refs.items()
+              if ref.startswith((target + "-", "refs/tags/v0.12.3-"))}
+    raw = json.dumps(preserved, separators=(",", ":")) + "\n"
+    return actual == expected and hashlib.sha256(raw.encode()).hexdigest() == _PRESERVED_PRS
+
+
 def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
-                   evidence, acknowledge, pull_requests):
+                   evidence, acknowledge, pull_requests, preserved):
     """Switch only the frozen #584 history. This does not establish publication."""
     cut, old = refs[MAIN], engine._RECOVERY_HEAD
     backup = f"{PRESERVE}release-new/{old}"
@@ -225,9 +252,7 @@ def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
         or evidence != {"issue": 584, "anchor": anchor}
         or not tag == latest_tag == "v0.12.2"
         or not expected_base == latest_commit == engine._RECOVERY_BASE
-        or refs.get(engine.RECOVERY_TAG) != engine._RECOVERY_TAG_OBJECT
-        or {r for r in refs if r.startswith("refs/tags/0.12.3-rc.")}
-        != {f"refs/tags/0.12.3-rc.{n}" for n in range(1, 11)}
+        or not _verified_inventory(refs, preserved)
         or _git(cwd, "diff", "--name-status", anchor, cut) != "A\trelease/ADOPTION.json"
     ):
         raise RecutError("unsafe adoption switch for #584")
@@ -250,7 +275,7 @@ def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
 
 def prepare_plan(*, cwd, remote, mode, expected_main, expected_head, expected_base,
                  expected_hotfix="absent", tag=None, evidence=None, acknowledge=(),
-                 pull_requests=None):
+                 pull_requests=None, preserved=None):
     """Capture remote state after the caller acquires the promotion lock."""
     validate_acknowledge(acknowledge)
     refs = remote_snapshot(cwd, remote)
@@ -300,7 +325,7 @@ def prepare_plan(*, cwd, remote, mode, expected_main, expected_head, expected_ba
         return _plan_adoption(
             cwd=cwd, refs=refs, expected_base=expected_base, tag=tag, latest_tag=latest_tag,
             latest_commit=latest_commit, evidence=evidence, acknowledge=acknowledge,
-            pull_requests=pull_requests,
+            pull_requests=pull_requests, preserved=preserved,
         )
     if mode == "hotfix":
         if expected_base != latest_commit or m != latest_commit:
@@ -584,7 +609,8 @@ def main(argv=None):
     parser.add_argument("--expected-hotfix", default="absent")
     parser.add_argument("--tag")
     parser.add_argument("--evidence-json", default="null")
-    parser.add_argument("--pull-requests-json", default="[]")
+    parser.add_argument("--pull-requests-json", default="null")
+    parser.add_argument("--preserved-json", default="null")
     parser.add_argument("--acknowledge", default="[]", help="JSON array of exact pending SHAs")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
@@ -594,7 +620,8 @@ def main(argv=None):
                             expected_base=args.expected_base, expected_hotfix=args.expected_hotfix,
                             tag=args.tag, evidence=json.loads(args.evidence_json),
                             acknowledge=json.loads(args.acknowledge),
-                            pull_requests=json.loads(args.pull_requests_json))
+                            pull_requests=json.loads(args.pull_requests_json),
+                            preserved=json.loads(args.preserved_json))
         print(json.dumps(plan, indent=2), flush=True)
         if not plan["ready"]:
             return 2

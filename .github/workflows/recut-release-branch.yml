@@ -68,6 +68,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Only the operator's original dispatch can authorize this exact
+          # cut and RC10. Never inherit authorization on a rerun.
+          if [[ "${RECUT_MODE:-}" == adopt-584 ]]; then
+            if [[ "${GITHUB_ACTOR_ID:-}" != 26556447 || "${GITHUB_RUN_ATTEMPT:-}" != 1 ||
+                  "$HEAD_SHA" != 771435bff6242380bde3fa3b87f4358990f93fa7 ]]; then
+              echo 'blocked: requires a fresh operator dispatch for the preserved head' >&2
+              exit 1
+            fi
+          fi
           if [[ "${RECUT_MODE:-}" == adopt-584 && "$GITHUB_SHA" != "$MAIN_SHA" ]]; then
             echo 'blocked: stale adoption workflow' >&2
             exit 1
@@ -98,16 +107,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          PRESERVED_JSON=null
+          if [[ "$RECUT_MODE" == adopt-584 ]]; then
+            PRESERVED_JSON="$(gh api --method GET --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/pulls" -f "base=sdlc-preserve/release-new/$HEAD_SHA" \
+              -f state=open -f per_page=100 | jq -ce '[.[][] | [.number, .head.sha]] | sort_by(.[0])')"
+          fi
           PULL_REQUESTS_JSON="$(gh api --method GET --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls" -f base=release/new -f state=open \
-            -f per_page=100 | jq -c '[.[][] | {number, url: .html_url,
-            headRefName: .head.ref, headRefOid: .head.sha, baseRefName: .base.ref}]')"
+            -f per_page=100 | jq -ce 'if length > 0 and all(.[]; type == "array") then
+            [.[][] | {number, url: .html_url,
+            headRefName: .head.ref, headRefOid: .head.sha, baseRefName: .base.ref}] else error("missing pull request pages") end')"
           unset GH_TOKEN
           uv run --no-project --python 3.13 python scripts/sdlc_recut.py "$RECUT_MODE" \
             --repo . --remote origin --expected-main "$MAIN_SHA" \
             --expected-head "$HEAD_SHA" --expected-base "$BASE_SHA" \
             --expected-hotfix "$HOTFIX_SHA" --tag "$TAG" \
             --evidence-json "$EVIDENCE_JSON" --acknowledge "$ACKNOWLEDGE" \
+            --preserved-json "$PRESERVED_JSON" \
             --pull-requests-json "$PULL_REQUESTS_JSON"
 
   # The sdlc-bot environment is restricted to main by its deployment branch
@@ -138,6 +155,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Only the operator's original dispatch can authorize this exact
+          # cut and RC10. Never inherit authorization on a rerun.
+          if [[ "${RECUT_MODE:-}" == adopt-584 ]]; then
+            if [[ "${GITHUB_ACTOR_ID:-}" != 26556447 || "${GITHUB_RUN_ATTEMPT:-}" != 1 ||
+                  "$HEAD_SHA" != 771435bff6242380bde3fa3b87f4358990f93fa7 ]]; then
+              echo 'blocked: requires a fresh operator dispatch for the preserved head' >&2
+              exit 1
+            fi
+          fi
           if [[ "${RECUT_MODE:-}" == adopt-584 && "$GITHUB_SHA" != "$MAIN_SHA" ]]; then
             echo 'blocked: stale adoption workflow' >&2
             exit 1
@@ -171,10 +197,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          PRESERVED_JSON=null
+          if [[ "$RECUT_MODE" == adopt-584 ]]; then
+            PRESERVED_JSON="$(gh api --method GET --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/pulls" -f "base=sdlc-preserve/release-new/$HEAD_SHA" \
+              -f state=open -f per_page=100 | jq -ce '[.[][] | [.number, .head.sha]] | sort_by(.[0])')"
+          fi
           PULL_REQUESTS_JSON="$(gh api --method GET --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls" -f base=release/new -f state=open \
-            -f per_page=100 | jq -c '[.[][] | {number, url: .html_url,
-            headRefName: .head.ref, headRefOid: .head.sha, baseRefName: .base.ref}]')"
+            -f per_page=100 | jq -ce 'if length > 0 and all(.[]; type == "array") then
+            [.[][] | {number, url: .html_url,
+            headRefName: .head.ref, headRefOid: .head.sha, baseRefName: .base.ref}] else error("missing pull request pages") end')"
+          printf '%s\n' "$PRESERVED_JSON" > "$RUNNER_TEMP/sdlc-preserved.json"
           printf '%s\n' "$PULL_REQUESTS_JSON" > "$RUNNER_TEMP/sdlc-pull-requests.json"
           uv python find 3.13 > "$RUNNER_TEMP/sdlc-python"
       # Minted last, so no earlier action can read it; revoked by the
@@ -203,6 +237,7 @@ jobs:
             exit 1
           fi
           unset ACTIONS_TOKEN
+          PRESERVED_JSON="$(< "$RUNNER_TEMP/sdlc-preserved.json")"
           PULL_REQUESTS_JSON="$(< "$RUNNER_TEMP/sdlc-pull-requests.json")"
           PYTHON="$(< "$RUNNER_TEMP/sdlc-python")"
           # Authentication is process-scoped; never persist a token in git config.
@@ -219,4 +254,5 @@ jobs:
             --expected-head "$HEAD_SHA" --expected-base "$BASE_SHA" \
             --expected-hotfix "$HOTFIX_SHA" --tag "$TAG" \
             --evidence-json "$EVIDENCE_JSON" --acknowledge "$ACKNOWLEDGE" \
+            --preserved-json "$PRESERVED_JSON" \
             --pull-requests-json "$PULL_REQUESTS_JSON" --apply
