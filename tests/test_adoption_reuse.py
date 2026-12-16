@@ -226,6 +226,7 @@ def recovery_cut(tmp_path, monkeypatch):
     cut.write("release/ADOPTION.json", json.dumps({"anchor": cut.anchor, "base": "0.12.2"}))
     cut.c = cut.commit("chore(release): record adoption cut")
     cut.git("checkout", "-q", "-B", "release/new")
+    monkeypatch.setattr(engine, "_RECOVERY_TAG_OBJECT", cut.git("rev-parse", "0.12.3-rc.10"))
     monkeypatch.setattr(engine, "_RECOVERY_BASE", base)
     monkeypatch.setattr(engine, "_RECOVERY_HEAD", previous)
     monkeypatch.setattr(engine, "_RECOVERY_SQUASH", squash)
@@ -274,3 +275,52 @@ def test_recovery_rejects_an_unrelated_squash(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_RECOVERY_SQUASH", cut.anchor)
     with pytest.raises(VersionError, match="recovery"):
         cut.trusted()
+
+
+@pytest.mark.parametrize("kind", ["lightweight", "annotated", "squash", "overlap"])
+def test_recovery_rejects_changed_history(tmp_path, monkeypatch, kind):
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    tag = "0.12.3-rc.10"
+    previous = cut.git("rev-parse", f"{tag}^{{commit}}")
+    if kind == "squash":
+        cut.git("tag", "unexpected", f"{cut.c}~2")
+    elif kind == "overlap":
+        cut.git("merge", "--no-ff", "-m", "merge: restore old tip", previous)
+    else:
+        flags = ("-a", "-m", "replacement") if kind == "annotated" else ()
+        cut.git("tag", "-f", *flags, tag, previous)
+    with pytest.raises(VersionError, match="recovery"):
+        cut.trusted()
+
+
+def test_recovery_recut_validates_previous_candidate_and_restarts_at_zero(tmp_path, monkeypatch):
+    from scripts import sdlc_recut as recut
+
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    version = cut.trusted()
+    record = promote(cut, version)
+    squash = record["S"]
+    cut.git("tag", "-a", "v0.12.3", "-m", "release: 0.12.3", squash)
+    evidence = {
+        "tag": "v0.12.3", "squash": squash, "H": version["H"], "B": cut.c, "M": cut.c,
+        "branch": "release/new", "digest": record["image_digest"],
+        "publication": {"pypi": True, "ghcr": True, "github": True, "mcp": True},
+        "delivery_verified": True, "unpromoted_heads": [],
+    }
+    def plan_recut():
+        return recut.prepare_plan(
+            cwd=cut.path, remote=str(cut.path), mode="recut",
+            expected_main=squash, expected_head=version["H"],
+            expected_base=cut.c, tag="v0.12.3", evidence=evidence,
+        )
+
+    plan = plan_recut()
+    assert plan["ready"] and plan["new_base"] == squash
+    assert plan["candidate"]["candidate"] == "0.12.4-rc.0"
+    assert not plan["candidate"]["promotable"]
+    old = cut.git("rev-parse", "0.12.3-rc.10^{commit}")
+    cut.git("tag", "-f", "-a", "0.12.3-rc.10", "-m", "changed metadata", old)
+    with pytest.raises(recut.RecutError, match="recovery"):
+        plan_recut()

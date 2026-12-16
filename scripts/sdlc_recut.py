@@ -332,7 +332,8 @@ def _released_candidate(cwd, evidence, refs):
     """Recompute against the tag inventory before this verified promotion.
 
     A temporary bare Git view shares objects but only exposes tags reachable
-    from the recorded pre-promotion main. No candidate files are executed.
+    from the recorded pre-promotion main, plus the immutable candidate tag
+    required to verify the #584 recovery. No candidate files are executed.
     """
     objects = _git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     # System temporary storage (RUNNER_TEMP in Actions), never the checkout.
@@ -341,7 +342,10 @@ def _released_candidate(cwd, evidence, refs):
         Path(tmp, "objects/info/alternates").write_text(objects + "\n")
         git = engine.Git(cwd)
         for ref, sha in refs.items():
-            if ref.startswith("refs/tags/") and git.ancestor(_tag_commit(git, ref), evidence["M"]):
+            if ref.startswith("refs/tags/") and (
+                (evidence["tag"] == "v0.12.3" and ref == engine.RECOVERY_TAG)
+                or git.ancestor(_tag_commit(git, ref), evidence["M"])
+            ):
                 _git(tmp, "update-ref", ref, sha)
         return validate_candidate(cwd=tmp, head=evidence["H"], main=evidence["M"],
                                   branch=evidence["branch"])

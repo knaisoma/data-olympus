@@ -538,6 +538,17 @@ notes; `N` still counts `B..H`. The first commit on `release/new` retires the
 record; the placeholder is already on `main` after a new-model release, so no
 placeholder commit is needed.
 
+### Recovery of 0.12.3 after the image check blocked publication
+
+For [#584](https://github.com/knaisoma/data-olympus/issues/584), follow the
+[one-time counting rule](../../.rules/versioning.md#0123-recovery-584).
+The cut stays at zero. Retire the record with the first corrected image
+change and expect RC11. The previous ten commits count once. Preserve the
+annotated RC10 tag and the previous branch tip. Recut verifies that tag
+even though the squash put its tree on a separate line of history. An
+overlapping history, changed tag or tagged failed squash blocks recovery.
+After stable promotion, the next branch starts at zero as usual.
+
 ### Known open items
 
 The commits on `main` after `v0.11.1` (`git log --oneline v0.11.1..origin/main`
