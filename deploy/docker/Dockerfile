@@ -80,8 +80,12 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
-RUN apk upgrade --no-cache \
-    && apk add --no-cache git openssh-client ca-certificates tini 'sqlite-libs>=3.54.1-r1'
+# #584: the Alpine fix changes shell.c only. Keep the newer package wherever
+# available. Alpine 3.24 has not yet published r1 for aarch64.
+RUN set -eu; sqlite_min=3.54.1-r1; \
+    if [ "$(apk --print-arch)" = aarch64 ]; then sqlite_min=3.54.1-r0; fi; \
+    apk upgrade --no-cache \
+    && apk add --no-cache git openssh-client ca-certificates tini "sqlite-libs>=$sqlite_min"
 
 # The runtime uses the prebuilt environment. Drop the base image's installer
 # and its bootstrap copy, both of which bundle their own dependency versions.
@@ -150,6 +154,13 @@ ENV KB_MAIN_PATH=/example-bundle \
     KB_SSH_KEYSCAN_HOST=${KB_SSH_KEYSCAN_HOST}
 
 EXPOSE 8080
+
+# The time-limited CVE-2026-119586 exception requires a library-only image.
+# Check the complete filesystem after the final COPY, while still root.
+RUN shells="$(find / -xdev -name sqlite3 ! -type d -print)" \
+    && test -z "$shells" \
+    && ! command -v sqlite3 \
+    && ! apk --no-network info -e sqlite
 
 # Run as the non-root nobody uid. Combined with runAsNonRoot:true in k8s this lets
 # the manifest pass the restricted PodSecurity standard.

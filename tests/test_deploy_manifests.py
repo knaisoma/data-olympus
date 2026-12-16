@@ -171,7 +171,13 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     joined = "\n".join(directives)
     assert "apk upgrade --no-cache" in runtime_directives
     packages = "apk add --no-cache git openssh-client ca-certificates tini"
-    assert f"{packages} 'sqlite-libs>=3.54.1-r1'" in runtime_directives
+    assert f'{packages} "sqlite-libs>=$sqlite_min"' in runtime_directives
+    assert 'sqlite_min=3.54.1-r1' in runtime_directives
+    assert 'if [ "$(apk --print-arch)" = aarch64 ]; then sqlite_min=3.54.1-r0; fi' in text
+    guard = "find / -xdev -name sqlite3 ! -type d -print"
+    assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
+    assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
+    assert 'test -z "$shells"' in runtime_directives
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives

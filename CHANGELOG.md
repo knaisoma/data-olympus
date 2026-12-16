@@ -23,7 +23,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-* The container uses Python 3.15.3 and requires Alpine's SQLite library 3.54.1-r1 or later. These updates address CVE-2026-124249 and CVE-2026-119586 (#584).
+* The container uses Python 3.15.3 and checks that the SQLite command-line shell affected by CVE-2026-119586 is absent. The runtime keeps the SQLite library for database access and full-text search (#584).
 
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 

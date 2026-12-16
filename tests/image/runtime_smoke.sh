@@ -48,8 +48,15 @@ esac
 
 run_once python -I -c 'import sys; sys.exit(sys.version_info[:3] < (3, 15, 3))' \
     || fail "Python must include the 3.15.3 security fixes"
-run_once apk --no-network info -e 'sqlite-libs>=3.54.1-r1' >/dev/null \
-    || fail "sqlite-libs must include the 3.54.1-r1 security fixes"
+sqlite_min=3.54.1-r1
+if [ "$(run_once apk --print-arch)" = aarch64 ]; then sqlite_min=3.54.1-r0; fi
+run_once apk --no-network info -e "sqlite-libs>=$sqlite_min" >/dev/null \
+    || fail "sqlite-libs must be at least $sqlite_min"
+run_once sh -ec '! command -v sqlite3 && ! apk --no-network info -e sqlite' \
+    || fail "the SQLite command-line shell is forbidden in this image"
+run_once /app/.venv/bin/python -I -c 'import sqlite3; sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(body)")' \
+    || fail "the SQLite library must support FTS5"
+pass "SQLite library supports FTS5 and the command-line shell is absent"
 pass "Python and SQLite meet the runtime security minimums"
 
 venv_version=$(run_once /app/.venv/bin/python -c \
