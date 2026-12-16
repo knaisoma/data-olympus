@@ -9,6 +9,7 @@ but changes no branch. Pure plan functions consume the verified facts.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -213,9 +214,80 @@ def _replay_check(cwd, onto, steps):
                        "commit-tree", tree, "-p", current, "-m", "chore: validate replay")
 
 
+# Both jobs check the same reviewed inventory from the trusted dispatch
+# revision. It covers every tag object (including past releases) and all
+# preservation refs including the required RC10 backup. See the #584 runbook.
+_FROZEN_REFS = "c48b76ce375f3c92f48453248cb42b6c62b42d7949147f38e31c21fbb92a7823"
+_PRESERVED_PRS = "7ae618f554b09075c977a2460675e30ff57149a3fd8bcd591f84220ed2e44ec9"
+
+
+def _verified_inventory(refs, preserved):
+    frozen = "".join(f"{refs[ref]}\t{ref}\n" for ref in sorted(refs)
+                     if ref.startswith(("refs/tags/", PRESERVE)))
+    raw = json.dumps(preserved, separators=(",", ":")) + "\n"
+    return (hashlib.sha256(frozen.encode()).hexdigest() == _FROZEN_REFS
+            and hashlib.sha256(raw.encode()).hexdigest() == _PRESERVED_PRS)
+
+
+def _exact_recovery_record(cwd, cut, anchor):
+    """Match the two-field release record contract before switching branches."""
+    path = "release/ADOPTION.json"
+    entry = _git(cwd, "ls-tree", cut, "--", path)
+    if not re.fullmatch(r"100644 blob [0-9a-f]{40}\trelease/ADOPTION\.json", entry):
+        return False
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate recovery field")
+        return result
+
+    try:
+        # Keep the original text for JSON validation. Stripping whitespace
+        # could mask a character the release renderer would reject.
+        record = json.loads(engine.Git(cwd).run("show", f"{cut}:{path}"), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return False
+    return record == {"anchor": anchor, "base": "0.12.2"}
+
+
+def _plan_adoption(*, cwd, refs, expected_base, tag, latest_tag, latest_commit,
+                   evidence, acknowledge, pull_requests, preserved):
+    """Switch only the frozen #584 history. This does not establish publication."""
+    cut, old = refs[MAIN], engine._RECOVERY_HEAD
+    backup = f"{PRESERVE}release-new/{old}"
+    anchor = _git(cwd, "rev-parse", f"{cut}^")
+    if (
+        refs.get(RELEASE) != old or refs.get(backup) != old or HOTFIX in refs
+        or pull_requests != [] or acknowledge
+        or evidence != {"issue": 584, "anchor": anchor}
+        or not tag == latest_tag == "v0.12.2"
+        or not expected_base == latest_commit == engine._RECOVERY_BASE
+        or not _verified_inventory(refs, preserved)
+        or not _exact_recovery_record(cwd, cut, anchor)
+        or _git(cwd, "diff", "--name-status", anchor, cut) != "A\trelease/ADOPTION.json"
+    ):
+        raise RecutError("unsafe adoption switch for #584")
+    candidate = validate_candidate(cwd=cwd, head=cut, main=cut, branch="release/new")
+    if (
+        candidate.get("adoption") != "ratified" or candidate.get("adoption_retired")
+        or candidate["candidate"] != "0.12.3-rc.0" or candidate["promotable"]
+    ):
+        raise RecutError("expected ratified, non-publishable #584 cut")
+    # At zero the version engine deliberately adds no carry. Verify the same
+    # immutable history here before permitting any branch operation.
+    try:
+        engine._recovery_count(engine.Git(cwd), cut, cut)
+    except engine.VersionError as error:
+        raise RecutError(str(error)) from error
+    plan = plan_recut(refs=refs, new_base=cut, pending=[], acknowledge=[],
+                      pull_requests=[], after_hotfix=False)
+    return {**plan, "mode": "adopt-584", "candidate": candidate}
+
+
 def prepare_plan(*, cwd, remote, mode, expected_main, expected_head, expected_base,
                  expected_hotfix="absent", tag=None, evidence=None, acknowledge=(),
-                 pull_requests=None):
+                 pull_requests=None, preserved=None):
     """Capture remote state after the caller acquires the promotion lock."""
     validate_acknowledge(acknowledge)
     refs = remote_snapshot(cwd, remote)
@@ -225,8 +297,8 @@ def prepare_plan(*, cwd, remote, mode, expected_main, expected_head, expected_ba
         if refs.get(ref) != wanted:
             raise RecutError(f"stale run: {ref} moved after dispatch or lock")
     _sha(expected_base)
-    if mode not in ("recut", "hotfix"):
-        raise RecutError("mode must be recut or hotfix")
+    if mode not in ("recut", "hotfix", "adopt-584"):
+        raise RecutError("mode must be recut, hotfix or adopt-584")
     if MAIN not in refs:
         raise RecutError("main is missing")
     # Tags are never forced: changed local tags fail closed. Heads stay in a
@@ -260,7 +332,13 @@ def prepare_plan(*, cwd, remote, mode, expected_main, expected_head, expected_ba
     for entry in off_line:
         if entry >= latest or not git.ancestor(entry[2], m):
             raise RecutError(f"unreconciled stable tag {entry[1]}: not on main's first-parent line")
-    _require_release_tag(cwd, refs, latest_tag, latest_commit, strict=mode == "recut")
+    _require_release_tag(cwd, refs, latest_tag, latest_commit, strict=mode != "hotfix")
+    if mode == "adopt-584":
+        return _plan_adoption(
+            cwd=cwd, refs=refs, expected_base=expected_base, tag=tag, latest_tag=latest_tag,
+            latest_commit=latest_commit, evidence=evidence, acknowledge=acknowledge,
+            pull_requests=pull_requests, preserved=preserved,
+        )
     if mode == "hotfix":
         if expected_base != latest_commit or m != latest_commit:
             raise RecutError("hotfix base must be current stable main; adoption cannot cut hotfix")
@@ -332,7 +410,8 @@ def _released_candidate(cwd, evidence, refs):
     """Recompute against the tag inventory before this verified promotion.
 
     A temporary bare Git view shares objects but only exposes tags reachable
-    from the recorded pre-promotion main. No candidate files are executed.
+    from the recorded pre-promotion main, plus the immutable candidate tag
+    required to verify the #584 recovery. No candidate files are executed.
     """
     objects = _git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     # System temporary storage (RUNNER_TEMP in Actions), never the checkout.
@@ -341,7 +420,10 @@ def _released_candidate(cwd, evidence, refs):
         Path(tmp, "objects/info/alternates").write_text(objects + "\n")
         git = engine.Git(cwd)
         for ref, sha in refs.items():
-            if ref.startswith("refs/tags/") and git.ancestor(_tag_commit(git, ref), evidence["M"]):
+            if ref.startswith("refs/tags/") and (
+                (evidence["tag"] == "v0.12.3" and ref == engine.RECOVERY_TAG)
+                or git.ancestor(_tag_commit(git, ref), evidence["M"])
+            ):
                 _git(tmp, "update-ref", ref, sha)
         return validate_candidate(cwd=tmp, head=evidence["H"], main=evidence["M"],
                                   branch=evidence["branch"])
@@ -531,7 +613,7 @@ def apply_plan(cwd, remote, plan, run=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("recut", "hotfix"))
+    parser.add_argument("mode", choices=("recut", "hotfix", "adopt-584"))
     parser.add_argument("--repo", default=".")
     parser.add_argument("--remote", required=True)
     for field in ("main", "head", "base"):
@@ -539,7 +621,8 @@ def main(argv=None):
     parser.add_argument("--expected-hotfix", default="absent")
     parser.add_argument("--tag")
     parser.add_argument("--evidence-json", default="null")
-    parser.add_argument("--pull-requests-json", default="[]")
+    parser.add_argument("--pull-requests-json", default="null")
+    parser.add_argument("--preserved-json", default="null")
     parser.add_argument("--acknowledge", default="[]", help="JSON array of exact pending SHAs")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
@@ -549,7 +632,8 @@ def main(argv=None):
                             expected_base=args.expected_base, expected_hotfix=args.expected_hotfix,
                             tag=args.tag, evidence=json.loads(args.evidence_json),
                             acknowledge=json.loads(args.acknowledge),
-                            pull_requests=json.loads(args.pull_requests_json))
+                            pull_requests=json.loads(args.pull_requests_json),
+                            preserved=json.loads(args.preserved_json))
         print(json.dumps(plan, indent=2), flush=True)
         if not plan["ready"]:
             return 2
