@@ -331,9 +331,32 @@
       "scope": {
         "artifact": "ghcr.io/knaisoma/data-olympus",
         "package": "sqlite-libs",
-        "package_version": "3.53.4-r0",
+        "package_version": "3.54.1-r1",
         "platforms": [
-          "linux/amd64",
+          "linux/amd64"
+        ],
+        "severities": [
+          "High",
+          "Unknown"
+        ]
+      },
+      "owner": "Antonio J. del Águila (ajdelaguila)",
+      "remediation_constraint": "Grype 0.119.0 reported no fix version for this library on 2026-12-16. The installed Alpine revision already includes the shell patch.",
+      "justification": "CVE-2026-119586 affects .recover in the sqlite3 command-line shell. The runtime contains only the shared library. See the operator decision and verification in #584.",
+      "mitigation": "Reject the sqlite package and sqlite3 executable at build time. Confirm shell absence and SQLite FTS5 support on the resulting runtime image. Keep the unprivileged runtime.",
+      "residual_risk": "The vulnerable command is unavailable. Recheck shell absence and scanner results before promotion. A different package version, a Critical rating or an available fix requires fresh action.",
+      "approved_by": "ajdelaguila",
+      "approved_on": "2026-12-16",
+      "expiry": "2027-01-14",
+      "review_date": "2026-12-17"
+    },
+    {
+      "finding": "CVE-2026-119586",
+      "scope": {
+        "artifact": "ghcr.io/knaisoma/data-olympus",
+        "package": "sqlite-libs",
+        "package_version": "3.54.1-r0",
+        "platforms": [
           "linux/arm64"
         ],
         "severities": [
@@ -342,14 +365,14 @@
         ]
       },
       "owner": "Antonio J. del Águila (ajdelaguila)",
-      "remediation_constraint": "No fix is adoptable: grype 0.119.0 reports fix state unknown for sqlite-libs 3.53.4-r0 on Alpine 3.24 stable; no upstream fix exists (the advisory covers 3.54.1 and earlier). Covered by the operator's standing rule of 2026-11-21: a High or Unknown finding with no fix on any adoptable line gets a 30 day exception, never a Critical one.",
-      "justification": "Not reachable: the flaw is in the sqlite3 command-line shell's .recover command. The image installs only the library (sqlite-libs), not the shell.",
-      "mitigation": "Runtime hardening of the shipped image and its reference deployment: the server runs as uid 65534 with privilege escalation disabled, all capabilities dropped, a read-only root filesystem and the RuntimeDefault seccomp profile, and it is not exposed on the public internet.",
-      "residual_risk": "Low: the vulnerable code path is not exercised by data-olympus; the exception lapses after 30 days and is renewed only while no adoptable fix exists.",
+      "remediation_constraint": "Grype 0.119.0 reported no fix version for this library on 2026-12-16. Alpine 3.24 did not offer the patched revision for aarch64 at verification. Keep upgrading from that branch and review again when it ships.",
+      "justification": "CVE-2026-119586 affects .recover in the sqlite3 command-line shell. The runtime contains only the shared library. See the operator decision and verification in #584.",
+      "mitigation": "Reject the sqlite package and sqlite3 executable at build time. Confirm shell absence and SQLite FTS5 support on the resulting runtime image. Keep the unprivileged runtime.",
+      "residual_risk": "The vulnerable command is unavailable. Recheck shell absence and scanner results before promotion. A different package version, a Critical rating or an available fix requires fresh action.",
       "approved_by": "ajdelaguila",
-      "approved_on": "2026-11-21",
-      "expiry": "2026-12-21",
-      "review_date": "2026-12-05"
+      "approved_on": "2026-12-16",
+      "expiry": "2027-01-14",
+      "review_date": "2026-12-17"
     }
   ]
 }

@@ -191,14 +191,71 @@ def strip_obsolete_verification(message: str) -> str:
     return before + boundary + after
 
 
+# Only these four immutable messages belong to the #584 recovery. A similar
+# heading or paragraph in any other commit may contain upgrade instructions.
+RECOVERY_IMAGE_SHA256 = "99066a5b54d2b811329eefb6c008122b50f25ff8dfd8ea92ebb1ab57c986a03a"
+RECOVERY_RELEASE_SHA256 = "27dce7a547235ceee5527d77b3d47911f65eea7665788d32357ea9b4d0b9d310"
+
+
+def recovery_message(message: str) -> str:
+    """Keep user-facing changes and upgrade guidance from the recovery."""
+    digest = hashlib.sha256(message.encode()).hexdigest()
+    subject = message.partition("\n")[0]
+    if digest == "ad827d7d24ad2c3acb5e384282b271cccef6669da1c813d2f7225a05441093d8":  # #585
+        return subject + "\n\nThe first ten RCs keep their original numbers and files (#584)."
+    if digest == "ec34f7620080367030830f9342e5c73622235861269f2fee9226322390f35772":  # #586
+        return subject + "\n\nThese notes include all changes since 0.12.2 (#584)."
+    if digest == RECOVERY_IMAGE_SHA256:
+        return subject + (
+            "\n\nThe container uses Python 3.15.3 on Alpine 3.24. It includes the SQLite "
+            "library and excludes the command-line shell affected by CVE-2026-119586."
+            "\n\nA 30-day scanner exception through 14 January 2027 covers only "
+            "sqlite-libs 3.54.1-r1 on AMD64 and 3.54.1-r0 on ARM64. It applies only "
+            "to High or Unknown severity with no available fix. See #584."
+        )
+    if digest != RECOVERY_RELEASE_SHA256:
+        return message
+
+    # The earlier squash embeds a complete set of notes. Keep the guidance,
+    # package hashes and advisory mapping, omitting superseded process reports.
+    message = message.replace("# Release 0.12.3\n\n", "", 1)
+    message = message.replace(
+        "  The serving guide explains which principal names audit readers can see.\n"
+        "  Generated release notes keep the filelock advisory table and upgrade\n"
+        "  guidance from #575 and omit an obsolete verification section.",
+        "  Before upgrading, check audit access and use non-sensitive principal names. "
+        "Audit readers can see names on events recorded before the upgrade. "
+        "Git history retains commit attribution in existing clones even after "
+        "credential removal or audit log rotation.",
+    )
+    message = re.sub(r"  The ARM64 and AMD64 images of 0\.12\.3-rc\.8 .*?\n\n",
+                     "", message, count=1, flags=re.DOTALL)
+    message = re.sub(r"  Carried over unchanged after v0\.12\.2: [^\n]*\n\n", "", message)
+    message = message.replace(
+        "  The 30 open Dependabot alerts below require the fix to reach the default\n"
+        "  branch before GitHub can close them. The updated versions also cover",
+        "  The default branch update resolved the 30 filelock alerts below. "
+        "The updated versions also cover",
+    )
+    message = message.replace(
+        "Both downloaded filelock artifacts match the lock and PyPI. The wheel",
+        "For filelock 4.6.1 the wheel",
+    )
+    # GitHub wrapped each advisory over three lines in the squash body.
+    return re.sub(r"(?m)^(  \| [0-9]+ \|)\n  (\[GHSA-[^\n]+)\n  (\| [^\n]+ \|)$",
+                  r"\1 \2 \3", message)
+
+
 def render_notes(*, target: str, messages: list[str], normalize: bool = True) -> str:
     """Pure deterministic notes, retaining commit bodies and migration details.
 
-    Normalization removes marker lines and one obsolete verification report.
+    Normalization removes automation markers and corrects the #584 recovery notes.
     ``normalize=False`` renders the commit bodies as they are, which is what a comparison with notes
     published before the normalizer existed needs (the 0.11.4 notes carry four markers).
     """
     sections: dict[int, list[str]] = {3: [], 2: [], 1: [], 0: []}
+    if normalize and target == "0.12.3":
+        messages = [recovery_message(message) for message in messages]
     for message in map(strip_automation_markers, messages) if normalize else messages:
         impact = _impact(message)
         if normalize:
