@@ -173,11 +173,15 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     packages = "apk add --no-cache git openssh-client ca-certificates tini"
     assert f'{packages} "sqlite-libs>=$sqlite_min"' in runtime_directives
     assert 'sqlite_min=3.54.1-r1' in runtime_directives
-    assert 'if [ "$(apk --print-arch)" = aarch64 ]; then sqlite_min=3.54.1-r0; fi' in text
+    assert 'arch="$(apk --print-arch)"' in text
+    assert 'if [ "$arch" = aarch64 ]; then sqlite_min=3.54.1-r0; fi' in text
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
     assert 'test -z "$shells"' in runtime_directives
+    assert "&& sh /check-sqlite.sh" in runtime_directives
+    smoke = (DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh").read_text()
+    assert "run_once sh /check-sqlite.sh" in smoke
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives
@@ -195,6 +199,27 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
         if stripped.startswith("#") or not stripped:
             continue
         assert "gosu" not in stripped, f"gosu referenced in directive: {line}"
+
+
+@pytest.mark.parametrize(("inventory", "code", "allowed"), [
+    ("git\nsqlite-libs", 0, True),
+    ("sqlite-libs\nsqlite", 0, False),
+    ("", 0, False),
+    ("sqlite-libs", 2, False),
+    ("sqlite-libs", 127, False),
+])
+def test_sqlite_inventory_fails_closed(
+    tmp_path: Path, inventory: str, code: int, allowed: bool,
+) -> None:
+    apk = tmp_path / "apk"
+    apk.write_text(
+        f'#!/bin/sh\n[ "$*" = "--no-network info" ] || exit 1\necho "{inventory}"\nexit {code}\n'
+    )
+    apk.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/sh", str(DOCKER_DIR / "check-sqlite.sh")], env={"PATH": str(tmp_path)},
+    )
+    assert (result.returncode == 0) is allowed
 
 
 def test_entrypoint_has_no_gosu_or_chown() -> None:

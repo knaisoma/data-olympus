@@ -82,8 +82,8 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # pinned by digest; only packages from the Alpine repository move forward.
 # #584: the Alpine fix changes shell.c only. Keep the newer package wherever
 # available. Alpine 3.24 has not yet published r1 for aarch64.
-RUN set -eu; sqlite_min=3.54.1-r1; \
-    if [ "$(apk --print-arch)" = aarch64 ]; then sqlite_min=3.54.1-r0; fi; \
+RUN set -eu; arch="$(apk --print-arch)"; sqlite_min=3.54.1-r1; \
+    if [ "$arch" = aarch64 ]; then sqlite_min=3.54.1-r0; fi; \
     apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini "sqlite-libs>=$sqlite_min"
 
@@ -157,10 +157,10 @@ EXPOSE 8080
 
 # The time-limited CVE-2026-119586 exception requires a library-only image.
 # Check the complete filesystem after the final COPY, while still root.
+COPY deploy/docker/check-sqlite.sh /check-sqlite.sh
 RUN shells="$(find / -xdev -name sqlite3 ! -type d -print)" \
     && test -z "$shells" \
-    && ! command -v sqlite3 \
-    && ! apk --no-network info -e sqlite
+    && sh /check-sqlite.sh
 
 # Run as the non-root nobody uid. Combined with runAsNonRoot:true in k8s this lets
 # the manifest pass the restricted PodSecurity standard.
