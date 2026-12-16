@@ -52,6 +52,15 @@ venv_version=$(run_once /app/.venv/bin/python -c \
     || fail "application venv runs Python '$venv_version', expected $expected_python"
 pass "application venv runs Python $venv_version"
 
+for interpreter in /usr/local/bin/python /app/.venv/bin/python; do
+    run_once "$interpreter" -I -c '
+import importlib.util
+import sys
+sys.exit(any(importlib.util.find_spec(name) for name in ("pip", "ensurepip")))
+' || fail "$interpreter still includes pip or its bundled installer"
+    pass "$interpreter omits pip and ensurepip"
+done
+
 uid=$(run_once id -u 2>&1 | tr -d '\r' || true)
 [ "$uid" = "65534" ] || fail "container runs as uid '$uid', expected 65534"
 pass "container runs as uid 65534"
