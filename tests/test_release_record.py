@@ -268,6 +268,53 @@ def test_cli_refusal_writes_no_outputs(promotion):
     assert not (p.path / "record.json").exists()
 
 
+@pytest.mark.parametrize("commit", [
+    "bd71ca30e79539e0559bd4ac85e052e587b8c7a2",  # #585
+    "064446df4404008c15459189fa7d3def2db2fe6a",  # #586
+    "c24ec5d4fe5b22e451e86a55be19ffb48ac1b849",  # #587
+    "1efbbe9f90f37be4abf0ea00139dc035f19a2e6c",  # #580
+])
+def test_recovery_notes_keep_upgrade_and_advisory_details(commit):
+    message = subprocess.check_output(
+        ["git", "log", "-1", "-z", "--format=%B", commit],
+        cwd=Path(__file__).resolve().parents[1],
+    ).decode().removesuffix("\0")
+
+    def render(text, target="0.12.3", normalize=True):
+        return release.render_notes(target=target, messages=[text], normalize=normalize)
+
+    notes = render(message)
+    assert message.splitlines()[0] in notes
+    assert render(message, target="0.12.4") == render(message, target="0.12.4", normalize=False)
+    changed = message + "\nAdditional migration guidance."
+    assert render(changed) == render(changed, normalize=False)
+    assert not re.search(r"\b[0-9a-f]{40}\b", notes)
+    if commit.startswith("bd71ca3"):
+        assert "original numbers and files (#584)" in notes
+    elif commit.startswith("064446d"):
+        assert "all changes since 0.12.2 (#584)" in notes
+    elif "#587" in message.splitlines()[0]:
+        assert "Both local images" in render(message, normalize=False)
+        for omitted in ("Both local images", "reviews approved", "GitHub checks", "before stable"):
+            assert omitted not in notes
+        for detail in ("Python", "3.15.3", "SQLite", "CVE-2026-119586", "3.54.1-r1",
+                       "3.54.1-r0", "30-day", "14 January 2027", "#584"):
+            assert detail in notes
+    else:
+        assert "30 open Dependabot alerts" not in notes
+        assert "30 filelock alerts" in notes
+        assert "events recorded before" in notes and "existing clones" in notes
+        assert "0.12.3-rc.8" not in notes
+        assert "at least 4.4.2" in notes and "4.6.1" in notes
+        links = r"https://github.com/[^)]+/GHSA-[a-z0-9-]+"
+        assert re.findall(links, notes) == re.findall(links, message)
+        rows = [line.strip() for line in notes.splitlines() if "github.com/advisories/" in line]
+        assert len(rows) == 30
+        for number, row in enumerate(rows, start=88):
+            assert row.startswith(f"| {number} | [GHSA-") and row.count("|") == 5
+            assert row.endswith(" |") and row.count("`") == 2
+
+
 def test_notes_omit_only_the_original_verification_report():
     # Use the actual message, without duplicating the omitted content in the test.
     commit = "f63ac5e434a82f841a996f6d64520a0e7e9a2cc9"
