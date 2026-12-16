@@ -6,6 +6,8 @@ import hashlib
 import os
 import subprocess
 
+import pytest
+
 from data_olympus.index import Index
 from data_olympus.write_gate import (
     _blob_sha,
@@ -368,3 +370,59 @@ def test_cas_unknown_base_commit_rejected(tmp_path) -> None:
                   base_commit="0" * 40, base_blob_sha=None, target_file_hash=None)
     assert not r.ok
     assert "unknown" in r.reason.lower()
+
+
+# --- #305: whole-file CAS, whitespace edit versus real change -----------------
+
+_CAS_BASE = b"---\nid: A\nstatus: active\n---\nBody line one.\n"
+
+_CAS_EDITS = {
+    "unchanged": (_CAS_BASE, True),
+    "whitespace": (_CAS_BASE.replace(b"one.\n", b"one.   \n"), False),
+    "frontmatter_reflow": (
+        _CAS_BASE.replace(b"status: active", b'status:   "active"'), False),
+    "real_change": (
+        _CAS_BASE.replace(b"status: active", b"status: superseded"), False),
+    "unrelated_section": (_CAS_BASE + b"\n## Other section\nUnrelated edit.\n", False),
+}
+
+
+def _cas_repo(tmp_path):
+    """A repo whose HEAD holds _CAS_BASE; returns (path, base commit sha)."""
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    subprocess.run(["git", "init", "--initial-branch=main", str(wt)],
+                   check=True, env=_env(), capture_output=True)
+    (wt / "f.md").write_bytes(_CAS_BASE)
+    subprocess.run(["git", "add", "-A"], cwd=str(wt), check=True, env=_env())
+    subprocess.run(["git", "commit", "-m", "v1"], cwd=str(wt), check=True,
+                   env=_env(), capture_output=True)
+    sha = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"],
+                                  text=True).strip()
+    return wt, sha
+
+
+def _check(tmp_path, edit: str, marker: str):
+    """Author reads _CAS_BASE, the file then changes, author writes with ONE marker."""
+    wt, sha = _cas_repo(tmp_path)
+    (wt / "f.md").write_bytes(_CAS_EDITS[edit][0])
+    kwargs: dict = {"base_commit": None, "base_blob_sha": None,
+                    "target_file_hash": None}
+    if marker == "blob":
+        kwargs["base_blob_sha"] = _blob_sha(_CAS_BASE)
+    elif marker == "hash":
+        kwargs["target_file_hash"] = hashlib.sha256(_CAS_BASE).hexdigest()
+    else:
+        kwargs["base_commit"] = sha
+    return check_cas(worktree_path=str(wt), target_path="f.md", **kwargs)
+
+
+@pytest.mark.parametrize("marker", ["blob", "hash", "commit"])
+@pytest.mark.parametrize("edit", list(_CAS_EDITS))
+def test_cas_whole_file_compare_per_marker(tmp_path, edit: str, marker: str) -> None:
+    """Each marker alone accepts an unchanged file and rejects every change,
+    whitespace-only or real, as stale (the whole-file, byte-exact unit)."""
+    result = _check(tmp_path, edit, marker)
+    assert result.ok is _CAS_EDITS[edit][1]
+    if not result.ok:
+        assert "mismatch" in result.reason
