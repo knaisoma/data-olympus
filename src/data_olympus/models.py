@@ -737,6 +737,14 @@ class AuditEvent(BaseModel):
     # timing only.
     trigger: str | None = None
     coverage: list[str] | None = None
+    # Consult receipt (issue #579): the rule ids the consult returned, in the
+    # order returned (an empty list when the intent is not a governed
+    # decision), and the knowledge-base commit the server was serving at the
+    # time of the consult. Both are None on a row written before the receipt
+    # was recorded, so a pre-change event reads without error and reports no
+    # recorded rule ids.
+    rule_ids: list[str] | None = None
+    kb_commit: str | None = None
     # Capture provenance (issue #141), on committed and pending_confirmation
     # propose_memory events only. Identifiers, hashes and enums. Typed loosely
     # so a damaged log line cannot fail a whole audit query.

@@ -162,6 +162,18 @@ def kb_consult_fn(
         trigger=trigger, signals=coverage,
     )
     if audit_log is not None:
+        # Issue #579: the commit this consult was served from, read from the
+        # index's own provenance (the same health() snapshot kb_health
+        # reports). Duck-typed like maintenance_state above so minimal test
+        # doubles without health() keep working; an unreadable commit is
+        # recorded as the empty string rather than failing the consult.
+        kb_commit = ""
+        health_fn = getattr(idx, "health", None)
+        if callable(health_fn):
+            try:
+                kb_commit = str(health_fn().get("source_commit", ""))
+            except Exception:
+                kb_commit = ""
         audit_log.append({
             "ts": now, "event_type": "consult", "status": "recorded",
             "agent_identity": agent_identity, "source_session": source_session,
@@ -170,6 +182,13 @@ def kb_consult_fn(
             # Issue #309: what this consult covered, so `kb enforce report`
             # can judge a commit by the same coverage rule as the live gate.
             "coverage": coverage,
+            # Issue #579: the consult receipt. The returned rule ids in the
+            # order returned (empty for a non-governed intent) and the
+            # knowledge-base commit served, so "which revision of this
+            # decision did that task read" stays answerable after the
+            # ledger entry is replaced or expired.
+            "rule_ids": rule_ids,
+            "kb_commit": kb_commit,
         })
     pending_actions = pending_actions_for(getattr(idx, "maintenance_state", None))
     # Governed-lane feedback loop (issue #112): when THIS session has demoted

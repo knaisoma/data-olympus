@@ -112,8 +112,15 @@ guidance.
 **Audit.** Every `consult` audit event records the consult's coverage set in a
 `coverage` field (an empty list when it covers nothing) next to its `trigger`;
 `reason` still holds the classifier signals of the intent. `kb enforce report`
-reads this field to judge commits by the same rule as the gate (see "Detection
-floor" below).
+reads `coverage` to judge commits by the same rule as the gate (see "Detection
+floor" below). Each event also carries the consult receipt (issue #579):
+`rule_ids`, the document ids the consult returned in the order returned (an
+empty list when the intent is not a governed decision), and `kb_commit`, the
+knowledge-base commit the server was serving at the time of the consult, so
+"which revision of this decision did that task read" stays answerable after
+the consultation ledger entry is replaced or expired. A row written before
+the receipt was recorded has neither field and reads back with no recorded
+rule ids.
 
 **Not a security boundary.** An agent can name every keyword in one intent and
 cover everything. The gate makes consulting the governing rules the path of

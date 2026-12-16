@@ -15,6 +15,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
+* Each `consult` audit event now carries a consult receipt: `rule_ids` (the document ids the consult returned, in the order returned; empty for a non-governed intent) and `kb_commit` (the knowledge-base commit served at consult time). `kb_audit` and `GET /api/v1/audit` return both unchanged; a row written before this change reads back with no recorded rule ids. This makes "which revision of a decision did that task read" answerable from the audit log after the consultation ledger entry is replaced or expires (#579).
 
 ### Changed
 
