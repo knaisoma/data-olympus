@@ -1,7 +1,7 @@
 """Agora decision requests (design 6.4, kind 3).
 
-A decision request is always closed by a person: its originator, or the owner
-of the agent that originated it. Votes are advisory. An agent's vote carries a
+A person closes each request. An explicit approver takes precedence over
+the default requester or agent owner. Votes are advisory. An agent's vote carries a
 rationale and a self-asserted confidence; below the threshold, or when the
 agent asks for a person, it stays tentative until its owner reviews it. The
 confidence is not a control, only a signal. Tallies keep people and agents
@@ -86,8 +86,9 @@ class DecisionService:
         return [o["id"] for o in thread.payload.get("options") or []]
 
     def decider(self, thread: Thread) -> str | None:
-        """The person who closes ``thread``: its originator if a person, else
-        the originating agent's owner. None for an ownerless agent."""
+        """Only an explicitly assigned person may close a directed approval."""
+        if thread.payload.get("close_policy") == "approver":
+            return thread.payload.get("approver")
         rec = self.ctx.known(thread.originator)
         if rec is None:
             return None
@@ -337,8 +338,7 @@ class DecisionService:
                           required=self.highlights is not None)
         thread = self._load(actor, thread_id)
         self.access.require(actor.kind == "person" and actor.name == self.decider(thread),
-                            "only the person who opened the decision, or the owner of "
-                            "the agent that did, may decide it")
+                            "Only the designated person may decide this request.")
         if thread.state not in OPEN_STATES:
             raise AgoraError("conflict", f"the decision is {thread.state}")
         if option_id not in self._option_ids(thread):
@@ -385,7 +385,8 @@ class DecisionService:
             if person is not None and self.decider(t) == person:
                 counted = any(v.status in COUNTED for v in votes)
                 if t.state == "unresolved_advisory" or (
-                        t.state == "open" and (counted or t.payload.get("recommendation"))):
+                        t.state == "open" and (t.waiting_for or counted
+                                               or t.payload.get("recommendation"))):
                     out.append((t, "decision_to_decide", person))
             if person is not None:
                 for v in votes:
@@ -399,7 +400,7 @@ class DecisionService:
                 voted = {v.voter for v in votes}
                 for name in actor_names:
                     rec = self.ctx.known(name)
-                    if name in voted or name == t.originator or rec is None:
+                    if name in voted or name in (t.originator, t.waiting_for) or rec is None:
                         continue
                     if rec.kind == "agent" and not t.payload.get("agent_votes"):
                         continue

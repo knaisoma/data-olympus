@@ -577,6 +577,18 @@
                   "default": null,
                   "description": "Whether agents may vote; unset uses the instance setting KB_AGORA_AGENT_VOTES."
                 },
+                "approver": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Only this person may decide. Use audience participant:<same name> and provide options."
+                },
                 "context": {
                   "default": "",
                   "type": "string"
@@ -972,6 +984,10 @@
           "default": "",
           "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
           "type": "string"
+        },
+        "answer": {
+          "default": false,
+          "type": "boolean"
         },
         "body": {
           "type": "string"

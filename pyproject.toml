@@ -31,6 +31,8 @@ dependencies = [
     # `data-olympus verify` calls the server over HTTP with httpx. mcp 1.x
     # installed it as a side effect; mcp 2 moved to httpx2, so it is declared.
     "httpx>=0.27",
+    # Verify browser ID tokens against the configured issuer's public keys.
+    "joserfc>=1.8,<2",
     "pydantic>=2.9",
     # The secret-scanning gate (issue #71) runs operator-supplied
     # KB_SECRET_SCAN_EXTRA_PATTERNS through the `regex` engine because it

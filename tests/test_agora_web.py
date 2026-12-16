@@ -205,7 +205,7 @@ async def test_local_requires_loopback_peer(tmp_kb, tmp_index_path, tmp_path):
 async def test_expiry_duplicate_fields_and_read_only_principal(
     tmp_kb, tmp_index_path, tmp_path, monkeypatch,
 ):
-    from data_olympus.agora import web
+    from data_olympus.ui import sessions
 
     monkeypatch.setenv("KB_AGORA_IMPLICIT_CAPS", "off")
     principals = [{**PRINCIPALS[0], "capabilities": ["agora_read"]}]
@@ -219,7 +219,7 @@ async def test_expiry_duplicate_fields_and_read_only_principal(
         content = f"action=logout&csrf={token}&csrf={token}"
         assert (await c.post(UI, content=content, headers=headers)).status_code == 403
         assert (await c.post(UI, data={"csrf": token, "body": "a" * 65537})).status_code == 413
-        monkeypatch.setattr(web, "monotonic", lambda: float("inf"))
+        monkeypatch.setattr(sessions, "monotonic", lambda: float("inf"))
         assert (await c.post(UI, data=data)).status_code == 403
         assert "Sign in" in (await c.get(UI)).text
 

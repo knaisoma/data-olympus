@@ -89,3 +89,9 @@ main > a + small { margin: 20px 0 6px }
   .settings aside { grid-column: 1 }
   .settings section { max-height: 165px; overflow: auto }
 }
+.roster { display: grid; gap: 12px; padding: 18px }
+.roster form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap }
+.roster label { flex: 1 1 220px; min-width: 0 }
+#requests { scroll-margin-top: 20px }
+#requests [data-request] + [data-request] { border-top: 1px solid var(--line) }
+#inbox { white-space: nowrap; font-weight: 600 }

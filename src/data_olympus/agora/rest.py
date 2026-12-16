@@ -85,9 +85,13 @@ def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> b
     # Page selection may precede a revocation. Check again on every send.
     if disabled(agora, actor) or not agora.events.visible(actor, event):
         return None
+    # Scope-wide membership changes can signal a refresh to other readers.
+    # Only identify the parties in addressed or private notices and readable threads.
+    sender = (agora.ctx.source(event.actor) if thread or event.private
+              or actor.name in event.addressed or actor.name == event.actor else None)
     payload = envelope(seq=event.seq, type=event.type, scope=event.scope,
                        thread_id=event.thread_id, kind=thread.kind if thread else None,
-                       title=title)
+                       title=title, source=thread.source if thread else sender, sender=sender)
     return f"id: {event.seq}\ndata: {json.dumps(payload)}\n\n".encode()
 
 

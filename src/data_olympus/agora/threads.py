@@ -20,6 +20,7 @@ from data_olympus.agora.service import (
     THREAD_KINDS,
     short_text,
 )
+from data_olympus.principals import CAP_AGORA_POST, CAP_AGORA_READ
 
 if TYPE_CHECKING:
     import builtins
@@ -113,6 +114,7 @@ class DecisionInput:
     voting: bool = True
     agent_votes: bool | None = None
     timeout_sec: int | None = None
+    approver: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +139,7 @@ class InboxItem:
     # Who wrote the title (the thread's originator; the sender of a contact
     # request; whoever sent an invite), so it can be quoted with an author.
     author: str | None = None
+    source: dict[str, str | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +332,20 @@ class ThreadService:
             if self.decisions is None or decision is None:
                 raise AgoraError("invalid", "a decision request needs its question")
             payload, timeout_at = self.decisions.build_payload(actor, decision, now)
+            if decision.approver is not None:
+                target = self.ctx.participant_for(audience_value)
+                principal = self.ctx.principal_lookup(audience_value)
+                available = not self.ctx.settings.auth_on or (
+                    principal and principal.has(CAP_AGORA_READ) and principal.has(CAP_AGORA_POST))
+                if (audience_type != "participant" or audience_value != decision.approver
+                        or not target or target.kind != "person" or not available
+                        or self.ctx.store.preferences(audience_value).get("") == "off"
+                        or not self.access.can_read_scope(target, record)):
+                    raise AgoraError("invalid", "Address the decision to an available person.")
+                if not decision.options:
+                    raise AgoraError("invalid", "Provide options for the approver.")
+                payload.update(approver=decision.approver, close_policy="approver")
+        payload["_source"] = actor.source
         thread = Thread(
             id=new_id("th"), scope=record.id, audience_type=audience_type,
             audience_value=audience_value, kind=kind,  # type: ignore[arg-type]
@@ -383,7 +400,8 @@ class ThreadService:
         }
 
     def reply(self, actor: Participant, thread_id: str, body: str,
-              refs: Sequence[str] = (), *, session: str | None = None) -> Message:
+              refs: Sequence[str] = (), *, session: str | None = None,
+              answer: bool = False) -> Message:
         if session is not None:
             self.handovers.sessions.require(actor, session)
         text = self._body(body, required=True)
@@ -394,6 +412,19 @@ class ThreadService:
         self.access.require_direct_write(actor, thread)
         msg = Message(new_id("msg"), thread.id, actor.name, actor.via, text, clean_refs,
                       self.ctx.clock(), session)
+        if answer:
+            self.access.require(thread.kind == "question" and actor.kind == "person"
+                                and thread.audience_type == "participant"
+                                and actor.name == thread.audience_value,
+                                "Only the addressed person can submit this answer.")
+            if thread.state != "open":
+                raise AgoraError("conflict", "This question is no longer open.")
+            after = replace(thread, state="answered", updated_at=msg.created_at)
+            self._commit(actor, thread, after,
+                         message=msg, action="answered", headline=f"Answered by {actor.name}")
+            self.ctx.record("thread.answer", actor, thread=thread.id, message=msg.id,
+                            **body_fields(text))
+            return msg
         # The state is checked again inside the write, so a reply racing a
         # close or a withdrawal is refused rather than stored after it.
         if not self.ctx.store.add_message(msg, refuse_states=("closed", "withdrawn"),
@@ -629,7 +660,7 @@ class ThreadService:
             updated = t.updated_at if at is None else at
             return InboxItem(reason, t.id, t.kind, t.scope, t.title, t.state, updated,
                              updated > seen.get(t.id, 0.0), for_participant or name,
-                             author=t.originator)
+                             author=t.originator, source=t.source or self.ctx.source(t.originator))
 
         action_ids: set[str] = set()
         for t in visible:
@@ -675,11 +706,12 @@ class ThreadService:
             out.append(InboxItem("contact_request", None, None, None,
                                  f"contact request from {c.sender}", c.state,
                                  c.updated_at, True, name, subject=c.sender,
-                                 author=c.sender))
+                                 author=c.sender, source=self.ctx.source(c.sender)))
         for m in store.list_memberships(participant=name):
             if m.state == "invited":
                 out.append(InboxItem("membership_invite", None, None, m.project,
                                      f"invitation to {m.project}", m.state,
                                      m.updated_at, True, name, subject=m.project,
-                                     author=m.invited_by))
+                                     author=m.invited_by,
+                                     source=self.ctx.source(m.invited_by or "")))
         return out, truncated

@@ -57,6 +57,10 @@ The server includes all browser assets. If you use a reverse proxy, route
 both `/ui/` and `/agora/` to that server on the same origin. Preserve the
 original host and HTTPS scheme and allow streaming on `/agora/events`.
 
+For organization sign-in, see [OpenID Connect configuration](web-sign-in.md).
+Enabling OIDC disables browser token login by default. Configure a separate
+identity for each tester and each linked agent.
+
 ## Core configuration reference
 
 A few server-wide settings, beyond the feature-specific env vars documented in

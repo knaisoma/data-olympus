@@ -115,7 +115,21 @@ class AgoraService:
     def profile_get(self, actor: Participant, name: str) -> dict[str, Any]:
         rec = self._known_or_404(name)
         profile = self.ctx.store.get_profile(name) or Profile(name)
-        return profile.to_agent_card(rec, self._autonomy_visible_to(actor, name))
+        card = profile.to_agent_card(rec, self._autonomy_visible_to(actor, name))
+        if rec.owner and (label := self.ctx.store.agent_label(rec.owner, name)):
+            card["x-agora"]["display_name"] = label
+        return card
+
+    def rename(self, actor: Participant, agent: str, label: str) -> None:
+        record = self.ctx.known(agent)
+        self.access.require(actor.kind == "person" and record is not None
+                            and record.kind == "agent" and record.owner == actor.name,
+                            "Only the owner can name this agent.")
+        name = short_text(label.strip(), field="display name", max_chars=48)
+        if name and not name.isprintable():
+            raise AgoraError("invalid", "Use a single line of printable characters.")
+        self.ctx.store.set_agent_label(actor.name, agent, name)
+        self.ctx.record("profile.rename", actor, target=agent)
 
     def profile_set(
         self, actor: Participant, *, target: str | None = None,

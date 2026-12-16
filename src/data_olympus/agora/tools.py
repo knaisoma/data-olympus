@@ -78,6 +78,8 @@ class RecommendationParam(BaseModel):
 
 class DecisionParam(BaseModel):
     question: str
+    approver: str | None = Field(default=None, description="Only this person may decide. "
+                                "Use audience participant:<same name> and provide options.")
     context: str = ""
     options: list[OptionParam] = Field(default_factory=list, max_length=10)
     recommendation: RecommendationParam | None = None
@@ -316,7 +318,7 @@ def register_agora_tools(
                 since_ts=since_ts, scope=scope, topics=topics or (),
                 actions=actions or (), pinned_only=pinned_only, group_by=group_by,
                 limit=limit)
-            return render_catch_up(cu, nonce)
+            return render_catch_up(cu, nonce, agora.ctx)
         return run(agent_identity, session, False, fn)
 
     @app.tool(title="Agora Caught Up", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
@@ -370,7 +372,7 @@ def register_agora_tools(
                     RecommendationInput(decision.recommendation.option_index,
                                         decision.recommendation.rationale),
                     voting=decision.voting, agent_votes=decision.agent_votes,
-                    timeout_sec=decision.timeout_sec),
+                    timeout_sec=decision.timeout_sec, approver=decision.approver),
                 handover=None if handover is None else HandoverInput(
                     handover.summary, handover.done, handover.left, handover.verify,
                     handover.repo, handover.branch),
@@ -381,14 +383,16 @@ def register_agora_tools(
     @app.tool(title="Agora Reply", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_reply(thread_id: ThreadId, body: str, refs: list[str] | None = None,
+                    answer: bool = False,
                     session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Add a message to a thread you can read. Use refs for verified ticket links.
-        A plain reply makes no headline. To close or answer use agora_thread_state.
+        A plain reply makes no headline. Only the addressed person can set answer=true
+        to resolve a direct question with this reply. Managers can use agora_thread_state.
         For handovers use agora_handover_respond. For decisions use agora_vote
         or agora_decide."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
-            msg = threads.reply(actor, thread_id, body, refs or (), session=session)
+            msg = threads.reply(actor, thread_id, body, refs or (), session=session, answer=answer)
             thread = threads.ctx.store.get_thread(msg.thread_id)
             return {"message": render_message(msg, thread.scope if thread else "-", nonce)}
         return run(agent_identity, session, True, fn)
@@ -495,8 +499,8 @@ def register_agora_tools(
                      session: str | None = None,
                      agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Close a decision request with the chosen option, a rationale and a
-        one-line outcome that becomes its headline. Only the person who opened
-        it, or the owner of the agent that did, may decide; also allowed after a
+        one-line outcome that becomes its headline. Only the assigned approver
+        (by default the requester or its owner) may decide, also after a
         timeout. Deciding never writes to the KB."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             return {"thread": render_thread(decisions.decide(
@@ -623,7 +627,7 @@ def register_agora_tools(
         write. Agents cannot pin. Remove a pin with agora_unpin."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             return {"highlight": render_highlight(
-                highlights.pin(actor, message_id=message_id, headline=headline), nonce)}
+                highlights.pin(actor, message_id=message_id, headline=headline), nonce, agora.ctx)}
         return run(agent_identity, session, True, fn)
 
     @app.tool(title="Agora Unpin", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)

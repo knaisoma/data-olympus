@@ -94,6 +94,8 @@ class Config:
     audit_max_bytes: int = 0
     auth_token: str = ""
     auth_principals: list[dict[str, Any]] = field(default_factory=list)
+    oidc: str = field(default="", repr=False)
+    oidc_client_secret: str = field(default="", repr=False)
     # KB_AUTH_REQUIRED: refuse to start unless a usable principal is configured.
     auth_required: bool = False
     consult_ttl_sec: int = 300
@@ -875,6 +877,8 @@ def load_config() -> Config:
         audit_max_bytes=audit_max_bytes,
         auth_token=auth_token,
         auth_principals=auth_principals,
+        oidc=os.getenv("KB_OIDC", ""),
+        oidc_client_secret=os.getenv("OIDC_CLIENT_SECRET", "") if os.getenv("KB_OIDC") else "",
         auth_required=auth_required,
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,

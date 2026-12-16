@@ -152,3 +152,7 @@ class AgoraContext:
             if rec is not None and rec.kind == "agent" and rec.owner == person:
                 out.append(name)
         return sorted(out)
+
+    def source(self, name: str) -> dict[str, str | None] | None:
+        actor = self.participant_for(name)
+        return actor.source if actor else None

@@ -126,6 +126,10 @@ CREATE TABLE IF NOT EXISTS seen (
     participant TEXT NOT NULL, thread_id TEXT NOT NULL, ts REAL NOT NULL,
     PRIMARY KEY (participant, thread_id)
 );
+CREATE TABLE IF NOT EXISTS agent_labels (
+    owner TEXT NOT NULL, agent TEXT NOT NULL, label TEXT NOT NULL,
+    PRIMARY KEY (owner, agent)
+);
 CREATE TABLE IF NOT EXISTS preferences (
     person TEXT NOT NULL, project TEXT NOT NULL, mode TEXT NOT NULL,
     PRIMARY KEY (person, project)
@@ -908,6 +912,20 @@ class SQLiteAgoraStore:
                                (participant, scope))
             if cur.rowcount:
                 self._insert_event(conn, event, scope=scope, created_at=now)
+
+    def agent_label(self, owner: str, agent: str) -> str:
+        with self._read() as conn:
+            row = conn.execute("SELECT label FROM agent_labels WHERE owner=? AND agent=?",
+                               (owner, agent)).fetchone()
+            return row["label"] if row else ""
+
+    def set_agent_label(self, owner: str, agent: str, label: str) -> None:
+        with self._write() as conn:
+            if label:
+                conn.execute("INSERT OR REPLACE INTO agent_labels VALUES (?, ?, ?)",
+                             (owner, agent, label))
+            else:
+                conn.execute("DELETE FROM agent_labels WHERE owner=? AND agent=?", (owner, agent))
 
     def preferences(self, person: str) -> dict[str, str]:
         with self._read() as conn:

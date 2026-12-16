@@ -2,9 +2,6 @@
 from __future__ import annotations
 
 import secrets
-from collections import OrderedDict
-from dataclasses import dataclass
-from time import monotonic
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlencode
 
@@ -20,6 +17,7 @@ from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_READ, CAP_R
 from data_olympus.rate_limit import SlidingWindowLimiter
 from data_olympus.rest_api import _offload
 from data_olympus.ui import HEADERS
+from data_olympus.ui.sessions import ChallengeLimit, Session, Sessions
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -30,60 +28,10 @@ if TYPE_CHECKING:
 
     from data_olympus.agora.bundle import Agora
     from data_olympus.index import Index
-    from data_olympus.principals import Principal, PrincipalRegistry
+    from data_olympus.principals import PrincipalRegistry
     from data_olympus.ui import Shell
 
 ROOT = views.SECTION.root
-TTL = 8 * 3600
-
-
-@dataclass(frozen=True)
-class Session:
-    principal: Principal | None
-    csrf: str
-    expires: float
-    challenge_peer: str
-
-
-class Sessions:
-    """Process-local. Anonymous login challenges cannot displace signed-in sessions."""
-
-    def __init__(self, secure: bool):
-        self.secure = secure
-        self.key = "__Host-agora" if secure else "agora-local"
-        self.active: OrderedDict[str, Session] = OrderedDict()
-        self.pending: OrderedDict[str, Session] = OrderedDict()
-
-    def get(self, sid: str) -> Session | None:
-        session = self.active.get(sid) or self.pending.get(sid)
-        if session and session.expires > monotonic():
-            return session
-        self.discard(sid)
-        return None
-
-    def discard(self, sid: str) -> None:
-        self.active.pop(sid, None)
-        self.pending.pop(sid, None)
-
-    def issue(self, response: Response, principal: Principal | None, peer: str = "") -> Session:
-        sid = secrets.token_urlsafe(32)
-        ttl = TTL if principal else 600
-        now = monotonic()
-        if principal is None:
-            while self.pending and next(iter(self.pending.values())).expires <= now:
-                self.pending.popitem(last=False)
-            if (len(self.pending) >= 2048
-                    or sum(s.challenge_peer == peer for s in self.pending.values()) >= 64):
-                raise AgoraError("rate_limited", "Too many sign-in requests. Try again later.")
-        session = Session(principal, secrets.token_urlsafe(32), now + ttl,
-                          peer if principal is None else "")
-        bucket = self.active if principal else self.pending
-        if len(bucket) >= 2048:
-            bucket.popitem(last=False)
-        bucket[sid] = session
-        response.set_cookie(self.key, sid, max_age=ttl, httponly=True, secure=self.secure,
-                            samesite="strict", path="/" if self.secure else ROOT)
-        return session
 
 
 async def _form(request: Request, session: Session | None, limit: int) -> dict[str, str]:
@@ -130,6 +78,8 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
                      expected_version=int(data["version"])), ROOT)
     if action == "mark_seen":
         return action, {"thread_ids": [tid]}, ROOT
+    if action == "answer":
+        return "reply", {"thread_id": tid, "body": data["body"], "answer": True}, target
     fields = {"vote": ("option_id", "rationale"), "reply": ("body",),
               "decide": ("option_id", "rationale", "outcome"), "vote_review": ("agent",)}
     args = {"thread_id": tid, **{k: data[k] for k in fields[action]}}
@@ -140,12 +90,21 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
 
 def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                  operations: dict[str, Callable[..., dict[str, Any]]], idx: Index,
-                 connections: Counter[str], max_body_bytes: int, shell: Shell) -> None:
+                 connections: Counter[str], max_body_bytes: int, shell: Shell,
+                 oidc_config: str = "", client_secret: str = "") -> None:
     from data_olympus.server import _current_principal
 
     shell.sections.append(views.SECTION)
     auth = registry.auth_configured
-    sessions = Sessions(auth)
+    sessions = Sessions(auth, ROOT)
+    allow_token = True
+    if oidc_config:
+        from data_olympus.ui import oidc
+
+        config = oidc.settings(oidc_config, registry, client_secret)
+        allow_token = config.token_login
+        provider = oidc.Provider(config, client_secret, registry)
+        oidc.register(app, provider, sessions, ROOT, SETTINGS)
     attempts = SlidingWindowLimiter(max_per_hour=30)
     limit = min(65536, max_body_bytes) if max_body_bytes > 0 else 65536
 
@@ -179,7 +138,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             return redirect
         principal = session.principal
         if not principal:
-            if data.get("action") != "login" or not auth:
+            if data.get("action") != "login" or not auth or not allow_token:
                 raise AgoraError("forbidden")
             addr = request.client.host if request.client else "unknown"
             if not attempts.allow(remote_addr=addr, agent_identity="login"):
@@ -193,6 +152,13 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 redirect = RedirectResponse(SETTINGS, status_code=303, headers=HEADERS)
             sessions.issue(redirect, principal)
             return redirect
+        if data.get("action") == "rename":
+            actor = participant(agora, principal, "")
+            if (not principal.has(AGORA_TOOL_CAPABILITY["agora_profile_set"])
+                    or await _offload(disabled, agora, actor) or "label" not in data):
+                raise AgoraError("forbidden")
+            await _offload(agora.core.rename, actor, data.get("agent", ""), data["label"])
+            return RedirectResponse(SETTINGS + "&renamed=1", status_code=303, headers=HEADERS)
         if data.get("action") == "preferences":
             actor = participant(agora, principal, "")
             project = data.get("project", "")
@@ -234,16 +200,37 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 actor = participant(agora, session.principal, "")
                 page = await _offload(views.render, agora, actor, session.csrf,
                                       dict(request.query_params), auth,
-                                      idx if session.principal.has(CAP_READ) else None, shell)
+                                      idx if session.principal.has(CAP_READ) else None, shell,
+                                      session.display_name)
             else:
-                page = views.login(session.csrf, request.query_params.get("view") == "preferences")
+                page = views.login(session.csrf, request.query_params.get("view") == "preferences",
+                                   bool(oidc_config), allow_token)
             response = HTMLResponse(page, headers=HEADERS)
             if "set-cookie" in pending.headers:
                 response.headers["set-cookie"] = pending.headers["set-cookie"]
             return response
+        except ChallengeLimit:
+            return HTMLResponse(views.problem("Too many sign-in requests. Try again later."),
+                                status_code=429, headers=HEADERS)
         except AgoraError as exc:
             return HTMLResponse(views.problem(exc.message), HTTP_ERRORS.get(exc.code, 400),
                                 headers=HEADERS)
+
+    @app.custom_route(ROOT + "notifications", methods=["GET"])
+    async def notifications(request: Request) -> Response:
+        session = sessions.get(request.cookies.get(sessions.key, ""))
+        if (not trusted_transport(request) or not session or not session.principal
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            return Response(status_code=403, headers=HEADERS)
+        actor = participant(agora, session.principal, "")
+        try:
+            if await _offload(disabled, agora, actor):
+                raise AgoraError("forbidden")
+            content = await _offload(views.notifications, agora, actor, session.csrf,
+                                     request.query_params.get("scope", ""))
+            return HTMLResponse(content, headers=HEADERS)
+        except AgoraError:
+            return Response(status_code=403, headers=HEADERS)
 
     @app.custom_route(ROOT + "events", methods=["GET"])
     async def browser_events(request: Request) -> Response:

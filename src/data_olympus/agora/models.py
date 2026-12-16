@@ -41,6 +41,11 @@ class Participant:
         return self.kind == "agent" and self.owner is None
 
     @property
+    def source(self) -> dict[str, str | None]:
+        return {"agent": self.name if self.kind == "agent" else None,
+                "person": self.name if self.kind == "person" else self.owner}
+
+    @property
     def accountable(self) -> str:
         """The person answerable for this participant (itself if a person or
         an autonomous agent)."""
@@ -145,6 +150,21 @@ class Thread:
     holding_session: str | None = None
     renewed_at: float | None = None
     stalled: bool = False
+
+    @property
+    def source(self) -> dict[str, str | None] | None:
+        # Snapshot ownership when the request opens. Old rows have no snapshot.
+        return self.payload.get("_source")
+
+    @property
+    def waiting_for(self) -> str | None:
+        if self.state != "open":
+            return None
+        if self.kind == "question" and self.audience_type == "participant":
+            return self.audience_value
+        if self.kind == "decision":
+            return self.payload.get("approver")
+        return None
 
 
 @dataclass(frozen=True, slots=True)

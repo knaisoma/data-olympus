@@ -14,6 +14,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* Data Olympus supports [OpenID Connect sign-in](docs/web-sign-in.md) with configurable audiences, claims and account mappings. Enabling it disables browser token sign-in by default. Agora adds a live personal inbox, optional desktop alerts while open, directed answers and approvals, and owner-managed agent names. Requests show their originating agent and person (#492).
+
 * Agora now labels YouTrack links alongside GitHub, Jira and GitLab references. Its agent guidance directs questions to the team's usual channels and keeps tracked work in the existing issue tracker (#492).
 
 * Data Olympus now serves [Agora agent skills](docs/agora-clients.md#agent-skills) for coordination, handovers and decisions. Clients can discover them through the beta MCP Skills extension or read the same files as MCP resources. Installation now requires FastMCP 4.2.4 or later in the 4.x series, matching the existing lockfile (#492).

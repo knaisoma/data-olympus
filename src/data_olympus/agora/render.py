@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from data_olympus.agora.safety import UNTRUSTED_NOTICE, quote_untrusted
 
 if TYPE_CHECKING:
+    from data_olympus.agora.context import AgoraContext
     from data_olympus.agora.decisions import Tally
     from data_olympus.agora.highlights import CatchUp
     from data_olympus.agora.lifecycle import HandoverStatus
@@ -121,6 +122,7 @@ def _payload(thread: Thread, nonce: str) -> dict[str, Any]:
             "voting": bool(p.get("voting")),
             "agent_votes": bool(p.get("agent_votes")),
             "close_policy": p.get("close_policy", "originator"),
+            "approver": p.get("approver"),
             "decided": None if not decided else {
                 "option_id": decided["option_id"], "by": decided["by"],
                 "at": decided["at"],
@@ -135,6 +137,7 @@ def render_thread(thread: Thread, nonce: str) -> dict[str, Any]:
     return {
         "id": thread.id, "scope": thread.scope, "audience": _audience(thread),
         "kind": thread.kind, "state": thread.state, "originator": thread.originator,
+        "source": thread.source, "waiting_for": thread.waiting_for,
         "title": _q(thread.title, author=thread.originator, scope=thread.scope,
                     nonce=nonce),
         "topics": list(thread.topics),
@@ -189,12 +192,16 @@ def render_inbox(items: list[InboxItem], nonce: str) -> list[dict[str, Any]]:
                     nonce=nonce),
         "state": i.state, "updated_at": i.updated_at, "unseen": i.unseen,
         "for_participant": i.for_participant, "subject": i.subject,
+        "source": i.source,
     } for i in items]
 
 
 def render_card(card: dict[str, Any], record: ParticipantRecord,
                 nonce: str) -> dict[str, Any]:
     extra = dict(card.get("x-agora") or {})
+    if "display_name" in extra:
+        extra["display_name"] = _q(extra["display_name"], author=record.name,
+                                   scope="-", nonce=nonce)
     for key in ("tool", "availability"):
         extra[key] = _q(extra.get(key), author=record.name, scope="-", nonce=nonce)
     return {
@@ -206,21 +213,24 @@ def render_card(card: dict[str, Any], record: ParticipantRecord,
     }
 
 
-def render_highlight(h: Highlight, nonce: str) -> dict[str, Any]:
+def render_highlight(h: Highlight, nonce: str, ctx: AgoraContext | None = None) -> dict[str, Any]:
+    thread = ctx.store.get_thread(h.thread_id) if ctx and h.thread_id else None
+    sender = ctx.source(h.actor) if ctx else None
     return {"id": h.id, "seq": h.seq, "scope": h.scope, "thread_id": h.thread_id,
+            "source": thread.source if thread else sender, "sender": sender,
             "message_id": h.message_id, "action": h.action, "actor": h.actor,
             "headline": _q(h.headline, author=h.actor, scope=h.scope, nonce=nonce),
             "topics": list(h.topics), "weight": h.weight, "pinned_by": h.pinned_by,
             "created_at": h.created_at}
 
 
-def render_catch_up(c: CatchUp, nonce: str) -> dict[str, Any]:
+def render_catch_up(c: CatchUp, nonce: str, ctx: AgoraContext | None = None) -> dict[str, Any]:
     return {
         "after_seq": c.after_seq, "last_seq": c.last_seq, "complete": c.complete,
         "ack": c.ack, "total": c.total, "topics": dict(c.topics),
         "needs_you": render_inbox(c.needs_you, nonce),
         "needs_you_truncated": c.needs_you_truncated,
-        "groups": [{"key": g.key, "items": [render_highlight(h, nonce) for h in g.items]}
+        "groups": [{"key": g.key, "items": [render_highlight(h, nonce, ctx) for h in g.items]}
                    for g in c.groups],
     }
 

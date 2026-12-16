@@ -1,13 +1,113 @@
 // Agora 1.0. Keep draft replies intact when activity arrives.
+const inbox = document.getElementById("inbox");
+const alerts = document.getElementById("alerts");
+const alertKey = "olympus.alerts." + (alerts || inbox)?.dataset.user;
+
+function alertsEnabled() {
+  try {
+    return window.Notification && Notification.permission === "granted" &&
+      localStorage.getItem(alertKey) === "yes";
+  } catch {
+    return false;
+  }
+}
+
+if (alerts && window.Notification && window.isSecureContext) {
+  alerts.hidden = false;
+  const showSetting = () => {
+    alerts.textContent = alertsEnabled() ? "Disable alerts" : "Enable alerts";
+    if (Notification.permission === "denied") {
+      alerts.textContent = "Alerts blocked in browser settings";
+      alerts.disabled = true;
+    }
+  };
+  showSetting();
+  alerts.onclick = async () => {
+    try {
+      if (alertsEnabled()) localStorage.removeItem(alertKey);
+      else if (await Notification.requestPermission() === "granted") {
+        localStorage.setItem(alertKey, "yes");
+      }
+      showSetting();
+    } catch {
+      alerts.textContent = "Alerts unavailable in this browser";
+    }
+  };
+}
+
+let seen;
+let updating = false;
+let pending = false;
+let retry;
+const title = document.title;
+
+async function updateInbox() {
+  if (!inbox) return;
+  if (updating) {
+    pending = true;
+    return;
+  }
+  updating = true;
+  clearTimeout(retry);
+  try {
+    const current = document.getElementById("requests");
+    const scope = current?.dataset.scope || "";
+    const response = await fetch("/agora/notifications?scope=" + encodeURIComponent(scope),
+                                 {cache: "no-store", redirect: "error"});
+    if (response.status === 403) {
+      statusLabel.textContent = "Sign in again";
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    const panel = page.getElementById("requests");
+    if (!panel || panel.dataset.session !== inbox.dataset.session) {
+      statusLabel.textContent = "Session changed";
+      return;
+    }
+    const keys = [...panel.querySelectorAll("[data-request]")].map(el => el.dataset.request);
+    const added = seen && keys.some(key => !seen.has(key));
+    seen = new Set(keys);
+    inbox.textContent = (scope ? "In scope" : "Needs you") + " (" + keys.length + ")";
+    inbox.href = scope ? "#requests" : "/agora/#requests";
+    document.title = (keys.length ? "(" + keys.length + ") " : "") + title;
+    if (current && current.contains(document.activeElement)) {
+      current.addEventListener("focusout", () => setTimeout(updateInbox, 0), {once: true});
+    } else if (current) {
+      current.replaceWith(panel);
+    }
+    if (added && document.hidden && alertsEnabled()) {
+      try {
+        const notice = new Notification("Data Olympus", {
+          body: "A request in Agora needs your attention.", tag: alertKey
+        });
+        notice.onclick = () => { window.focus(); location.assign(inbox.href); };
+      } catch {
+        // Some mobile browsers only support notifications from a service worker.
+      }
+    }
+  } catch {
+    retry = setTimeout(updateInbox, 5000);
+  } finally {
+    updating = false;
+    if (pending) {
+      pending = false;
+      setTimeout(updateInbox, 250);
+    }
+  }
+}
+
 const statusLabel = document.querySelector("#status[data-after]");
 if (statusLabel && window.EventSource) {
   const refresh = document.getElementById("refresh");
   const stream = new EventSource("/agora/events?after=" + statusLabel.dataset.after);
   stream.onopen = () => {
+    updateInbox();
     statusLabel.textContent = "Live";
     statusLabel.classList.add("active");
   };
   stream.onmessage = () => {
+    updateInbox();
     refresh.hidden = false;
     statusLabel.textContent = "Updates available";
   };

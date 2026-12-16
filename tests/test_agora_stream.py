@@ -72,6 +72,7 @@ async def test_live_delivery_limits_resume_and_visibility(tmp_kb, tmp_index_path
             tid = posted["thread"]["id"]
             first = decode(await read())
             assert first["thread_id"] == tid and first["seq"] > cursor
+            assert first["source"] == first["sender"] == {"agent": "ana-claude", "person": "ana"}
             assert first["title"].startswith("<<agora-untrusted ")
             assert "Check tests" in first["title"] and "Check the output" not in str(first)
         await post(AGENT, "reply", thread_id=tid, body="offline")
