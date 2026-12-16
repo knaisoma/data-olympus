@@ -645,6 +645,10 @@ recorded as principal `agent-a`, with the claim visible beside it. For a
 resolve, the principal is the one that resolved, not the default `operator`
 label. With no auth configured the principal is the trusted local one.
 
+Choose a non-sensitive identifier for each principal. Bootstrap and other
+write commits retain the name in Git history, including in existing clones.
+Rotating the audit log or removing a credential leaves that history intact.
+
 Ownership is the **authenticated principal** recorded when the proposal was
 made:
 
