@@ -644,6 +644,7 @@ def _bootstrap_admitted(
                        "agent_identity": agent_identity, "bootstrap": True},
             writing_rules=writing_rules,
             new_files_only=True,
+            principal=proposer_principal,
         )
     except _WriteRejected as rej:
         resp = rej.response

@@ -63,7 +63,7 @@ Changelog = "https://github.com/knaisoma/data-olympus/blob/main/CHANGELOG.md"
 embeddings = [
     "fastembed>=0.9.1,<0.10; python_version < '3.15'",
     # Apply the advisory floor to installers that do not consume uv.lock.
-    "filelock>=4.3.0; python_version < '3.15'",
+    "filelock>=4.4.2; python_version < '3.15'",
 ]
 # Optional Prometheus /metrics endpoint (issue #69). NOT a core dependency: the
 # metrics registry is a no-op shim when prometheus-client is absent (its inc/
@@ -87,13 +87,13 @@ dev = [
     # cannot be fetched in the sandbox). Same Python marker as the embeddings
     # extra: on 3.15 the embeddings tests skip because fastembed is absent.
     "fastembed>=0.9.1,<0.10; python_version < '3.15'",
-    "filelock>=4.3.0; python_version < '3.15'",
+    "filelock>=4.4.2; python_version < '3.15'",
     # Exercise the Prometheus /metrics path in CI (the exposition-format test
     # skips when this is absent; the no-op-shim tests run regardless).
     "prometheus-client>=0.20",
 ]
 bench = [
-    "filelock>=4.3.0",
+    "filelock>=4.4.2",
     "tiktoken>=0.8",
     "sentence-transformers>=3.0",
     "numpy>=1.26",

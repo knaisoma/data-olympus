@@ -74,4 +74,7 @@ def test_optional_installs_exclude_affected_filelock(
         for req in active:
             assert "4.2.12" not in req.specifier
             assert "4.2.99" not in req.specifier
-            assert "4.3.3" in req.specifier
+            assert "4.3.3" not in req.specifier
+            assert "4.4.1" not in req.specifier
+            assert "4.4.2" in req.specifier
+            assert "4.6.1" in req.specifier
