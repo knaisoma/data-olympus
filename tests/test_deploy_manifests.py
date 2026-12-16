@@ -222,6 +222,22 @@ def test_sqlite_inventory_fails_closed(
     assert (result.returncode == 0) is allowed
 
 
+def test_sqlite_shell_on_path_rejected_even_with_library_only_inventory(tmp_path: Path) -> None:
+    apk = tmp_path / "apk"
+    apk.write_text("#!/bin/sh\necho sqlite-libs\n")
+    apk.chmod(0o755)
+    command = ["/bin/sh", str(DOCKER_DIR / "check-sqlite.sh")]
+    env = {"PATH": str(tmp_path)}
+    subprocess.run(command, env=env, check=True)
+
+    shell = tmp_path / "sqlite3"
+    shell.write_text("#!/bin/sh\nexit 0\n")
+    shell.chmod(0o755)
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "shell found on PATH" in result.stderr
+
+
 def test_entrypoint_has_no_gosu_or_chown() -> None:
     text = (DOCKER_DIR / "entrypoint.sh").read_text()
     for line in text.splitlines():
