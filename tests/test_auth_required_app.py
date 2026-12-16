@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -144,11 +145,25 @@ def test_required_auth_checks_loaded_principal_type(tmp_kb, tmp_index_path) -> N
         build_app_from_config(config, bootstrap_now=False)
 
 
-def test_required_auth_refuses_empty_registry(
-    tmp_kb, tmp_index_path, tmp_path, monkeypatch,
+@pytest.mark.parametrize("from_config", [False, True])
+def test_required_auth_refuses_empty_registry_before_server_construction(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, from_config,
 ) -> None:
+    from data_olympus.config import Config
     from data_olympus.principals import PrincipalRegistry
+    from data_olympus.server import build_app_from_config
 
+    constructor = Mock()
+    monkeypatch.setattr("data_olympus.server.FastMCP", constructor)
     monkeypatch.setattr(PrincipalRegistry, "auth_configured", property(lambda _self: False))
     with pytest.raises(ValueError, match="KB_AUTH_REQUIRED"):
-        _app(tmp_kb, tmp_index_path, tmp_path, auth_required=True, auth_token=TOKEN)
+        if from_config:
+            config = Config(
+                kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="dummy",
+                sync_interval_sec=60, staleness_degraded_sec=600, confidence_threshold=0.5,
+                http_port=8080, auth_required=True, auth_token=TOKEN,
+            )
+            build_app_from_config(config, bootstrap_now=False)
+        else:
+            _app(tmp_kb, tmp_index_path, tmp_path, auth_required=True, auth_token=TOKEN)
+    constructor.assert_not_called()

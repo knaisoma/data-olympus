@@ -211,3 +211,19 @@ def test_a_principal_cannot_take_the_operator_name() -> None:
         PrincipalRegistry(auth_token="optok", principals=[
             {"token": "t1", "name": "operator", "capabilities": ["read"]},
         ])
+
+
+def test_duplicate_name_error_identifies_entry_without_printing_values() -> None:
+    import pytest
+
+    from data_olympus.principals import PrincipalRegistry
+
+    with pytest.raises(ValueError, match="duplicate principal name") as failure:
+        PrincipalRegistry(principals=[
+            {"name": "private-identifier", "token": "first-credential"},
+            {"name": "private-identifier", "token": "second-credential"},
+        ])
+    assert "private-identifier" not in str(failure.value)
+    assert "first-credential" not in str(failure.value)
+    assert "second-credential" not in str(failure.value)
+    assert "KB_AUTH_PRINCIPALS entry 2" in str(failure.value)

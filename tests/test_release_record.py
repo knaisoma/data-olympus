@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
 import subprocess
@@ -269,24 +268,25 @@ def test_cli_refusal_writes_no_outputs(promotion):
     assert not (p.path / "record.json").exists()
 
 
-def test_notes_keep_advisories_and_other_verification_sections(monkeypatch):
-    subject = "fix: attribute bootstrap commits and update the filelock dependency (#575)"
-    block = "Example verification details."
-    before = subject + "\n\nUpgrade instructions."
-    after = "<details>\n<summary>Advisory mapping for this patch</summary>\n</details>"
-    message = before + "\n\n## Verification\n\n" + block + "\n\n" + after
+def test_notes_omit_only_the_original_verification_report():
+    # Use the actual message, without duplicating the omitted content in the test.
+    commit = "f63ac5e434a82f841a996f6d64520a0e7e9a2cc9"
+    message = subprocess.check_output(
+        ["git", "log", "-1", "-z", "--format=%B", commit],
+        cwd=Path(__file__).resolve().parents[1],
+    ).decode().removesuffix("\0")
+    before, rest = message.split("\n\n## Verification\n\n", 1)
+    report, after = rest.split("\n\n<details>", 1)
+    expected = before + "\n\n<details>" + after
 
     def render(text, normalize=True):
         return release.render_notes(target="0.12.3", messages=[text], normalize=normalize)
 
-    original = render(message, normalize=False)
-    assert render(message) == original  # Different content under the same heading.
-    monkeypatch.setattr(release, "OBSOLETE_VERIFICATION_SHA256",
-                        hashlib.sha256(block.encode()).hexdigest())
-    assert render(message) == render(before + "\n\n" + after, normalize=False)
-    assert render(message, normalize=False) == original
-    for other in (message.replace("#575", "#576"), message.replace(block, block + " More."),
-                  message.replace(after, "Migration instructions.")):
+    assert render(message) == render(expected, normalize=False)
+    assert render(message).count("github.com/advisories/") == 30
+    assert render(message, normalize=False) != render(message)
+    for other in (message.replace("#575", "#576"), message.replace(report, "Migration steps."),
+                  message.replace("<details>", "Upgrade instructions.")):
         assert render(other) == render(other, normalize=False)
 
 
