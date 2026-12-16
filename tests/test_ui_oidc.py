@@ -10,7 +10,7 @@ import pytest
 from joserfc import jwk, jwt
 
 from tests.test_agora_mcp import PRINCIPALS, _app
-from tests.test_agora_web import UI, client, csrf
+from tests.test_agora_web import UI, client, csrf, login
 
 ISSUER = "https://id.example/realm"
 CALLBACK = "/ui/oidc/callback"
@@ -21,6 +21,33 @@ OPTIONS = {
     "required_claims": {"groups": "engineering", "email_verified": True},
     "accounts": {"subject-7": {"person": "ana", "principal": "E7"}},
 }
+
+
+@pytest.mark.asyncio
+async def test_required_auth_without_a_provider(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    # Provider settings inherited from a shared environment do not opt this app in.
+    monkeypatch.delenv("KB_OIDC", raising=False)
+    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("OIDC_CLIENT_ID", "unrelated")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with client(app) as c:
+        page = await c.get(UI)
+        assert "Personal token" in page.text and "/ui/oidc/start" not in page.text
+        for path in ("/ui/oidc/start", CALLBACK):
+            assert (await c.get(path)).status_code == 404
+        await login(c)
+        assert "ana-claude" in (await c.get(UI + "?view=preferences")).text
+
+
+@pytest.mark.asyncio
+async def test_optional_token_login_alongside_oidc(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_OIDC", json.dumps({**OPTIONS, "token_login": True}))
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with client(app) as c:
+        page = await c.get(UI)
+        assert "Personal token" in page.text and "/ui/oidc/start" in page.text
+        await login(c, "t-ben")
+        assert "ana-claude" not in (await c.get(UI + "?view=preferences")).text
 
 
 @pytest.mark.asyncio

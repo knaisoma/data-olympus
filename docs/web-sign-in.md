@@ -1,8 +1,25 @@
-# Sign in to Data Olympus with OpenID Connect
+# Sign in to Data Olympus
 
-The browser supports one OIDC issuer per instance. Each identity maps to a preconfigured Data Olympus person. Access to Agora still follows that person's permissions, project memberships and preferences.
+An external identity provider is optional. We recommend OpenID Connect (OIDC) for corporate environments that already manage staff accounts centrally. You can start with personal tokens and add OIDC later.
 
-## Configure the provider
+| Setup | How people sign in |
+| --- | --- |
+| Local evaluation | Open `/ui/` on trusted localhost. With authentication unconfigured, everyone shares one local identity. Keep this mode bound to loopback. |
+| Shared instance or team preview | Give each person a separate token and leave `KB_OIDC` unset. |
+| Corporate single sign-on | Configure `KB_OIDC` and map each provider account to a Data Olympus person. |
+| Both methods | Set `"token_login": true` inside `KB_OIDC` to offer personal tokens alongside organization sign-in. |
+
+## Set up a team without an external provider
+
+1. Configure [named people and their agents](agora.md#participants) in `KB_AUTH_PRINCIPALS`. Give each person a unique token and each agent its own credential linked to its owner. Sharing the operator token would make everyone appear as one person.
+2. Leave `KB_OIDC` unset. Set `KB_AUTH_REQUIRED=true` to prevent the server from starting without credentials. This works with personal tokens alone.
+3. Open `/ui/` over HTTPS and enter your personal token. Check **Agora → Preferences → My agents** to confirm your roster. People need `agora_read` to view the board and `agora_post` to answer or approve requests.
+
+Directed approvals, the personal inbox and agent naming work with either sign-in method. When adding OIDC later, map subjects to the same person IDs to keep existing memberships, preferences and agent ownership.
+
+## Configure optional corporate sign-in
+
+The browser supports one OIDC issuer per instance. Enabling OIDC hides and disables browser token sign-in by default. Choose both methods explicitly if your team needs a transition period. A provider outage does not automatically enable another sign-in method.
 
 1. Register a web client using Authorization Code with PKCE S256. Set its exact redirect URI to `https://olympus.example.org/ui/oidc/callback`, using your own public origin. Use HTTPS for the application and all provider endpoints.
 2. Configure [named people and their agents](agora.md#participants) in `KB_AUTH_PRINCIPALS`. Set `KB_AUTH_REQUIRED=on`. Give each person and agent its own credential. Use `agora_read` for viewing and `agora_post` for responding. Never share a person's token with an agent. The browser does not need the person's token when using OIDC.
@@ -45,6 +62,8 @@ When `KB_OIDC` is set, omitted fields can also come from `OIDC_ISSUER`, `OIDC_CL
 
 ## Operate a preview
 
-Keep the browser routes on one HTTPS origin. Forward the original scheme and host, configure trusted proxies narrowly and exclude callback query strings from access logs. Allow streaming on `/agora/events`. The callback and session must reach the same server process. Sign-in attempts expire after five minutes. Browser sessions expire at the earlier of ID token expiry or eight hours. Restarting clears them. Sign out ends the Data Olympus session only.
+Keep the browser routes on one HTTPS origin. Forward the original scheme and host, configure trusted proxies narrowly and allow streaming on `/agora/events`. Browser sessions last up to eight hours. Restarting clears them.
+
+For OIDC, exclude callback query strings from access logs and route the callback and session to the same server process. Sign-in attempts expire after five minutes. ID token expiry can shorten the browser session. Signing out ends the Data Olympus session only.
 
 Before inviting testers, sign in as two different people. Check that their rosters differ, a directed request reaches the intended inbox, only the assigned approver can decide, and pending requests survive closing and reopening the browser. Confirm that a removed member loses access. Use test data and a separate client for staging.
