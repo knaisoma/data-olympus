@@ -168,8 +168,9 @@ trigram, auth, audit rotation):
 - `KB_AGORA_AUDIT_LOG_PATH` (default `/state/agora/audit.log`): Agora's own
   hash-chained audit log, kept apart from the KB write log.
 - `KB_AGORA_IMPLICIT_CAPS` (default `on`): grants `agora_read` and
-  `agora_post` to every authenticated principal, including entries with an
-  explicit `capabilities` list. `agora_admin` is never granted implicitly.
+  `agora_post` only to principals with no `capabilities` field. Explicit
+  lists, including empty lists, are preserved. All Agora operations require
+  `agora_read`. Writes also require `agora_post`. Grant `agora_admin` explicitly.
 - `KB_AGORA_LOCAL_PERSON` (default: the OS user name, or `local` when that is
   unusable): in no-auth mode, the person Agora acts as and the owner of
   self-declared agents.

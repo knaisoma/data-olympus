@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import INSTANCE, EventSpec, Highlight, Message, new_id
 from data_olympus.agora.safety import validate_text
@@ -200,6 +201,7 @@ class HighlightService:
         return self.ctx.store.commit_event(membership=m, highlight=highlight,
                                            expected_membership=expected, event=event).ok
 
+    @audited
     def expire(self, thread_id: str) -> Thread | None:
         """Expire an overdue decision through the store's transactional
         read-check-write; racing callers produce one headline."""
@@ -229,6 +231,7 @@ class HighlightService:
         return self.access.can_read_scope(actor, scope)
 
     # --- pins -------------------------------------------------------------
+    @audited
     def pin(self, actor: Participant, *, message_id: str, headline: str) -> Highlight:
         self.access.require(actor.kind == "person", "only persons pin headlines")
         line = self._headline(headline)
@@ -249,6 +252,7 @@ class HighlightService:
         self.ctx.record("highlight.pin", actor, highlight=h.id, thread=thread.id)
         return stored or h
 
+    @audited
     def unpin(self, actor: Participant, highlight_id: str) -> None:
         self.access.require(actor.kind == "person", "only persons unpin headlines")
         h = self.ctx.store.get_highlight(highlight_id) if isinstance(highlight_id, str) \
@@ -360,12 +364,17 @@ class HighlightService:
         for h in taken:
             for t in h.topics:
                 tally[t] = tally.get(t, 0) + 1
-        inbox, inbox_truncated = threads.inbox_page(actor)
+        inbox: list[InboxItem]
+        if self.access.excluded(actor):
+            inbox, inbox_truncated = [], False
+        else:
+            inbox, inbox_truncated = threads.inbox_page(actor)
         needs_you = [i for i in inbox if i.reason != "activity"]
         return CatchUp(start, last_seq, complete, ack, total, needs_you,
                        self._group(taken, group_by), tally,
                        needs_you_truncated=inbox_truncated)
 
+    @audited
     def mark_caught_up(self, actor: Participant, ack: int) -> int:
         """Move the caller's own marker forward to ``ack``, clamped to the
         latest position; it never moves back. Only the caller's marker moves,

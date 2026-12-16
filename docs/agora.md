@@ -88,9 +88,17 @@ The default folder sits beside `KB_LEDGER_PATH` on the existing state volume, so
 
 With `KB_TOOL_DISCOVERY_MODE=search` (the default), `agora_inbox` is always listed so a session can check its inbox; the other `agora_*` tools are found with `tool_search`. With `all`, every tool is listed.
 
+## Audit and storage
+
+Use a private state directory writable only by the service account. Agora creates its SQLite database and audit file with owner-only permissions on POSIX. Each audited change waits for a successful, synchronized audit append before committing to SQLite. If the append fails, the database rolls back the operation. Restore write access and check the audit chain before retrying. A crash or database failure after the append can leave an audit entry for an attempted change. Check the current conversation or membership before relying on an entry as evidence that the change completed.
+
 ## Upgrading
 
-Check `KB_AUTH_PRINCIPALS` before restarting. With the new default, ensure the state folder is writable and review the implicit Agora permissions below. For an explicit allowlist, set `KB_AGORA_IMPLICIT_CAPS=off` and grant the necessary capabilities to named principals. The server validates `kind` and `owner` even with Agora off. If you previously used those keys for unrelated metadata, remove them or change them to the participant model below. An invalid kind or an owner that does not name a configured person prevents startup.
+Check `KB_AUTH_PRINCIPALS` before restarting. Each principal name must start with an ASCII letter or digit and use at most 64 characters. Subsequent characters may also include `.`, `_`, `@` and `-`. Invalid names prevent startup when Agora is enabled. Update ownership references and sign-in mappings together. Grant `agora_read` to participants who already have `agora_post`. Writes require both permissions because responses can include prior work.
+
+Without credentials, Agora over HTTP requires a loopback connection with a local host name and no forwarding headers. Keep the listener private. REST operations expect `application/json`. MCP calls can renew sessions and consume notices, so clients should treat them as stateful.
+
+With the new default, ensure the state folder is writable and review the implicit Agora permissions below. For an explicit allowlist, set `KB_AGORA_IMPLICIT_CAPS=off` and grant the necessary capabilities to named principals. The server validates `kind` and `owner` even with Agora off. If you previously used those keys for unrelated metadata, remove them or change them to the participant model below. An invalid kind or an owner that does not name a configured person prevents startup.
 
 If you customized `KB_LEDGER_PATH` during the preview, the default Agora directory now follows its parent. Before upgrading, explicitly point `KB_AGORA_STATE_PATH` and `KB_AGORA_AUDIT_LOG_PATH` to the existing files, normally `/state/agora/agora.db` and `/state/agora/audit.log`. Otherwise the service starts with an empty database at the new location. It does not move your history automatically.
 

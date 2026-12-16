@@ -222,6 +222,7 @@ class World:
     def handover(self, to, by=None):
         actor = by or self.ana
         if not self.core.contact_ok(actor, to):
+            self.core.contact(actor, action="request", other=to)
             self.core.contact(participant(to), action="accept", other=actor.name)
         return self.post_handover(actor, audience=f"participant:{to}")
 

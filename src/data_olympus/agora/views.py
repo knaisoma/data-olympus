@@ -169,7 +169,8 @@ def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
         actions = form(csrf, "membership", "Join", change="accept", project=item.subject,
                        participant=item.for_participant)
     elif reason == "contact_request":
-        actions = form(csrf, "contact", "Accept", other=item.subject)
+        actions = form(csrf, "contact", "Accept", other=item.subject,
+                       recipient=item.for_participant)
     labels = [REASONS.get(r, r.replace("_", " ").capitalize()) for r in reasons or [reason]]
     detail = f'{e(" · ".join(labels))} · {byline(agora, author, item.source)}'
     if item.for_participant != actor.name:
@@ -340,7 +341,8 @@ def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> s
             if (t.state == "open" and v.status == "tentative"
                     and voter and voter.owner == actor.name):
                 body += "".join(form(csrf, "vote_review", op.title(), thread_id=t.id,
-                                     agent=v.voter, change=op) for op in ("confirm", "drop"))
+                                     agent=v.voter, change=op, revision=v.revision)
+                                for op in ("confirm", "drop"))
         if t.state == "open" and data.get("voting"):
             body += form(csrf, "vote", "Vote", '<label>Reason (optional)'
                          '<input name="rationale"></label>', thread_id=t.id, option_id=oid)
@@ -520,6 +522,7 @@ def roster(agora: Agora, actor: Participant, csrf: str) -> str:
 
 def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
            auth: bool, idx: Index | None, shell: Shell, display_name: str = "") -> str:
+    agora.access.require_active(actor)
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
     prefs = choices(agora, actor)

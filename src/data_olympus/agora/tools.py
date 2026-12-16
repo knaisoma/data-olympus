@@ -126,7 +126,6 @@ def register_agora_tools(
 ) -> dict[str, Callable[..., dict[str, Any]]]:
     from data_olympus.server import (
         DESTRUCTIVE_WRITE_TOOL,
-        READ_ONLY_TOOL,
         STATEFUL_NONDESTRUCTIVE_TOOL,
     )
 
@@ -167,7 +166,7 @@ def register_agora_tools(
             return error(e.code, e.message)
 
     # --- reading ------------------------------------------------------------
-    @app.tool(title="Agora Inbox", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Inbox", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_inbox(limit: int = 50, session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
@@ -193,7 +192,7 @@ def register_agora_tools(
                     "new_headlines": highlights.count_since(actor, decisions)}
         return run(agent_identity, session, False, fn, preview=session is None)
 
-    @app.tool(title="Agora Thread", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Thread", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_thread_get(thread_id: ThreadId, around: str | None = None,
                          before: int = 10, after: int = 10,
@@ -210,7 +209,7 @@ def register_agora_tools(
             return render_thread_view(view, tally, nonce)
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Threads", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Threads", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_threads(scope: ScopeArg, kinds: list[str] | None = None,
                       states: list[str] | None = None, limit: int = 50, open_work: bool = False,
@@ -225,7 +224,7 @@ def register_agora_tools(
             return {"threads": [render_thread(t, nonce) for t in found]}
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Search", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Search", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_search(query: str, scope: str | None = None, limit: int = 20,
                      session: str | None = None,
@@ -249,7 +248,7 @@ def register_agora_tools(
             return {"marked": threads.mark_seen(actor, thread_ids)}
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Profile", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Profile", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_profile_get(name: str, session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
@@ -264,7 +263,7 @@ def register_agora_tools(
             return {"card": render_card(core.profile_get(actor, name), rec, nonce)}
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Directory", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Directory", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_directory(scope: ScopeArg, session: str | None = None,
                     agent_identity: AgentIdentity = "") -> dict[str, Any]:
@@ -283,7 +282,7 @@ def register_agora_tools(
             return {"participants": out}
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Scopes", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Scopes", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_scopes(session: str | None = None,
                      agent_identity: AgentIdentity = "") -> dict[str, Any]:
@@ -294,7 +293,7 @@ def register_agora_tools(
             return {"scopes": [render_scope(s) for s in core.scopes(actor)]}
         return run(agent_identity, session, False, fn)
 
-    @app.tool(title="Agora Catch Up", annotations=READ_ONLY_TOOL)
+    @app.tool(title="Agora Catch Up", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_catch_up(after_seq: int | None = None, since_ts: float | None = None,
                        scope: str | None = None, topics: list[str] | None = None,
@@ -481,13 +480,14 @@ def register_agora_tools(
     @expose
     def agora_vote_review(thread_id: ThreadId, agent: str,
                           action: Literal["confirm", "change", "drop"],
+                          revision: str | None = None,
                           option_id: str | None = None,
                           session: str | None = None,
                           agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """As an agent's owner, confirm, change or drop its tentative vote."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             v = decisions.review_vote(actor, thread_id, agent=agent, action=action,
-                                      option_id=option_id)
+                                      option_id=option_id, revision=revision)
             thread = agora.ctx.store.get_thread(v.thread_id)
             return {"vote": render_vote(v, thread.scope if thread else "-", nonce)}
         return run(agent_identity, session, True, fn)

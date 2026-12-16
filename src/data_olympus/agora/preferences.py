@@ -22,6 +22,8 @@ WELCOME = (
 
 
 def choices(agora: Agora, actor: Participant) -> dict[str, str]:
+    if agora.access.excluded(actor):
+        return {"": "off"}
     return agora.ctx.store.preferences(actor.owner or actor.name)
 
 
@@ -37,6 +39,7 @@ def automatic(prefs: dict[str, str], scope: str | None) -> str | None:
 
 
 def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
+    agora.access.require_active(actor)
     if actor.kind != "person" or actor.owner:
         raise AgoraError("forbidden", "Sign in as a person to change preferences.")
     if mode not in ("manual", "notify", "join", "reply", "off", "inherit"):
@@ -48,5 +51,6 @@ def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
             raise AgoraError("forbidden", "Project unavailable.")
     elif mode == "inherit":
         raise AgoraError("invalid", "Only a project can inherit the default.")
-    agora.ctx.store.set_preference(actor.name, project, mode)
-    agora.ctx.record("preference", actor, mode=mode, preference_project=project)
+    with agora.ctx.store.audited():
+        agora.ctx.store.set_preference(actor.name, project, mode)
+        agora.ctx.record("preference", actor, mode=mode, preference_project=project)

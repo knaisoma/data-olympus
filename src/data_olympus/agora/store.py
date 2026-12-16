@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
+    from contextlib import AbstractContextManager
 
     from data_olympus.agora.models import (
         AgentSession,
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
 class AgoraStore(Protocol):
     def initialize(self) -> None: ...
+    def audited(self) -> AbstractContextManager[None]: ...
 
     # participants and profiles
     def upsert_participant(self, p: Participant, now: float) -> None: ...

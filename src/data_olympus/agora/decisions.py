@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from data_olympus.agora.context import body_fields
+from data_olympus.agora.context import audited, body_fields
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import TIMEOUT_SUFFIX, fit_headline
 from data_olympus.agora.models import EventSpec, Message, Vote, new_id
@@ -178,6 +178,7 @@ class DecisionService:
         fresh = self.ctx.store.get_thread(thread.id)
         return fresh if fresh is not None else thread
 
+    @audited
     def _expire(self, thread_id: str) -> Thread | None:
         """Expire through the store's transactional read-check-write, never a
         compare-and-swap, so it cannot lose to a racing reply and racing
@@ -206,6 +207,7 @@ class DecisionService:
         return count
 
     # --- options and recommendation ----------------------------------------
+    @audited
     def add_option(self, actor: Participant, thread_id: str, option: OptionInput) -> str:
         thread = self._load(actor, thread_id)
         if thread.state != "open":
@@ -221,6 +223,7 @@ class DecisionService:
         self.ctx.record("decision.option", actor, thread=thread.id, option=new["id"])
         return str(new["id"])
 
+    @audited
     def recommend(self, actor: Participant, thread_id: str, option_id: str,
                   rationale: str) -> Thread:
         text = self._text(rationale, "rationale", required=True)
@@ -240,6 +243,7 @@ class DecisionService:
         return result
 
     # --- votes --------------------------------------------------------------
+    @audited
     def vote(self, actor: Participant, thread_id: str, option_id: str, *,
              rationale: str = "", confidence: float | None = None,
              needs_human: bool = False) -> Vote:
@@ -277,9 +281,10 @@ class DecisionService:
                         status=v.status, confidence=v.confidence, **body_fields(text))
         return v
 
+    @audited
     def review_vote(self, actor: Participant, thread_id: str, *, agent: str,
                     action: Literal["confirm", "change", "drop"],
-                    option_id: str | None = None) -> Vote:
+                    option_id: str | None = None, revision: str | None = None) -> Vote:
         if action not in ("confirm", "change", "drop"):
             raise AgoraError("invalid", "action must be confirm, change or drop")
         thread = self._load(actor, thread_id)
@@ -289,6 +294,8 @@ class DecisionService:
         current = {v.voter: v for v in self.ctx.store.list_votes(thread.id)}.get(agent)
         if current is None or current.status != "tentative":
             raise AgoraError("conflict", "there is no tentative vote to review")
+        if revision is not None and revision != current.revision:
+            raise AgoraError("conflict", "the vote changed meanwhile; review it again")
         if thread.state != "open":
             raise AgoraError("conflict", f"the decision is {thread.state}")
         now = self.ctx.clock()
@@ -331,6 +338,7 @@ class DecisionService:
         return Tally(people, agents, agent_votes, tentative)
 
     # --- closing ------------------------------------------------------------
+    @audited
     def decide(self, actor: Participant, thread_id: str, option_id: str,
                rationale: str, outcome: str = "") -> Thread:
         text = self._text(rationale, "rationale", required=True)
@@ -354,6 +362,7 @@ class DecisionService:
                         **body_fields(text))
         return result
 
+    @audited
     def withdraw(self, actor: Participant, thread_id: str, outcome: str = "",
                  *, session: str | None = None) -> Thread:
         line = short_text(outcome, field="outcome", max_chars=200)

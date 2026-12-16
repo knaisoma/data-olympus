@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from data_olympus.write_gate import WriteSerializer
 
+from data_olympus.agora.transport import trusted_mcp
 from data_olympus.audit_log import AuditLog
 from data_olympus.auth import PathBlocklist
 from data_olympus.config import (
@@ -299,6 +300,13 @@ class MCPAuthMiddleware(Middleware):
             # Agora tools (issue #492) are capability-gated like write tools:
             # with auth configured, anonymous (read only) is refused them all.
             cap = WRITE_TOOL_CAPABILITY.get(name) or AGORA_TOOL_CAPABILITY.get(name)
+            if name in AGORA_TOOL_CAPABILITY:
+                from data_olympus.principals import CAP_AGORA_READ
+
+                if not self._registry.auth_configured and not trusted_mcp():
+                    raise ToolError("unauthorized: local Agora requires a loopback connection")
+                if not principal.has(CAP_AGORA_READ):
+                    raise ToolError("unauthorized: Agora requires agora_read")
             if cap is not None:
                 if not principal.has(cap):
                     raise ToolError(
@@ -594,6 +602,8 @@ def build_app(
     )
     if loaded_config is None:
         config_kwargs.update(load_agora_settings(confidence_threshold))
+        if ledger_path is not None:
+            config_kwargs["ledger_path"] = ledger_path
     if audit_log_path is not None:
         config_kwargs["audit_log_path"] = audit_log_path
     config = Config(**config_kwargs)  # type: ignore[arg-type]
@@ -1417,7 +1427,9 @@ def build_app(
                 agent_identity=agent_identity,
                 ttl_sec=state.config.consult_ttl_sec, now=_time.time(),
                 audit_log=state.audit_log, pending_queue=state.pending,
-                trigger=trigger, agora=state.agora, principal=_current_principal.get(),
+                trigger=trigger,
+                agora=state.agora if registry.auth_configured or trusted_mcp() else None,
+                principal=_current_principal.get(),
             )
             return resp.model_dump(exclude_none=True)
 

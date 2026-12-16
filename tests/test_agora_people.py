@@ -88,6 +88,7 @@ async def test_direct_approval_requires_contact_and_person(tmp_kb, tmp_index_pat
             assert result.is_error
             assert result.json()["error"] == ("contact_required" if person == "ben" else "invalid")
         ben = csrf(await login(c, "t-ben"))
+        await c.post(ROOT + "contact", headers=ANA, json={"action": "request", "other": "ben"})
         await c.post(ROOT + "contact", headers=BEN, json={"action": "accept", "other": "ana"})
         off = await c.post(UI, data=dict(action="preferences", mode="off", csrf=ben))
         assert off.status_code == 303

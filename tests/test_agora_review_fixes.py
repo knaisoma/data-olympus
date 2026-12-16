@@ -192,6 +192,7 @@ def test_agent_originated_direct_decision_reaches_owner(
     ts: ThreadService, core: AgoraService, ana: Participant, ana_claude: Participant,
     ben: Participant,
 ) -> None:
+    core.contact(ana_claude, action="request", other="ben")
     core.contact(ben, action="accept", other="ana-claude")
     th, _ = _decision(ts, ana_claude, audience="participant:ben", recommend=True)
     assert th.id in [i.thread_id for i in ts.inbox(ana)
@@ -202,6 +203,7 @@ def test_agent_tentative_vote_on_direct_decision_reaches_owner(
     ts: ThreadService, ds: DecisionService, core: AgoraService, ana: Participant,
     ana_claude: Participant, ben: Participant,
 ) -> None:
+    core.contact(ben, action="request", other="ana-claude")
     core.contact(ana, action="accept", other="ben", recipient="ana-claude")
     th, opt = _decision(ts, ben, audience="participant:ana-claude")
     ds.vote(ana_claude, th.id, opt, rationale="unsure", confidence=0.2)
@@ -320,6 +322,7 @@ def test_routine_direct_traffic_cannot_hide_a_question(
     monkeypatch.setattr(threads_mod, "_PAGE", 5)
     monkeypatch.setattr(threads_mod, "_FETCH", 5)
     monkeypatch.setattr(threads_mod, "_FETCH_CAP", 5)
+    core.contact(ben, action="request", other="ana")
     core.contact(ana, action="accept", other="ben")
     q = ts.post(ben, scope="universal", audience="participant:ana", kind="question",
                 title="Which port?", body="?")
@@ -359,6 +362,7 @@ def test_catch_up_reports_needs_you_truncation(
     monkeypatch.setattr(threads_mod, "_PAGE", 3)
     monkeypatch.setattr(threads_mod, "_ACTION_SCAN_CAP", 6)
     monkeypatch.setattr(threads_mod, "_FETCH", 2)
+    core.contact(ben, action="request", other="ana")
     core.contact(ana, action="accept", other="ben")
     assert hs.catch_up(ana, threads=ts, decisions=ds).needs_you_truncated is False
     for i in range(9):
@@ -404,6 +408,7 @@ def test_revoked_contact_cannot_keep_writing_into_direct_thread(
     ts: ThreadService, ds: DecisionService, core: AgoraService, ana: Participant,
     ben: Participant,
 ) -> None:
+    core.contact(ben, action="request", other="ana")
     core.contact(ana, action="accept", other="ben")
     q = ts.post(ben, scope="universal", audience="participant:ana", kind="question",
                 title="Q", body="?")

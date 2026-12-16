@@ -9,6 +9,7 @@ from fastmcp.server.middleware import Middleware
 
 from data_olympus.agora.preferences import WELCOME, choices
 from data_olympus.agora.status import participant
+from data_olympus.agora.transport import trusted_mcp
 from data_olympus.principals import CAP_AGORA_READ
 
 if TYPE_CHECKING:
@@ -41,7 +42,8 @@ class AgoraDiscovery(Middleware):
         try:
             headers = get_http_headers(include={"authorization"})
             principal = self.registry.resolve(headers.get("authorization"))
-            if not principal.has(CAP_AGORA_READ):
+            if not principal.has(CAP_AGORA_READ) or (
+                not self.registry.auth_configured and not trusted_mcp()):
                 return current
             actor = participant(self.agora, principal, "")
             prefs = await asyncio.to_thread(choices, self.agora, actor)

@@ -62,7 +62,7 @@ When `KB_OIDC` is set, omitted fields can also come from `OIDC_ISSUER`, `OIDC_CL
 
 ## Operate a preview
 
-Keep the browser routes on one HTTPS origin. Forward the original scheme and host, set `FORWARDED_ALLOW_IPS` to the actual trusted proxy addresses and allow streaming on `/agora/events`. Browser sessions last up to eight hours. Restarting clears them.
+Keep the browser routes on one HTTPS origin. Forward the original scheme and host, set `KB_TRUSTED_PROXIES` to the actual trusted proxy addresses and allow streaming on `/agora/events`. Browser sessions last up to eight hours. Restarting clears them.
 
 For OIDC, exclude callback query strings from access logs and route the callback and session to the same server process. Sign-in attempts expire after five minutes. ID token expiry can shorten the browser session. Signing out ends the Data Olympus session only.
 

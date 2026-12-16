@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import (
     INSTANCE,
@@ -93,6 +94,7 @@ class AgoraService:
 
     # --- participants and profiles ----------------------------------------
     def touch(self, actor: Participant) -> None:
+        self.access.require_active(actor)
         self.ctx.store.upsert_participant(actor, self.ctx.clock())
 
     def _known_or_404(self, name: str) -> Any:
@@ -113,6 +115,7 @@ class AgoraService:
         return out
 
     def profile_get(self, actor: Participant, name: str) -> dict[str, Any]:
+        self.access.require_active(actor)
         rec = self._known_or_404(name)
         profile = self.ctx.store.get_profile(name) or Profile(name)
         card = profile.to_agent_card(rec, self._autonomy_visible_to(actor, name))
@@ -120,7 +123,9 @@ class AgoraService:
             card["x-agora"]["display_name"] = label
         return card
 
+    @audited
     def rename(self, actor: Participant, agent: str, label: str) -> None:
+        self.access.require_active(actor)
         record = self.ctx.known(agent)
         self.access.require(actor.kind == "person" and record is not None
                             and record.kind == "agent" and record.owner == actor.name,
@@ -131,12 +136,14 @@ class AgoraService:
         self.ctx.store.set_agent_label(actor.name, agent, name)
         self.ctx.record("profile.rename", actor, target=agent)
 
+    @audited
     def profile_set(
         self, actor: Participant, *, target: str | None = None,
         description: str | None = None, skills: Sequence[str] | None = None,
         tool: str | None = None, availability: str | None = None,
         auto_approve_claims: bool | None = None,
     ) -> Profile:
+        self.access.require_active(actor)
         name = target or actor.name
         rec = self._known_or_404(name)
         self.access.require(name == actor.name or rec.owner == actor.name,
@@ -181,6 +188,7 @@ class AgoraService:
     def scopes(self, actor: Participant) -> list[Scope]:
         return [s for s in self._candidate_scopes() if self.access.can_read_scope(actor, s)]
 
+    @audited
     def scope_create(self, actor: Participant, raw: str, *, remote_url: str = "") -> Scope:
         ref = parse_scope(raw)
         self.access.require(actor.kind == "person", "only a person may create a scope")
@@ -304,12 +312,14 @@ class AgoraService:
                              "change would leave the project without an owner; "
                              "read it again")
 
+    @audited
     def membership(
         self, actor: Participant, *, action: MembershipAction, project: str,
         participant: str, role: Literal["owner", "member"] = "member",
     ) -> Membership:
         store = self.ctx.store
         now = self.ctx.clock()
+        self.access.require_active(actor)
         if role not in ("owner", "member"):
             raise AgoraError("invalid", "role must be owner or member")
         if project == INSTANCE:
@@ -417,13 +427,18 @@ class AgoraService:
         self.ctx.store.put_scope(replace(scope, owner=names[0] if names else None))
 
     # --- contacts -----------------------------------------------------------
+    @audited
     def contact(
         self, actor: Participant, *, action: ContactAction, other: str, note: str = "",
         recipient: str | None = None,
     ) -> Contact:
         store = self.ctx.store
         now = self.ctx.clock()
+        self.access.require_active(actor)
         self._known_or_404(other)
+        peer = self.ctx.participant_for(other)
+        self.access.require(peer is not None and not self.access.excluded(peer),
+                            "contact unavailable")
         if action == "request":
             if other == actor.name:
                 raise AgoraError("invalid", "you cannot contact yourself")
@@ -441,9 +456,15 @@ class AgoraService:
         rec = self._known_or_404(target)
         self.access.require(target == actor.name or rec.owner == actor.name,
                             "only the recipient or its owner may answer a contact")
+        recipient_actor = self.ctx.participant_for(target)
+        self.access.require(recipient_actor is not None
+                            and not self.access.excluded(recipient_actor),
+                            "recipient unavailable")
         existing = store.get_contact(target, other)
         if action == "accept":
-            c = Contact(target, other, "accepted", existing.note if existing else "", now)
+            if existing is None or existing.state != "requested":
+                raise AgoraError("conflict", "no pending request for this recipient")
+            c = Contact(target, other, "accepted", existing.note, now)
         elif action == "revoke":
             if existing is None:
                 raise AgoraError("not_found", "no such contact")
@@ -459,6 +480,7 @@ class AgoraService:
         return self.access.contact_ok(sender, recipient)
 
     # --- subscriptions ------------------------------------------------------
+    @audited
     def subscribe(
         self, actor: Participant, *, scope: str,
         autonomy: Literal["notify", "reply", "act"] = "notify",
@@ -478,6 +500,7 @@ class AgoraService:
         self.ctx.record("subscribe", actor, scope=record.id, autonomy=autonomy)
         return sub
 
+    @audited
     def unsubscribe(self, actor: Participant, *, scope: str) -> None:
         ref = parse_scope(scope)
         self.ctx.store.delete_subscription(actor.name, ref.id, now=self.ctx.clock(),

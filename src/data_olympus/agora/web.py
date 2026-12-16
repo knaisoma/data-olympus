@@ -13,6 +13,7 @@ from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import SETTINGS, disabled, save
 from data_olympus.agora.rest import HTTP_ERRORS, EventStream, _stream
 from data_olympus.agora.status import participant
+from data_olympus.agora.transport import local_request
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_READ, CAP_READ
 from data_olympus.rate_limit import SlidingWindowLimiter
 from data_olympus.rest_api import _offload
@@ -68,7 +69,7 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
         return action, dict(action=data["change"], project=data["project"],
                             participant=data["participant"], role=data.get("role", "member")), ROOT
     if action == "contact":
-        return action, dict(action="accept", other=data["other"]), ROOT
+        return action, dict(action="accept", other=data["other"], recipient=data["recipient"]), ROOT
     tid = data["thread_id"]
     target = ROOT + "?" + urlencode({"view": "thread", "thread_id": tid})
     if action in {"approve_claim", "reject_claim", "approve_takeover", "reject_takeover"}:
@@ -81,7 +82,7 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
     if action == "answer":
         return "reply", {"thread_id": tid, "body": data["body"], "answer": True}, target
     fields = {"vote": ("option_id", "rationale"), "reply": ("body",),
-              "decide": ("option_id", "rationale", "outcome"), "vote_review": ("agent",)}
+              "decide": ("option_id", "rationale", "outcome"), "vote_review": ("agent", "revision")}
     args = {"thread_id": tid, **{k: data[k] for k in fields[action]}}
     if action == "vote_review":
         args["action"] = data["change"]
@@ -120,10 +121,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
         if auth and request.url.scheme == "https":
             return True
         # A Host header alone cannot establish that a caller is on this machine.
-        return (request.url.hostname in {"localhost", "127.0.0.1", "::1"}
-                and request.client is not None
-                and request.client.host in {"127.0.0.1", "::1"}
-                and "forwarded" not in request.headers and "x-forwarded-for" not in request.headers)
+        return local_request(request)
 
     async def submit(request: Request, sid: str, session: Session | None) -> Response:
         data = await _form(request, session, limit)

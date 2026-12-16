@@ -14,6 +14,7 @@ from data_olympus.agora.preferences import choices, disabled
 from data_olympus.agora.render import envelope, error
 from data_olympus.agora.safety import new_nonce, quote_untrusted
 from data_olympus.agora.status import participant, status
+from data_olympus.agora.transport import local_request
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_POST, CAP_AGORA_READ
 from data_olympus.rest_api import _authorize, _offload, _read_json_capped
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 ROOT = "/api/v1/agora/"
 HTTP_ERRORS = {
+    "unavailable": 503,
     "invalid": 400, "secret_detected": 400, "forbidden": 403, "contact_required": 403,
     "not_found": 404, "conflict": 409, "too_large": 413, "rate_limited": 429,
 }
@@ -154,6 +156,12 @@ def register_agora_routes(
             principal, denied = _authorize(request, registry, AGORA_TOOL_CAPABILITY[name])
             if denied is not None:
                 return denied
+            if not principal.has(CAP_AGORA_READ) or (
+                    not registry.auth_configured and not local_request(request)):
+                return _response(error("forbidden", "Agora requires trusted access and agora_read"))
+            media = request.headers.get("content-type", "").split(";")[0].strip().lower()
+            if media != "application/json":
+                return JSONResponse(error("invalid", "expected application/json"), status_code=415)
             args, bad = await _read_json_capped(request, max_body_bytes)
             if bad is not None:
                 return bad
@@ -175,6 +183,8 @@ def register_agora_routes(
         principal, denied = _authorize(request, registry, CAP_AGORA_READ)
         if denied is not None:
             return denied
+        if not registry.auth_configured and not local_request(request):
+            return _response(error("forbidden", "local Agora requires a loopback connection"))
         q = request.query_params
         try:
             actor = participant(agora, principal, q.get("agent_identity", ""))
@@ -188,6 +198,8 @@ def register_agora_routes(
         principal, denied = _authorize(request, registry, CAP_AGORA_READ)
         if denied is not None:
             return denied
+        if not registry.auth_configured and not local_request(request):
+            return _response(error("forbidden", "local Agora requires a loopback connection"))
         q = request.query_params
         session = q.get("session")
         try:

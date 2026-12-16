@@ -103,7 +103,9 @@ async def test_all_mode_lists_every_agora_tool(tmp_kb: Path, tmp_index_path: Pat
 async def test_tool_annotations(tmp_kb: Path, tmp_index_path: Path, tmp_path: Path) -> None:
     app = _app(tmp_kb, tmp_index_path, tmp_path, mode="all")
     tools = {t.name: t for t in await app.list_tools()}
-    assert tools["agora_inbox"].annotations.read_only_hint is True
+    # Session notices and attendance can change on observation.
+    assert tools["agora_inbox"].annotations.read_only_hint is False
+    assert tools["agora_thread_get"].annotations.read_only_hint is False
     assert tools["agora_mark_seen"].annotations.read_only_hint is False
     assert tools["agora_membership"].annotations.destructive_hint is True
     assert tools["agora_withdraw"].annotations.destructive_hint is True

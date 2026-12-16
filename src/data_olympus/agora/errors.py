@@ -3,6 +3,7 @@ from __future__ import annotations
 
 ERROR_CODES: frozenset[str] = frozenset({
     "invalid",
+    "unavailable",
     "not_found",
     "forbidden",
     "conflict",

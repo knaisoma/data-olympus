@@ -77,7 +77,7 @@ def test_bad_refs_refused(ts: ThreadService, ana: Participant, ref: str) -> None
 def test_good_ticket_and_refs_accepted(ts: ThreadService, ana: Participant) -> None:
     th = ts.post(ana, scope="universal", audience="everyone", kind="discussion",
                  title="T", body="x",
-                 refs=["STD-U-001", "src/data_olympus/agora/render.py",
+                 refs=["DOC-101", "src/data_olympus/agora/render.py",
                        "https://example.com/a?b=c#d"],
                  tickets=[{"system": "github", "key": "knaisoma/data-olympus#492",
                            "url": "https://github.com/knaisoma/data-olympus/issues/492",

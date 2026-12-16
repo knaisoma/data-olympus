@@ -188,6 +188,7 @@ class SQLiteAgoraStore:
     def __init__(self, path: str) -> None:
         self._path = path
         self._lock = threading.Lock()
+        self._local = threading.local()
 
     # --- connections -------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -199,6 +200,9 @@ class SQLiteAgoraStore:
 
     @contextlib.contextmanager
     def _read(self) -> Iterator[sqlite3.Connection]:
+        if (active := getattr(self._local, "connection", None)) is not None:
+            yield active
+            return
         conn = self._connect()
         try:
             yield conn
@@ -208,6 +212,18 @@ class SQLiteAgoraStore:
     @contextlib.contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
         """One transaction under the store's write lock."""
+        if (active := getattr(self._local, "connection", None)) is not None:
+            # One synchronous service call can also expire a lease or claim
+            # a scope. Keep the rollback boundary of each individual write.
+            active.execute("SAVEPOINT operation")
+            try:
+                yield active
+            except BaseException:
+                active.execute("ROLLBACK TO operation")
+                raise
+            finally:
+                active.execute("RELEASE operation")
+            return
         with self._lock:
             conn = self._connect()
             try:
@@ -221,10 +237,43 @@ class SQLiteAgoraStore:
             finally:
                 conn.close()
 
+    @contextlib.contextmanager
+    def audited(self) -> Iterator[None]:
+        """Keep writes provisional until their audit records are durable.
+
+        A domain refusal can follow a completed sub-operation (e.g. expiry).
+        Individual failed writes roll back to their savepoint. Storage errors
+        instead abort the entire transaction, including all nested calls.
+        """
+        if getattr(self._local, "connection", None) is not None:
+            yield
+            return
+        refusal = None
+        try:
+            with self._write() as conn:
+                self._local.connection = conn
+                try:
+                    yield
+                except AgoraError as exc:
+                    refusal = exc
+                finally:
+                    del self._local.connection
+        except OSError as exc:
+            raise AgoraError("unavailable", "Agora audit storage unavailable") from exc
+        if refusal is not None:
+            raise refusal
+
     def initialize(self) -> None:
         folder = os.path.dirname(self._path)
         if folder:
-            os.makedirs(folder, exist_ok=True)
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+        if self._path != ":memory:":
+            fd = os.open(self._path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         with self._write() as conn:
             for stmt in _SCHEMA.split(";"):
                 if stmt.strip():

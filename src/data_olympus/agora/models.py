@@ -1,8 +1,10 @@
 """Agora records. Plain frozen dataclasses; the store persists them."""
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -190,6 +192,11 @@ class Vote:
     status: VoteStatus
     reviewed_by: str | None
     updated_at: float
+
+    @property
+    def revision(self) -> str:
+        """Bind a browser action to every field of the displayed vote."""
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

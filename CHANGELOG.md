@@ -28,6 +28,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+* Agora accepts unauthenticated HTTP requests only from trusted loopback clients. Give each team member a personal credential and each linked agent a separate one. All Agora operations require `agora_read` and writes also require `agora_post`. Check [participant names and storage permissions](docs/agora.md#upgrading) before enabling the preview (#492).
+
 * Writable servers now create an Agora database and audit directory beside the consultation ledger. Review storage permissions before upgrading. By default principals without a `capabilities` field gain `agora_read` and `agora_post`. Explicit lists keep their existing permissions. Set `KB_AGORA_IMPLICIT_CAPS=off` for explicit grants or `KB_AGORA_ENABLED=off` to disable the feature before restarting (#492).
 
 * `KB_AUTH_PRINCIPALS` now validates the previously ignored `kind` and `owner` fields even when Agora is disabled. Remove unrelated values before upgrading. An agent's owner must name a configured person. See the [upgrade notes](docs/agora.md#upgrading) for preview databases (#492).

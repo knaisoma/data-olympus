@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import AgentSession, Autonomy, new_id
 from data_olympus.agora.safety import validate_text
@@ -46,6 +47,7 @@ class SessionService:
     def bind(self, handovers: HandoverService) -> None:
         self.handovers = handovers
 
+    @audited
     def start(self, actor: Participant, *, scope: str, tool: str, host: str,
               skills: Sequence[str] = (), autonomy: str | None = None,
               resume: str | None = None) -> SessionStart:
@@ -106,6 +108,7 @@ class SessionService:
     def require(self, actor: Participant, session_id: str) -> AgentSession:
         return self.heartbeat(actor, session_id)
 
+    @audited
     def end(self, actor: Participant, session_id: str) -> AgentSession:
         self.refresh()
         s = self.ctx.store.end_session(session_id, actor.name, self.ctx.clock())
@@ -114,6 +117,7 @@ class SessionService:
         self.ctx.record("session.end", actor, session=s.id, scope=s.scope)
         return s
 
+    @audited
     def refresh(self) -> list[tuple[AgentSession, str]]:
         settings = self.ctx.settings
         changes = self.ctx.store.refresh_sessions(

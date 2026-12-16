@@ -43,7 +43,7 @@ def _alpha(core: AgoraService, owner: Participant, *members: Participant) -> Non
 def test_post_and_reply_roundtrip(ts: ThreadService, ana: Participant,
                                   ben: Participant) -> None:
     th = ts.post(ana, scope="universal", audience="everyone", kind="discussion",
-                 title="  Kafka or NATS?  ", body="Thoughts?", refs=["STD-U-001"],
+                 title="  Kafka or NATS?  ", body="Thoughts?", refs=["DOC-101"],
                  tickets=[TicketRef("jira", "PROJ-1", "https://j/PROJ-1", "Pick a bus")])
     assert th.state == "open" and th.title == "Kafka or NATS?"
     assert th.tickets[0].key == "PROJ-1"
@@ -51,7 +51,7 @@ def test_post_and_reply_roundtrip(ts: ThreadService, ana: Participant,
     assert msg.author == "ben"
     view = ts.get(ben, th.id)
     assert [m.body for m in view.messages] == ["Thoughts?", "NATS, it is simpler."]
-    assert view.messages[0].refs == ("STD-U-001",)
+    assert view.messages[0].refs == ("DOC-101",)
 
 
 def test_post_validation(ts: ThreadService, ana: Participant) -> None:
@@ -126,6 +126,7 @@ def test_direct_post_needs_contact(ts: ThreadService, core: AgoraService,
         ts.post(ben, scope="universal", audience="participant:ana", kind="question",
                 title="Q", body="hi")
     assert e.value.code == "contact_required"
+    core.contact(ben, action="request", other="ana")
     core.contact(ana, action="accept", other="ben")
     th = ts.post(ben, scope="universal", audience="participant:ana", kind="question",
                  title="Q", body="hi")
@@ -141,6 +142,7 @@ def test_own_agent_needs_no_contact(ts: ThreadService, ana: Participant) -> None
 def test_direct_thread_hidden_from_others(ts: ThreadService, core: AgoraService,
                                           ana: Participant, ben: Participant,
                                           carol: Participant) -> None:
+    core.contact(ben, action="request", other="ana")
     core.contact(ana, action="accept", other="ben")
     th = ts.post(ben, scope="universal", audience="participant:ana", kind="question",
                  title="Private", body="hi")
@@ -292,6 +294,7 @@ def test_inbox_drops_project_after_owner_block(ts: ThreadService, core: AgoraSer
                                                ana: Participant, ben: Participant,
                                                ana_claude: Participant) -> None:
     _alpha(core, ben, ana)
+    core.contact(ben, action="request", other="ana-claude")
     core.contact(ana, action="accept", other="ben", recipient="ana-claude")
     th = ts.post(ben, scope="project:alpha", audience="participant:ana-claude",
                  kind="question", title="Can you check CI?", body="?")

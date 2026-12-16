@@ -4,10 +4,11 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import wraps
+from typing import TYPE_CHECKING, Any, Concatenate, Protocol
 
 from data_olympus.agora.models import Participant, ParticipantRecord
-from data_olympus.principals import CAP_AGORA_ADMIN
+from data_olympus.principals import CAP_AGORA_ADMIN, CAP_AGORA_READ
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,6 +75,7 @@ class AgoraContext:
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.store = store
+        audit.require_private_writes()
         self.audit = audit
         self.settings = settings
         self.kb_categories = kb_categories
@@ -111,7 +113,7 @@ class AgoraContext:
         participant seen before with auth off."""
         if self.settings.auth_on:
             principal = self.principal_lookup(name)
-            if principal is None:
+            if principal is None or not principal.has(CAP_AGORA_READ):
                 return None
             seen = self.store.get_participant(name)
             return ParticipantRecord(
@@ -139,7 +141,7 @@ class AgoraContext:
 
     def all_names(self) -> list[str]:
         if self.settings.auth_on and self.principal_list is not None:
-            return [p.name for p in self.principal_list()]
+            return [p.name for p in self.principal_list() if p.has(CAP_AGORA_READ)]
         names = [r.name for r in self.store.list_participants()]
         if not self.settings.auth_on and self.settings.local_person not in names:
             names.append(self.settings.local_person)
@@ -156,3 +158,19 @@ class AgoraContext:
     def source(self, name: str) -> dict[str, str | None] | None:
         actor = self.participant_for(name)
         return actor.source if actor else None
+
+
+class _Service(Protocol):
+    ctx: AgoraContext
+
+
+def audited[S: _Service, **P, R](method: Callable[Concatenate[S, P], R]) -> Callable[
+    Concatenate[S, P], R
+]:
+    """Group a synchronous mutation and its audit append on the same worker."""
+    @wraps(method)
+    def call(service: S, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with service.ctx.store.audited():
+            return method(service, *args, **kwargs)
+
+    return call

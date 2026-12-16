@@ -44,6 +44,7 @@ class AuditLog:
         self, *, log_path: str, hmac_key: str = "", max_bytes: int = 0,
     ) -> None:
         self._path = log_path
+        self._durable = False
         self._hmac_key = hmac_key or ""
         # Size-based rotation threshold in bytes. 0 (the default) disables
         # rotation entirely, so an operator who never sets KB_AUDIT_MAX_BYTES keeps
@@ -136,6 +137,25 @@ class AuditLog:
         os.rename(self._path, self._rotated_path_for(time.time()))
 
     # --- public API --------------------------------------------------------
+    def require_private_writes(self) -> None:
+        """Check the Agora destination at startup, before accepting writes."""
+        os.makedirs(os.path.dirname(self._path) or ".", mode=0o700, exist_ok=True)
+        with self._lock:
+            fd = self._private_open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+            os.close(fd)
+            self._durable = True
+
+    @staticmethod
+    def _private_open(path: str, flags: int) -> int:
+        fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
     def append(self, event: dict[str, Any]) -> None:
         """Append a single JSON object as one line, chained to the previous event.
 
@@ -153,8 +173,12 @@ class AuditLog:
             chained["prev_hash"] = self._last_hash
             chained["hash"] = self._digest(self._canonical(chained))
             line = json.dumps(chained, ensure_ascii=False)
-            with open(self._path, "a", encoding="utf-8") as f:
+            opener = self._private_open if self._durable else None
+            with open(self._path, "a", encoding="utf-8", opener=opener) as f:
                 f.write(line + "\n")
+                if self._durable:
+                    f.flush()
+                    os.fsync(f.fileno())
             self._last_hash = chained["hash"]
 
     def verify(self) -> tuple[bool, int]:

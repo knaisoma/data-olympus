@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
+from data_olympus.agora.transport import local_request
 from data_olympus.principals import (
     CAP_BOOTSTRAP,
     CAP_PROPOSE,
@@ -966,7 +967,9 @@ def register_routes(
                 # audited but never clear the gate. Omitted -> explicit (old
                 # clients are real agent calls).
                 trigger=body.get("trigger", "explicit"),
-                agora=state.agora, principal=principal,
+                agora=(state.agora if state.agora is not None and
+                       (state.agora.ctx.settings.auth_on or local_request(request)) else None),
+                principal=principal,
             )
             return JSONResponse(resp.model_dump(exclude_none=True))
 

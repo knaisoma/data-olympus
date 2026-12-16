@@ -40,6 +40,8 @@ class EventService:
         return names
 
     def _reader(self, actor: Participant) -> Participant | None:
+        if self.access.excluded(actor):
+            return None
         if not self.ctx.settings.auth_on:
             return actor
         principal = self.ctx.principal_lookup(actor.name)

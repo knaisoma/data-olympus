@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import INSTANCE, EventSpec, Membership, Scope
 from data_olympus.agora.scopes import ScopeRef, parse_scope
@@ -56,6 +57,7 @@ class Access:
         assert stored is not None
         return stored
 
+    @audited
     def resolve_scope(self, actor: Participant, raw: str, *, claim: bool) -> Scope:
         """The scope ``raw`` names, seeding a KB scope on first sight.
 
@@ -96,6 +98,14 @@ class Access:
     def instance_blocked(self, name: str) -> bool:
         return self._blocked(INSTANCE, name)
 
+    def excluded(self, actor: Participant) -> bool:
+        return self.ctx.settings.auth_on and (
+            self.instance_blocked(actor.name) or
+            bool(actor.owner and self.instance_blocked(actor.owner)))
+
+    def require_active(self, actor: Participant) -> None:
+        self.require(not self.excluded(actor), "Agora access is blocked")
+
     def is_effective_member(self, project: str, name: str) -> bool:
         rec = self.ctx.known(name)
         if rec is None:
@@ -125,12 +135,10 @@ class Access:
 
     # --- visibility ---------------------------------------------------------
     def can_read_scope(self, actor: Participant, scope: Scope) -> bool:
-        if not self.ctx.settings.auth_on or actor.admin:
+        if self.excluded(actor):
+            return False
+        if not self.ctx.settings.auth_on or actor.admin or scope.tier in ("T1", "T2"):
             return True
-        if scope.tier in ("T1", "T2"):
-            if self.instance_blocked(actor.name):
-                return False
-            return not (actor.owner and self.instance_blocked(actor.owner))
         project = project_of(scope.id)
         return project is not None and self.is_effective_member(project, actor.name)
 

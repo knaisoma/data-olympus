@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from data_olympus.agora.context import body_fields
+from data_olympus.agora.context import audited, body_fields
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import EventSpec, Message, Thread, TicketRef, TicketSystem, new_id
 from data_olympus.agora.safety import fts_query, validate_text
@@ -289,6 +289,7 @@ class ThreadService:
             fetch = min(fetch * 4, _FETCH_CAP)
 
     # --- posting ----------------------------------------------------------
+    @audited
     def post(
         self, actor: Participant, *, scope: str, audience: str, kind: str, title: str,
         body: str = "", refs: Sequence[str] = (),
@@ -399,6 +400,7 @@ class ThreadService:
             "declined_by": [],
         }
 
+    @audited
     def reply(self, actor: Participant, thread_id: str, body: str,
               refs: Sequence[str] = (), *, session: str | None = None,
               answer: bool = False) -> Message:
@@ -453,6 +455,7 @@ class ThreadService:
         return short_text(outcome, field="outcome", max_chars=TITLE_MAX_CHARS,
                           required=required)
 
+    @audited
     def set_state(self, actor: Participant, thread_id: str,
                   state: Literal["answered", "closed"], outcome: str = "") -> Thread:
         if state not in ("answered", "closed"):
@@ -559,6 +562,7 @@ class ThreadService:
                    limit: int = 50) -> tuple[builtins.list[InboxItem], bool]:
         """The inbox and whether an action query hit its scan bound (then the
         oldest outstanding items may be missing, and the caller is told so)."""
+        self.access.require_active(actor)
         limit = max(1, min(int(limit), 200))
         self.handovers.run_timers()
         names = [actor.name]
@@ -571,7 +575,7 @@ class ThreadService:
         truncated = False
         for name in names:
             who = actor if name == actor.name else self.ctx.participant_for(name)
-            if who is None:
+            if who is None or self.access.excluded(who):
                 continue
             part, cut = self._inbox_for(actor, who, person)
             truncated = truncated or cut

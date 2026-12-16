@@ -112,6 +112,7 @@ def test_direct_thread_headline_hidden_from_other_members(
     ana: Participant, ben: Participant, carol: Participant, admin: Participant,
 ) -> None:
     _alpha(core, ana, ben, carol)
+    core.contact(ana, action="request", other="ben")
     core.contact(ben, action="accept", other="ana")
     carol_before = hs.count_since(carol, ds)  # membership headlines she may see
     th, opt = _decision(ts, ana, scope="project:alpha", audience="participant:ben",
@@ -462,6 +463,7 @@ def test_needs_you_excludes_activity(hs: HighlightService, ts: ThreadService,
                                      ds: DecisionService, core: AgoraService,
                                      ana: Participant, ben: Participant) -> None:
     core.subscribe(ben, scope="universal")
+    core.contact(ana, action="request", other="ben")
     core.contact(ben, action="accept", other="ana")
     ts.post(ana, scope="universal", audience="everyone", kind="discussion", title="Chat",
             body="x")

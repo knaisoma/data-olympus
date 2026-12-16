@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from data_olympus.agora.access import project_of
-from data_olympus.agora.context import body_fields
+from data_olympus.agora.context import audited, body_fields
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import fit_headline
 from data_olympus.agora.models import (
@@ -116,6 +116,11 @@ class HandoverService:
         self.access.require(candidate is not None and
                             self.access.can_read_thread(candidate, thread),
                             "the candidate cannot read this hand-over")
+        if session_id:
+            attending = self.store.get_session(session_id)
+            self.access.require(attending is not None and attending.participant == name
+                                and project_of(attending.scope) == project_of(thread.scope),
+                                "the session must attend this project")
         if thread.audience_type == "participant":
             if not takeover:
                 raise AgoraError("invalid", "accept this named hand-over instead")
@@ -175,6 +180,8 @@ class HandoverService:
                 dest = self.store.get_session(after.holding_session)
                 if not dest or dest.participant != after.holder or dest.state == "ended":
                     return None
+                self.access.require(project_of(dest.scope) == project_of(current.scope),
+                                    "the session must attend this project")
                 if event.type == "handover_moved" and dest.state != "active":
                     return None
             if after.holder and (current.holder != after.holder or
@@ -218,6 +225,7 @@ class HandoverService:
                              checkpoint=checkpoint, to_session=to_session,
                              expected_version=expected_version)
 
+    @audited
     def _respond(self, actor: Participant, thread_id: str, action: str, *,
                  note: str = "", outcome: str = "", session: str | None = None,
                  checkpoint: CheckpointInput | None = None,
@@ -384,6 +392,7 @@ class HandoverService:
             thread.holder, self._owner(thread.holder), thread.originator))
         return ThreadWrite(after, message, highlight, event)
 
+    @audited
     def _apply_due(self, ids: list[str], decide: Callable[[Thread], ThreadWrite | None],
                    action: str) -> int:
         count = 0
@@ -392,6 +401,8 @@ class HandoverService:
                 if self.store.update_thread_if(thread_id, decide):
                     count += 1
                     self.ctx.record(action, None, thread=thread_id)
+            except OSError:
+                raise
             except Exception:
                 logger.exception("Could not apply %s to thread %s", action, thread_id)
         return count
@@ -435,6 +446,7 @@ class HandoverService:
                                         newest_first=True)
         return events[0] if events else None
 
+    @audited
     def status(self, actor: Participant, thread_id: str, *,
                session: str | None = None) -> HandoverStatus:
         if session is not None:
@@ -444,6 +456,12 @@ class HandoverService:
             thread = self.load(actor, thread_id)
             sid = thread.holding_session
             holding = self.store.get_session(sid) if sid else None
+            if holding and (holding.participant != thread.holder
+                            or project_of(holding.scope) != project_of(thread.scope)
+                            or not self.access.can_read_scope(
+                                actor, self.access.scope_record(holding.scope))):
+                holding = None
+                thread = replace(thread, holding_session=None)
             progress_at = thread.payload.get("last_progress_at")
             progress = self._latest(thread, "progress") if progress_at is not None else None
             last = (self.store.get_message(progress.message_id)
@@ -494,6 +512,7 @@ class HandoverService:
                 reasons.append(("status_requested", request.created_at))
         return reasons
 
+    @audited
     def takeover(self, actor: Participant, thread_id: str,
                  action: Literal["request", "approve", "reject"], *,
                  note: str = "", session: str | None = None,

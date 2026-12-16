@@ -11,6 +11,7 @@ from fastmcp.skills.provider import SkillCatalog, SkillCatalogProvider
 
 from data_olympus.agora.preferences import disabled
 from data_olympus.agora.status import participant
+from data_olympus.agora.transport import trusted_mcp
 from data_olympus.principals import CAP_AGORA_READ
 
 if TYPE_CHECKING:
@@ -39,7 +40,8 @@ class AgoraSkills(SkillCatalogProvider):
 
         headers = get_http_headers(include={"authorization"})
         principal = self.registry.resolve(headers.get("authorization"))
-        if not principal.has(CAP_AGORA_READ):
+        if not principal.has(CAP_AGORA_READ) or (
+                not self.registry.auth_configured and not trusted_mcp()):
             return {}
         try:
             actor = participant(self.agora, principal, "")

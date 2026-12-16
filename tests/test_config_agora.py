@@ -93,8 +93,8 @@ def test_agora_local_person_falls_back_when_getuser_raises(
 
 
 def test_agora_local_person_uses_os_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("getpass.getuser", lambda: "ajdelaguila")
-    assert load_config().agora_local_person == "ajdelaguila"
+    monkeypatch.setattr("getpass.getuser", lambda: "alex")
+    assert load_config().agora_local_person == "alex"
 
 
 @pytest.mark.parametrize("var,value", [
