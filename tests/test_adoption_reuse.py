@@ -205,3 +205,72 @@ def test_next_cycle_without_main_ahead_of_the_tag_is_refused(tmp_path):
     cut.git("checkout", "-q", "-b", "release/new")
     with pytest.raises(VersionError, match="strict ancestor of the anchor"):
         cut.preflight()
+
+
+def recovery_cut(tmp_path, monkeypatch):
+    """The failed candidate and the untagged squash have identical trees."""
+    from scripts import sdlc_version as engine
+
+    cut = Cut(tmp_path / "recovery")
+    cut.retire()
+    base = cut.git("rev-parse", "HEAD")
+    cut.git("tag", "-a", "v0.12.2", "-m", "stable", base)
+    for n in range(1, 11):
+        cut.write("file", str(n))
+        previous = cut.commit(f"fix: change {n}")
+    cut.git("tag", "-a", "0.12.3-rc.10", "-m", "reviewed", previous)
+    squash = cut.git("commit-tree", f"{previous}^{{tree}}", "-p", base, "-m", "release: 0.12.3")
+    cut.git("checkout", "-q", "-B", "main", squash)
+    cut.write("repair", "recovery")
+    cut.anchor = cut.commit("fix(release): preserve the previous candidate numbers")
+    cut.write("release/ADOPTION.json", json.dumps({"anchor": cut.anchor, "base": "0.12.2"}))
+    cut.c = cut.commit("chore(release): record adoption cut")
+    cut.git("checkout", "-q", "-B", "release/new")
+    monkeypatch.setattr(engine, "_RECOVERY_BASE", base)
+    monkeypatch.setattr(engine, "_RECOVERY_HEAD", previous)
+    monkeypatch.setattr(engine, "_RECOVERY_SQUASH", squash)
+    return cut
+
+
+def test_recovery_keeps_zero_then_resumes_after_ten(tmp_path, monkeypatch):
+    cut = recovery_cut(tmp_path, monkeypatch)
+    zero = cut.trusted()
+    assert zero["N"] == 0 and not zero["promotable"]
+    cut.write("image", "fixed")
+    cut.retire()
+    first = cut.trusted()
+    assert first["candidate"] == "0.12.3-rc.11"
+    assert first["pypi_version"] == "0.12.3rc11"
+    assert first["promotable"] and first["N"] == 11
+    cut.write("image", "next")
+    cut.commit("fix: another correction")
+    assert cut.trusted()["N"] == 12
+    record = promote(cut, cut.trusted())
+    assert record["candidate_tag"] == "0.12.3-rc.12"
+    assert "release: 0.12.3" in record["notes"]
+
+
+def test_recovery_rejects_replaced_candidate_tag(tmp_path, monkeypatch):
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    cut.git("tag", "-f", "0.12.3-rc.10", cut.c)
+    with pytest.raises(VersionError, match="recovery"):
+        cut.trusted()
+
+
+def test_recovery_cannot_carry_to_a_different_target(tmp_path, monkeypatch):
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    cut.write("major", "new interface")
+    cut.commit("feat!: different release")
+    assert cut.trusted()["candidate"] == "0.13.0-rc.2"
+
+
+def test_recovery_rejects_an_unrelated_squash(tmp_path, monkeypatch):
+    from scripts import sdlc_version as engine
+
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    monkeypatch.setattr(engine, "_RECOVERY_SQUASH", cut.anchor)
+    with pytest.raises(VersionError, match="recovery"):
+        cut.trusted()

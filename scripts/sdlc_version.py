@@ -209,6 +209,33 @@ def _check_ratification(
         ) from error
 
 
+# Issue #584. Stable publication stopped after this squash. For the approved
+# recovery only, include the ten commits that produced the immutable RCs
+# alongside the new commits. Never read an offset from candidate data.
+_RECOVERY_BASE = "b0d4dcc8c0b3614686f26e1092fec598c5b6d717"
+_RECOVERY_SQUASH = "1efbbe9f90f37be4abf0ea00139dc035f19a2e6c"
+_RECOVERY_HEAD = "771435bff6242380bde3fa3b87f4358990f93fa7"
+
+
+def _recovery_count(git: Git, cut: str) -> int:
+    """Require the original reviewed RC, its identical squash and one tooling repair."""
+    tag = "refs/tags/0.12.3-rc.10"
+    anchor = git.resolve(f"{cut}^")
+    if (
+        git.run("show", "-s", "--format=%P", anchor).strip() != _RECOVERY_SQUASH
+        or git.run("show", "-s", "--format=%P", _RECOVERY_SQUASH).strip() != _RECOVERY_BASE
+        or git.resolve(tag) != _RECOVERY_HEAD
+        or git.run("rev-parse", f"{_RECOVERY_HEAD}^{{tree}}")
+        != git.run("rev-parse", f"{_RECOVERY_SQUASH}^{{tree}}")
+        or not git.ancestor(_RECOVERY_BASE, _RECOVERY_HEAD)
+    ):
+        raise VersionError("bad_adoption", "unverified recovery history for #584")
+    prior = int(git.run("rev-list", "--count", f"{_RECOVERY_BASE}..{_RECOVERY_HEAD}"))
+    if prior != 10:
+        raise VersionError("bad_adoption", "unexpected recovery count for #584")
+    return prior
+
+
 def compute_version(
     *, cwd: str | Path, head: str, main: str, branch: str,
     bootstrap: dict[str, str] | None = None,
@@ -334,6 +361,8 @@ def compute_version(
             target = f"{major}.{minor + 1}.0"
         else:
             target = f"{major}.{minor}.{patch + 1}"
+    if adoption and start == _RECOVERY_BASE and target == "0.12.3" and count:
+        count += _recovery_count(git, b)
     hotfix = branch == "hotfix/new"
     candidate = f"{target}-{'hotfix.rc' if hotfix else 'rc'}.{count}"
     adoption_retired = not git.run("ls-tree", h, "--", "release/ADOPTION.json").strip()
