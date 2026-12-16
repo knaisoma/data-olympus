@@ -57,3 +57,24 @@ def test_fastembed_is_never_a_core_dependency(requires_dist: list[Requirement]) 
         assert not _fastembed_applies(requires_dist, "metrics", python)
     fastembed = [req for req in requires_dist if req.name == "fastembed"]
     assert fastembed and all(req.marker is not None for req in fastembed)
+
+
+@pytest.mark.parametrize("python", ["3.13", "3.14", "3.15"])
+def test_optional_installs_exclude_affected_filelock(
+    requires_dist: list[Requirement], python: str,
+) -> None:
+    # A pip install uses wheel metadata, even in an environment with an older
+    # filelock already present. Match the Python markers of its parent extras.
+    for extra in ("", "metrics", "dev", "embeddings", "bench"):
+        env = {"python_version": python, "python_full_version": f"{python}.0", "extra": extra}
+        active = [r for r in requires_dist if r.name == "filelock"
+                  and (r.marker is None or r.marker.evaluate(env))]
+        expected = extra == "bench" or _fastembed_applies(requires_dist, extra, python)
+        assert bool(active) == expected
+        for req in active:
+            assert "4.2.12" not in req.specifier
+            assert "4.2.99" not in req.specifier
+            assert "4.3.3" not in req.specifier
+            assert "4.4.1" not in req.specifier
+            assert "4.4.2" in req.specifier
+            assert "4.6.1" in req.specifier

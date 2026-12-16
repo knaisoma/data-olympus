@@ -170,16 +170,39 @@ def strip_automation_markers(message: str) -> str:
     return message if len(kept) == len(lines) else "\n".join(kept)
 
 
+# A past fix includes a validation report between the upgrade guidance and
+# the advisory table. Omit only that exact report from published notes. A
+# similarly named section in another message may contain migration steps.
+OBSOLETE_VERIFICATION_SHA256 = "72f01b7cad139864d8ccdab13e4cbcf33ca9e1fec3cb5613fd1ff107d51402ed"
+
+
+def strip_obsolete_verification(message: str) -> str:
+    subject = "fix: attribute bootstrap commits and update the filelock dependency (#575)"
+    if not message.startswith(subject + "\n"):
+        return message
+    before, heading, rest = message.partition("\n\n## Verification\n\n")
+    report, boundary, after = rest.partition(
+        "\n\n<details>\n<summary>Advisory mapping for this patch</summary>"
+    )
+    if not heading or not boundary:
+        return message
+    if hashlib.sha256(report.encode()).hexdigest() != OBSOLETE_VERIFICATION_SHA256:
+        return message
+    return before + boundary + after
+
+
 def render_notes(*, target: str, messages: list[str], normalize: bool = True) -> str:
     """Pure deterministic notes, retaining commit bodies and migration details.
 
-    Marker lines are removed (strip_automation_markers). ``normalize=False`` renders the commit
-    bodies as they are, which is what a comparison with notes published before the normalizer
-    existed needs (the 0.11.4 notes carry four markers).
+    Normalization removes marker lines and one obsolete verification report.
+    ``normalize=False`` renders the commit bodies as they are, which is what a comparison with notes
+    published before the normalizer existed needs (the 0.11.4 notes carry four markers).
     """
     sections: dict[int, list[str]] = {3: [], 2: [], 1: [], 0: []}
     for message in map(strip_automation_markers, messages) if normalize else messages:
         impact = _impact(message)
+        if normalize:
+            message = strip_obsolete_verification(message)
         lines = message.rstrip("\n").splitlines()
         entry = "- " + lines[0]
         if len(lines) > 1:

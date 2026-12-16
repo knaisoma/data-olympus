@@ -18,14 +18,26 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+* SPEC.md section 4.2 and docs/okf-profile.md now point to the current OKF discussion on relationship fields (open-knowledge-format#16) and mark the old knowledge-catalog threads (#148, #151, #159) as historical (#527).
 * Repository: documentation (`docs/`, except `docs/releases/`), tests (`tests/`, except the vendored `tests/okf/reference.json` that the pin workflow reads and the release-verification test `tests/test_rc_verify_and_publish.py`), `CHANGELOG.md` and `README.md` no longer need a code owner review. Every other path keeps the admins team as its code owner, and a test checks the effective ownership with last-match-wins semantics. The release-path workflows (candidate build and publication, promotion, recut and hotfix cut) no longer restore a shared cache: every setup-uv step sets `enable-cache: false`, the QEMU step sets `cache-image: false` and every Buildx step sets `cache-binary: false`, so a cache written on `main` by CI, which runs the unowned tests, can never reach a job that builds a candidate or holds a release credential. A test lists every action those workflows use and requires each cache that is on by default to be turned off explicitly.
 
 ### Security
+
+* The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
+
+* The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
+* Project bootstrap commits now record the authenticated principal in the `KB-Principal` trailer, matching the audit log. Startup rejects principal names with embedded line breaks, NUL characters or invalid Unicode that would prevent this attribution (#536).
+
+* Optional `KB_AUTH_REQUIRED=true` makes startup fail, naming the setting and never printing a value, when no usable principal is configured, including an empty or whitespace-only `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`. `/api/v1/health` and `kb_health` now report `auth_required` and `auth_configured` to authenticated callers. Unset keeps today's behavior (#367).
 
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
 
+* When authentication is required, Python callers who supply `auth_principals` must pass a list. A single token still works on its own. Errors for duplicate principal names identify the entry number and keep the name private. Startup verifies that the registry used by REST and MCP has a credential before starting the service (#367).
+* Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` when there is no `action_path` or the tool is not a known file-write tool (missing or unrecognized tool names keep the command net). A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
+* The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).
+* REST: the propose and resolve status maps now fail closed. An unrecognised `rejected_*` status answers 400 on both routes instead of falling through to 200 on resolve, so a refusal added without a mapping can never read as applied.
 * `parse_frontmatter` now closes the block only on a `---` line at column zero. An indented `---` is YAML content, not a closer: `yaml.safe_dump` renders a value containing a newline followed by `---` (reachable through the server-rendered free-text fields `created_by`, `tags`, `evidence`, and `capture` values) as a quoted scalar whose continuation lines are indented, so the old `strip()` comparison ended the block inside the value and the document was refused as `invalid_frontmatter` for a reason the caller could not see. Trailing spaces and carriage returns on the closer stay tolerated, matching the pre-existing CRLF handling (issue #317).
 * Sessions: the idle-session reaper no longer closes a session while a request is in flight. A tool call over POST that ran longer than `KB_SESSION_IDLE_TIMEOUT_SEC` with no GET stream open could be reaped mid-call. Every in-flight request now keeps its session active until it finishes (#316).
 * The pull request title check accepts the breaking-change footer of a release pull request where the release notes put it: the notes keep each commit body indented by two spaces under its entry, so `lint-title` failed on every release whose source commits carry a breaking-change footer (it failed on the 0.12.0 release pull request). Only a `release: X.Y.Z` pull request from `release/new` or `hotfix/new` into `main` accepts that indentation; every other pull request still needs the footer at the start of a line.

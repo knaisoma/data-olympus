@@ -83,6 +83,12 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 RUN apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini
 
+# The runtime uses the prebuilt environment. Drop the base image's installer
+# and its bootstrap copy, both of which bundle their own dependency versions.
+RUN python -I -m pip uninstall --yes pip \
+    && rm -f /usr/local/bin/pip \
+    && python -I -c 'import ensurepip, pathlib, shutil; shutil.rmtree(pathlib.Path(ensurepip.__file__).parent)'
+
 # The virtual environment and the project, built in the build stage. No uv.
 COPY --from=build /app /app
 WORKDIR /app

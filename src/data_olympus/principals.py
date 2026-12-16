@@ -169,14 +169,25 @@ class PrincipalRegistry:
         # construction rather than resolved silently: an operator who meant two
         # identities must say so, and one who meant an alias can say that too.
         seen_names = {"operator"} if auth_token else set()
-        for spec in principals or []:
+        for number, spec in enumerate(principals or [], start=1):
             token = str(spec.get("token", "")).strip()
             if not token:
                 continue
             name = str(spec.get("name", "")).strip() or "agent"
+            # The authenticated name must fit one KB-Principal Git trailer.
+            # Reject it at startup before a write can fail without an audit event.
+            # JSON escapes can decode to lone surrogates that the UTF-8 audit
+            # log and Git cannot store. Never include a configured value here.
+            try:
+                name.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("principal name must be valid UTF-8") from None
+            if name.splitlines() != [name] or "\x00" in name:
+                raise ValueError("principal name must be a single line without NUL")
             if name in seen_names:
                 raise ValueError(
-                    f"duplicate principal name {name!r}: principal names are "
+                    f"KB_AUTH_PRINCIPALS entry {number}: duplicate principal name. "
+                    "Principal names are "
                     "ownership identities and must be unique. Give each "
                     "credential its own 'name'."
                 )

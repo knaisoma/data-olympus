@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import logging
 import time
 from typing import TYPE_CHECKING, Annotated, Any
@@ -28,6 +29,7 @@ from data_olympus.auth import PathBlocklist
 from data_olympus.config import (
     PATH_SOURCE_DEFAULT,
     Config,
+    check_auth_required,
     corpus_path_problem,
     load_config,
 )
@@ -496,6 +498,7 @@ def build_app(
     kb_git_branch: str = "main",
     auth_token: str = "",
     auth_principals: list[dict[str, Any]] | None = None,
+    auth_required: bool = False,
     audit_hmac_key: str = "",
     audit_max_bytes: int = 0,
     ledger_path: str | None = None,
@@ -559,7 +562,8 @@ def build_app(
         worktree_idle_sec=worktree_idle_sec,
         git_key_path=git_key_path,
         auth_token=auth_token,
-        auth_principals=auth_principals or [],
+        auth_principals=auth_principals if auth_principals is not None else [],
+        auth_required=auth_required,
         audit_hmac_key=audit_hmac_key,
         audit_max_bytes=audit_max_bytes,
         session_idle_timeout_sec=session_idle_timeout_sec,
@@ -591,6 +595,20 @@ def build_app(
     # remains only for direct callers that construct the app from arguments.
     if loaded_config is not None:
         config = loaded_config
+        if auth_required and not config.auth_required:
+            config = dataclasses.replace(config, auth_required=True)
+    # Validate the same snapshot used for both transports, before starting
+    # the index or any background work. A one-shot iterable is not a list.
+    if config.auth_required and not isinstance(config.auth_principals, list):
+        raise ValueError("KB_AUTH_REQUIRED needs a list for KB_AUTH_PRINCIPALS")
+    principals = list(config.auth_principals)
+    if config.auth_required:
+        check_auth_required(config.auth_token, principals)
+        if config.auth_token and not config.auth_token.strip():
+            config = dataclasses.replace(config, auth_token="")
+    registry = PrincipalRegistry(auth_token=config.auth_token, principals=principals)
+    if config.auth_required and not registry.auth_configured:
+        raise ValueError("KB_AUTH_REQUIRED is set but no usable principal was registered")
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
     # #38, KB_SYNONYMS / KB_SYNONYMS_MODE) composed with corpus co-occurrence
     # expansion (issue #40, KB_COOCCURRENCE_*). Synonyms run FIRST, then
@@ -814,7 +832,11 @@ def build_app(
         # auth is configured (issue #270), matching the REST /health redaction.
         principal = _current_principal.get()
         authorized = (not registry.auth_configured) or principal.authenticated
-        resp = resp.redact_path_locks(authorized=authorized)
+        resp = resp.redact_path_locks(authorized=authorized).with_auth_state(
+            required=state.config.auth_required,
+            configured=registry.auth_configured,
+            authorized=authorized,
+        )
         return shape_response(resp, verbose=verbose)
 
     @app.tool(title="KB Outline", annotations=READ_ONLY_TOOL)
@@ -1458,11 +1480,6 @@ def build_app(
                 return {"recorded": False, "error": str(e)}
             return resp.model_dump()
 
-    # Read from the running config, not this function's own arguments, so the
-    # registry that enforces authentication and state.config cannot disagree
-    # (issue #291). The registry treats None and [] alike.
-    registry = PrincipalRegistry(auth_token=config.auth_token,
-                                 principals=list(config.auth_principals))
     # Outermost: keep submitted tool input out of validation and unknown-tool
     # errors and out of FastMCP's logs (see mcp_sanitize).
     from data_olympus.mcp_sanitize import ArgumentSanitizingMiddleware, install_log_filter
@@ -1539,7 +1556,8 @@ def build_app_from_config(config: Config, *, bootstrap_now: bool = True) -> Fast
         git_key_path=config.git_key_path,
         kb_git_branch=config.kb_git_branch,
         auth_token=config.auth_token,
-        auth_principals=list(config.auth_principals),
+        auth_principals=config.auth_principals,
+        auth_required=config.auth_required,
         audit_hmac_key=config.audit_hmac_key,
         audit_max_bytes=config.audit_max_bytes,
         ledger_path=config.ledger_path,
