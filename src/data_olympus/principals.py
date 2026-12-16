@@ -174,6 +174,10 @@ class PrincipalRegistry:
             if not token:
                 continue
             name = str(spec.get("name", "")).strip() or "agent"
+            # The authenticated name must fit one KB-Principal Git trailer.
+            # Reject it at startup before a write can fail without an audit event.
+            if name.splitlines() != [name] or "\x00" in name:
+                raise ValueError("principal name must be a single line without NUL")
             if name in seen_names:
                 raise ValueError(
                     f"duplicate principal name {name!r}: principal names are "

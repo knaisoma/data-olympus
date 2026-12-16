@@ -7,6 +7,8 @@ import subprocess
 import httpx
 import pytest
 
+from data_olympus.onboarding import OnboardingStatus
+from data_olympus.onboarding_inflight import BootstrapInFlight
 from data_olympus.server import build_app
 
 
@@ -123,6 +125,7 @@ def _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch, seed=None
         auth_principals=[
             {"name": "alice", "token": "ta",
              "capabilities": ["read", "propose", "auto_commit", "resolve", "bootstrap"]},
+            {"name": "bob", "token": "tb", "capabilities": ["read", "resolve"]},
         ],
     )
     return app.http_app(), log
@@ -131,6 +134,65 @@ def _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch, seed=None
 @pytest.fixture
 def principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
     return _make_principal_app(tmp_kb, tmp_index_path, tmp_path, monkeypatch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "code"), [
+    ("rejected_empty_bundle", 400),
+    ("rejected_already_onboarded", 400),
+    ("rejected_already_in_progress", 409),
+    ("committed", 201),
+    ("pending_confirmation", 202),
+])
+async def test_bootstrap_attribution(principal_app, tmp_kb, tmp_path, monkeypatch, status, code):
+    app, _ = principal_app
+    if status == "rejected_already_onboarded":
+        monkeypatch.setattr(
+            "data_olympus.tools_onboarding.compute_status",
+            lambda **_kwargs: OnboardingStatus("onboarded", "demo", None),
+        )
+    if status == "rejected_already_in_progress":
+        guard = BootstrapInFlight(str(tmp_path / "bootstrap-inflight"))
+        assert guard.claim("demo", None) is not None
+
+    files = [{"target_path": "projects/demo/README.md",
+              "postimage": "---\nid: projects-demo-README\ntype: project\n"
+                           "status: draft\ntier: T3\n---\n# Demo\n"}]
+    parked = status == "pending_confirmation"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        headers={"Authorization": "Bearer ta"},
+    ) as client:
+        response = await client.post("/api/v1/onboarding/bootstrap", json={
+            "workspace": "demo", "source_session": "s", "agent_identity": "untrusted",
+            "confidence": 0.4 if parked else 0.99,
+            "files": [] if status == "rejected_empty_bundle" else files,
+        })
+        assert response.status_code == code, response.text
+        body = response.json()
+        assert body["status"] == status
+        if parked:
+            resolved = await client.post(
+                f"/api/v1/resolve/{body['pending_id']}", json={"decision": "approve"},
+                headers={"Authorization": "Bearer tb"},
+            )
+            assert resolved.status_code == 200, resolved.text
+            body = resolved.json()
+        events = (await client.get("/api/v1/audit")).json()["events"]
+
+    assert [(e["status"], e["principal"]) for e in events if e["event_type"] == "bootstrap"] == [
+        (status, "alice"),
+    ]
+    if parked:
+        assert [e["principal"] for e in events if e["event_type"] == "resolve"] == ["bob"]
+    if code >= 400:
+        assert body["commit_sha"] is None and body["pending_id"] is None
+        return
+    trailer = subprocess.check_output(
+        ["git", "-C", str(tmp_kb), "show", "-s",
+         "--format=%(trailers:key=KB-Principal,valueonly)", body["commit_sha"]], text=True,
+    )
+    assert trailer.strip().splitlines() == ["bob" if parked else "alice"]
 
 
 @pytest.fixture

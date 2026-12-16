@@ -17,6 +17,14 @@ from data_olympus.principals import (
 TOKEN = "operator-secret"
 
 
+@pytest.mark.parametrize("separator", list("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029\x00"))
+def test_principal_name_must_fit_one_git_trailer(separator) -> None:
+    with pytest.raises(ValueError, match="principal name") as exc:
+        PrincipalRegistry(principals=[{"name": f"alice{separator}bob", "token": TOKEN}])
+    assert "alice" not in str(exc.value)
+    assert TOKEN not in str(exc.value)
+
+
 def test_no_auth_configured_resolves_local_trusted() -> None:
     reg = PrincipalRegistry()
     assert reg.auth_configured is False

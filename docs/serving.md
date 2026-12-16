@@ -661,7 +661,9 @@ session, and ask for their draft. With no principals configured every caller can
 already resolve any entry, so the readback is open there too and matches the
 posture of every other write surface.
 
-Principal names are ownership identities, so they must be unique. The registry
+Principal names must fit on one line in the `KB-Principal` Git trailer.
+Startup rejects names containing embedded line breaks or NUL characters.
+Names are ownership identities, so they must be unique. The registry
 refuses a configuration with two credentials of the same name, including two
 unnamed ones, because they would otherwise share ownership of each other's
 drafts.
