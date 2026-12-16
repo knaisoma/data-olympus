@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -275,9 +276,10 @@ def run(
     is_distribution = artifact.suffix == ".whl" or artifact.name.endswith(".tar.gz")
     if not artifact.is_file() or not is_distribution:
         raise ValueError(f"distribution artifact does not exist: {artifact}")
-    scratch = root / "to-delete" / "wheel-smoke"
-    shutil.rmtree(scratch, ignore_errors=True)
-    scratch.mkdir(parents=True)
+    # Other interpreter and artifact checks can run in this checkout at once.
+    parent = root / "to-delete"
+    parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="wheel-smoke-", dir=parent))
     try:
         venv = scratch / "venv"
         base_env = dict(os.environ)
