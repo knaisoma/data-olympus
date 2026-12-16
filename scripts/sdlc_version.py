@@ -212,6 +212,7 @@ def _check_ratification(
 # Issue #584. Stable publication stopped after this squash. For the approved
 # recovery only, include the ten commits that produced the immutable RCs
 # alongside the new commits. Never read an offset from candidate data.
+_RECOVERY_BASE_TAG = "e65969b6663794bcaf28e7896e584eb9c5e9c893"
 _RECOVERY_BASE = "b0d4dcc8c0b3614686f26e1092fec598c5b6d717"
 _RECOVERY_SQUASH = "1efbbe9f90f37be4abf0ea00139dc035f19a2e6c"
 _RECOVERY_HEAD = "771435bff6242380bde3fa3b87f4358990f93fa7"
@@ -345,6 +346,13 @@ def compute_version(
 
     count = int(git.run("rev-list", "--count", f"{b}..{h}"))
     start = git.resolve(f"refs/tags/{base}") if adoption else b
+    # Select the recovery by the record's version, never by the mutable
+    # resolution of a tag. A moved or re-annotated tag must fail closed.
+    if base == "v0.12.2" and git.file(b, "release/ADOPTION.json") is not None and (
+        start != _RECOVERY_BASE
+        or git.run("rev-parse", "--verify", "refs/tags/v0.12.2").strip() != _RECOVERY_BASE_TAG
+    ):
+        raise VersionError("bad_adoption", "unverified recovery base for #584")
     raw = git.run("log", "--no-merges", "-z", "--format=%B", f"{start}..{h}")
     highest = 0
     for message in raw.split("\0")[:-1]:
@@ -365,7 +373,7 @@ def compute_version(
             target = f"{major}.{minor + 1}.0"
         else:
             target = f"{major}.{minor}.{patch + 1}"
-    if adoption and start == _RECOVERY_BASE and target == "0.12.3" and count:
+    if adoption and base == "v0.12.2" and target == "0.12.3" and count:
         count += _recovery_count(git, b, h)
     hotfix = branch == "hotfix/new"
     candidate = f"{target}-{'hotfix.rc' if hotfix else 'rc'}.{count}"

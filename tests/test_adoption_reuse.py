@@ -227,6 +227,8 @@ def recovery_cut(tmp_path, monkeypatch):
     cut.c = cut.commit("chore(release): record adoption cut")
     cut.git("checkout", "-q", "-B", "release/new")
     monkeypatch.setattr(engine, "_RECOVERY_TAG_OBJECT", cut.git("rev-parse", "0.12.3-rc.10"))
+    tag = cut.git("rev-parse", "v0.12.2")
+    monkeypatch.setattr(engine, "_RECOVERY_BASE_TAG", tag)
     monkeypatch.setattr(engine, "_RECOVERY_BASE", base)
     monkeypatch.setattr(engine, "_RECOVERY_HEAD", previous)
     monkeypatch.setattr(engine, "_RECOVERY_SQUASH", squash)
@@ -294,13 +296,29 @@ def test_recovery_rejects_changed_history(tmp_path, monkeypatch, kind):
         cut.trusted()
 
 
-def test_recovery_recut_validates_previous_candidate_and_restarts_at_zero(tmp_path, monkeypatch):
+@pytest.mark.parametrize("move", [None, "squash", "ancestor", "annotation", "squash_and_rc"])
+def test_recovery_recut_validates_history_and_restarts_at_zero(tmp_path, monkeypatch, move):
     from scripts import sdlc_recut as recut
 
     cut = recovery_cut(tmp_path, monkeypatch)
     cut.retire()
     version = cut.trusted()
-    record = promote(cut, version)
+    if move:
+        base = cut.git("rev-parse", "v0.12.2^{commit}")
+        where = {"ancestor": f"{base}^", "annotation": base}.get(move, f"{cut.c}~2")
+        cut.git("tag", "-f", "-a", "v0.12.2", "-m", "substituted stable tag", where)
+        if move == "squash_and_rc":
+            old = cut.git("rev-parse", "0.12.3-rc.10^{commit}")
+            cut.git("tag", "-f", "-a", "0.12.3-rc.10", "-m", "also replaced", old)
+        with pytest.raises(VersionError, match="recovery"):
+            cut.trusted()
+        # Model the same substitution after publication, independently of the
+        # first refusal. Recut must reject it in its historical tag view too.
+        squash = cut.git("commit-tree", "HEAD^{tree}", "-p", cut.c, "-m", "release: 0.12.3")
+        cut.git("update-ref", "refs/heads/main", squash)
+        record = {"S": squash, "image_digest": "sha256:" + "a" * 64}
+    else:
+        record = promote(cut, version)
     squash = record["S"]
     cut.git("tag", "-a", "v0.12.3", "-m", "release: 0.12.3", squash)
     evidence = {
@@ -316,6 +334,10 @@ def test_recovery_recut_validates_previous_candidate_and_restarts_at_zero(tmp_pa
             expected_base=cut.c, tag="v0.12.3", evidence=evidence,
         )
 
+    if move:
+        with pytest.raises(recut.RecutError, match="recovery"):
+            plan_recut()
+        return
     plan = plan_recut()
     assert plan["ready"] and plan["new_base"] == squash
     assert plan["candidate"]["candidate"] == "0.12.4-rc.0"
@@ -324,3 +346,11 @@ def test_recovery_recut_validates_previous_candidate_and_restarts_at_zero(tmp_pa
     cut.git("tag", "-f", "-a", "0.12.3-rc.10", "-m", "changed metadata", old)
     with pytest.raises(recut.RecutError, match="recovery"):
         plan_recut()
+
+
+def test_recovery_refuses_stable_tag_moved_to_the_record_itself(tmp_path, monkeypatch):
+    cut = recovery_cut(tmp_path, monkeypatch)
+    cut.retire()
+    cut.git("tag", "-f", "-a", "v0.12.2", "-m", "wrong cut", cut.c)
+    with pytest.raises(VersionError, match="recovery"):
+        cut.trusted()
