@@ -58,11 +58,11 @@ This example requires both `olympus` and `engineering` in the ID token audience.
 | `client_auth` | Defaults to `basic`. Use `post` for a provider requiring a secret in the request body or `none` for a public client with PKCE. |
 | `token_login` | Defaults to false when OIDC is enabled. Set true to also allow person tokens on the browser sign-in page. API and MCP credentials continue to work independently. |
 
-When `KB_OIDC` is set, omitted fields can also come from `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_TOKEN_URL`, `OIDC_JWKS_URI`, `OIDC_AUDIENCE` (one extra audience) and `JWT_ALGORITHMS` (comma-separated). Invalid settings prevent startup. Unset `KB_OIDC` to return to the existing sign-in mode.
+When `KB_OIDC` is set, omitted fields can also come from `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_TOKEN_URL`, `OIDC_JWKS_URI`, `OIDC_AUDIENCE` (one extra audience) and `JWT_ALGORITHMS` (comma-separated). When the web interface is enabled, invalid settings prevent startup. Unset `KB_OIDC` to return to the existing sign-in mode.
 
 ## Operate a preview
 
-Keep the browser routes on one HTTPS origin. Forward the original scheme and host, configure trusted proxies narrowly and allow streaming on `/agora/events`. Browser sessions last up to eight hours. Restarting clears them.
+Keep the browser routes on one HTTPS origin. Forward the original scheme and host, set `FORWARDED_ALLOW_IPS` to the actual trusted proxy addresses and allow streaming on `/agora/events`. Browser sessions last up to eight hours. Restarting clears them.
 
 For OIDC, exclude callback query strings from access logs and route the callback and session to the same server process. Sign-in attempts expire after five minutes. ID token expiry can shorten the browser session. Signing out ends the Data Olympus session only.
 

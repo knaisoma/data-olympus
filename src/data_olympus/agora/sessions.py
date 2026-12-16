@@ -47,7 +47,7 @@ class SessionService:
         self.handovers = handovers
 
     def start(self, actor: Participant, *, scope: str, tool: str, host: str,
-              skills: Sequence[str] = (), autonomy: str = "notify",
+              skills: Sequence[str] = (), autonomy: str | None = None,
               resume: str | None = None) -> SessionStart:
         if not parse_scope(scope).project:
             raise AgoraError("invalid", "a session attends a project or component")
@@ -59,7 +59,7 @@ class SessionService:
         validate_text(host, field="host", max_bytes=64, required=True)
         validate_text(tool, field="tool", max_bytes=64, required=True)
         tags = validate_tags(skills, field="skills", limit=20)
-        if autonomy not in ("notify", "reply", "act"):
+        if autonomy is not None and autonomy not in ("notify", "reply", "act"):
             raise AgoraError("invalid", "invalid autonomy")
         self.refresh()
         held: list[HeldItem] = []
@@ -75,7 +75,7 @@ class SessionService:
         else:
             now = self.ctx.clock()
             session = AgentSession(new_id("ses"), actor.name, scope, tool, host, tags,
-                                   cast("Autonomy", autonomy), "active", now, now)
+                                   cast("Autonomy", autonomy or "notify"), "active", now, now)
             self.ctx.store.create_session(session, limit=MAX_SESSIONS_PER_PARTICIPANT)
             self.ctx.record("session.start", actor, session=session.id, scope=scope)
         return SessionStart(session, held, self.notices(session.id))

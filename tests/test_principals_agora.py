@@ -60,14 +60,15 @@ def test_bad_kind_or_owner_fails_startup(specs: list[dict], match: str) -> None:
         PrincipalRegistry(principals=specs)
 
 
-def test_implicit_agora_caps_added_to_explicit_lists() -> None:
+@pytest.mark.parametrize("caps", [[], ["read"], ["agora_read"], ["read", "agora_admin"]])
+def test_implicit_agora_caps_preserve_explicit_lists(caps: list[str]) -> None:
     reg = PrincipalRegistry(
-        principals=[{"name": "r", "token": "t", "capabilities": ["read"]}],
+        principals=[{"name": "r", "token": "t", "capabilities": caps}],
         agora_implicit_caps=True,
     )
     r = reg.get("r")
     assert r is not None
-    assert r.capabilities == {"read", "agora_read", "agora_post"}
+    assert r.capabilities == set(caps)
 
 
 def test_implicit_caps_off_and_admin_never_implicit() -> None:
@@ -79,6 +80,7 @@ def test_implicit_caps_off_and_admin_never_implicit() -> None:
                              agora_implicit_caps=True)
     r2 = reg2.get("r")
     assert r2 is not None and not r2.has("agora_admin")
+    assert r2.has("agora_read") and r2.has("agora_post")
 
 
 def test_explicit_agora_admin_is_kept() -> None:

@@ -248,7 +248,8 @@ def show_status(args):
             note += " Alerts requested."
             if status.get("reply"):
                 note += (" You may reply in Agora to team discussions in this scope using "
-                         "read-only context. No work claims or external actions.")
+                         "read-only context. Any member can prompt a reply. Share only details "
+                         "safe for the whole discussion. No work claims or external actions.")
             else:
                 note += " Ask before replying or acting."
         elif args.attend and status.get("automatic") in ("notify", "join", "reply"):

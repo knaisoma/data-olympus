@@ -19,6 +19,17 @@ def _client(app):
                              base_url="http://test")
 
 
+async def test_default_upgrade_preserves_read_only_tokens(tmp_kb, tmp_index_path, tmp_path):
+    principals = [{**PRINCIPALS[0], "capabilities": ["read"]},
+                  {**PRINCIPALS[1], "capabilities": ["agora_read"]}]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    async with _client(app) as c:
+        for headers in (ANA, BEN):
+            assert (await c.post(ROOT + "post", headers=headers, json={})).status_code == 403
+        assert (await c.get(ROOT + "status", headers=ANA)).status_code == 403
+        assert (await c.get(ROOT + "status", headers=BEN)).status_code == 200
+
+
 async def test_off_has_no_agora_routes(tmp_kb, tmp_index_path, tmp_path):
     app = _app(tmp_kb, tmp_index_path, tmp_path, agora_enabled=False)
     async with _client(app) as c:

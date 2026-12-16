@@ -38,8 +38,8 @@ CAP_AUTO_COMMIT = "auto_commit"
 CAP_RESOLVE = "resolve"
 CAP_BOOTSTRAP = "bootstrap"
 CAP_RECORD_EVENT = "record_event"
-# Agora (issue #492). Read and post are granted implicitly to authenticated
-# principals when Agora is enabled (KB_AGORA_IMPLICIT_CAPS); admin, which
+# Agora (issue #492). Read and post may be added to the default capabilities
+# only (KB_AGORA_IMPLICIT_CAPS). An explicit list is authoritative. Admin, which
 # manages membership instance-wide, is only ever granted explicitly.
 CAP_AGORA_READ = "agora_read"
 CAP_AGORA_POST = "agora_post"
@@ -233,7 +233,7 @@ class PrincipalRegistry:
                 capset = DEFAULT_PRINCIPAL_CAPABILITIES
             else:
                 capset = frozenset(str(c).strip() for c in caps if str(c).strip())
-            if agora_implicit_caps:
+            if agora_implicit_caps and "capabilities" not in spec:
                 capset = capset | AGORA_IMPLICIT_CAPABILITIES
             kind_raw = spec.get("kind", "agent")
             if not isinstance(kind_raw, str) or kind_raw not in _PRINCIPAL_KINDS:

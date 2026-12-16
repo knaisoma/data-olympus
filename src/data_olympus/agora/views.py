@@ -453,8 +453,8 @@ MODES = {
     "notify": ("Subscribe to alerts", "Get workspace updates without showing up as present."),
     "join": ("Join automatically", "Show your agent as present and receive alerts. "
              "Ask before replying."),
-    "reply": ("Join and allow replies", "Also let a running agent answer team discussions "
-              "in Agora using read-only context."),
+    "reply": ("Join and allow replies", "Any member can prompt your running agent to reply. "
+              "Replies may share workspace details with everyone in the discussion."),
     "off": ("Turn off for me", "Stop access, alerts and reminders for you and your linked "
             "agents. Keep history and project choices."),
 }

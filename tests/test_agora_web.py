@@ -219,7 +219,8 @@ async def test_expiry_duplicate_fields_and_read_only_principal(
         content = f"action=logout&csrf={token}&csrf={token}"
         assert (await c.post(UI, content=content, headers=headers)).status_code == 403
         assert (await c.post(UI, data={"csrf": token, "body": "a" * 65537})).status_code == 413
-        monkeypatch.setattr(sessions, "monotonic", lambda: float("inf"))
+        expired = sessions.monotonic() + sessions.TTL + 1
+        monkeypatch.setattr(sessions, "monotonic", lambda: expired)
         assert (await c.post(UI, data=data)).status_code == 403
         assert "Sign in" in (await c.get(UI)).text
 
@@ -259,7 +260,7 @@ async def test_audit_rechecks_membership_and_privacy(tmp_kb, tmp_index_path, tmp
         assert (await c.post(ROOT + "threads", headers=BEN, json={"scope": PROJECT})).is_success
 
 
-async def test_csrf_source_and_challenge_limits(tmp_kb, tmp_index_path, tmp_path):
+async def test_csrf_source_and_stateless_challenges(tmp_kb, tmp_index_path, tmp_path):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
     async with client(app) as c:
         page = await c.get(UI)
@@ -268,9 +269,34 @@ async def test_csrf_source_and_challenge_limits(tmp_kb, tmp_index_path, tmp_path
                         {"Origin": "null"}):
             assert (await c.post(UI, headers=headers, data=data)).status_code == 403
         async with client(app) as other:
-            for _ in range(63):
+            for _ in range(70):
                 other.cookies.clear()
                 assert (await other.get(UI)).status_code == 200
-            other.cookies.clear()
-            assert (await other.get(UI)).status_code == 429
+            assert (await other.post(UI, data=data)).status_code == 403
         assert (await c.post(UI, data=data)).status_code == 303
+
+
+async def test_login_challenge_integrity_expiry_and_consumption(
+        tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    now = 100
+    monkeypatch.setattr("data_olympus.ui.sessions.monotonic", lambda: now)
+    async with client(app) as c:
+        page = await c.get(UI)
+        sid = c.cookies["__Host-olympus"]
+        data = {"action": "login", "csrf": csrf(page), "token": "t-ana"}
+        for value in (sid + "a", sid.replace("login.700.", "login.900.")):
+            c.cookies.clear()
+            c.cookies.set("__Host-olympus", value, domain="test.local", path="/")
+            assert (await c.post(UI, data=data)).status_code == 403
+        c.cookies.clear()
+        c.cookies.set("__Host-olympus", sid, domain="test.local", path="/")
+        now += 601
+        assert (await c.post(UI, data=data)).status_code == 403
+        page = await c.get(UI)
+        before = dict(c.cookies)
+        data["csrf"] = csrf(page)
+        assert (await c.post(UI, data=data)).status_code == 303
+        c.cookies.clear()
+        c.cookies.update(before)
+        assert (await c.post(UI, data=data)).status_code == 403

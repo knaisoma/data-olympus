@@ -141,7 +141,10 @@ def verify(config: Settings, token: str, keys: jwk.KeySet, nonce: str) -> tuple[
         values = actual if isinstance(actual, list) else [actual]
         if not any(type(v) is type(required) and v == required for v in values):
             raise ValueError
-    label = claim(claims, config.attributes.display_name)
+    try:
+        label = claim(claims, config.attributes.display_name)
+    except ValueError:
+        label = ""
     if not isinstance(label, str) or not label.isprintable() or len(label) > 100:
         label = ""
     return account.person, label, claims["exp"] - now
@@ -253,10 +256,11 @@ def register(app: FastMCP, provider: Provider, sessions: Sessions, home: str,
     async def start(request: Request) -> Response:
         sid = request.cookies.get(sessions.key, "")
         session = sessions.get(sid)
+        addr = request.client.host if request.client else "unknown"
         if (not session or session.principal
                 or str(request.base_url) != provider.config.origin + "/"
                 or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
-                or not attempts.allow(remote_addr=session.challenge_peer, agent_identity="oidc")):
+                or not attempts.allow(remote_addr=addr, agent_identity="oidc")):
             return denied()
         target = preferences if request.query_params.get("view") == "preferences" else home
         try:

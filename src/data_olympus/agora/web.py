@@ -17,7 +17,7 @@ from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_READ, CAP_R
 from data_olympus.rate_limit import SlidingWindowLimiter
 from data_olympus.rest_api import _offload
 from data_olympus.ui import HEADERS
-from data_olympus.ui.sessions import ChallengeLimit, Session, Sessions
+from data_olympus.ui.sessions import Session, Sessions
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -129,9 +129,9 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
         data = await _form(request, session, limit)
         redirect = RedirectResponse(ROOT, status_code=303, headers=HEADERS)
         # Logout or expiry may have occurred while reading the request body.
-        if not session or sessions.get(sid) is not session:
+        if not session or sessions.get(sid) != session:
             raise AgoraError("forbidden")
-        if data.get("action") == "logout":
+        if data.get("action") == "logout" and session.principal:
             sessions.discard(sid)
             redirect.delete_cookie(sessions.key, path="/" if auth else ROOT,
                                    secure=auth, httponly=True, samesite="strict")
@@ -194,8 +194,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 return await submit(request, sid, session)
             pending = Response()
             if session is None:
-                peer = request.client.host if request.client else "unknown"
-                session = sessions.issue(pending, None if auth else registry.resolve(None), peer)
+                session = sessions.issue(pending, None if auth else registry.resolve(None))
             if session.principal:
                 actor = participant(agora, session.principal, "")
                 page = await _offload(views.render, agora, actor, session.csrf,
@@ -209,9 +208,6 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             if "set-cookie" in pending.headers:
                 response.headers["set-cookie"] = pending.headers["set-cookie"]
             return response
-        except ChallengeLimit:
-            return HTMLResponse(views.problem("Too many sign-in requests. Try again later."),
-                                status_code=429, headers=HEADERS)
         except AgoraError as exc:
             return HTMLResponse(views.problem(exc.message), HTTP_ERRORS.get(exc.code, 400),
                                 headers=HEADERS)

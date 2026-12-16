@@ -343,6 +343,7 @@ def test_hook_introduces_agora_without_attending(peer):
 @pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
 def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     requests, replies, _ = peer
+    replies["check"] = {"verdict": "consult_required"}
     replies["status"]["onboarding"] = True
     executable = tmp_path / "opencode"
     for major in (1, 2):
@@ -372,6 +373,13 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
           tool: {hook: (key, fn) => { if (key === "execute.before") gate = fn }},
         })
         if (!gate || !transform) throw new Error("Missing OpenCode 2 hook")
+        try {
+          await gate({tool: "edit", id: "call", sessionID: "current",
+                      input: {filePath: "src/guarded.py"}})
+          throw new Error("OpenCode 2 allowed a denied edit")
+        } catch (error) {
+          if (!String(error).includes("BLOCKED by data-olympus")) throw error
+        }
         const context = {sessionID: "current", system: []}
         await transform(context)
         await transform(context)
@@ -381,5 +389,7 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
                             timeout=8, check=True)
     lines = json.loads(result.stdout)
     assert len(lines) == 3 and all("Preferences" in line for line in lines)
-    assert [r[0] for r in requests] == ["status", "status", "status"]
+    assert [r[0] for r in requests] == ["status", "status", "check", "status"]
+    assert requests[2][1]["action_path"] == "src/guarded.py"
+    assert requests[2][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]

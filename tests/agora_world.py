@@ -33,7 +33,7 @@ PRINCIPALS: list[dict[str, Any]] = [
     {"name": "ben-claude", "token": "t-bc", "owner": "ben"},
     {"name": "rogue", "token": "t-rogue"},
     {"name": "admin", "token": "t-admin", "kind": "person",
-     "capabilities": ["read", "agora_admin"]},
+     "capabilities": ["read", "agora_read", "agora_post", "agora_admin"]},
 ]
 
 
