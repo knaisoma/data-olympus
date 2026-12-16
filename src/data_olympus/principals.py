@@ -169,7 +169,7 @@ class PrincipalRegistry:
         # construction rather than resolved silently: an operator who meant two
         # identities must say so, and one who meant an alias can say that too.
         seen_names = {"operator"} if auth_token else set()
-        for spec in principals or []:
+        for number, spec in enumerate(principals or [], start=1):
             token = str(spec.get("token", "")).strip()
             if not token:
                 continue
@@ -186,7 +186,8 @@ class PrincipalRegistry:
                 raise ValueError("principal name must be a single line without NUL")
             if name in seen_names:
                 raise ValueError(
-                    f"duplicate principal name {name!r}: principal names are "
+                    f"KB_AUTH_PRINCIPALS entry {number}: duplicate principal name. "
+                    "Principal names are "
                     "ownership identities and must be unique. Give each "
                     "credential its own 'name'."
                 )
