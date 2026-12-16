@@ -25,6 +25,23 @@ def test_principal_name_must_fit_one_git_trailer(separator) -> None:
     assert TOKEN not in str(exc.value)
 
 
+@pytest.mark.parametrize("escape", [r"\ud800", r"\udfff", r"\udc80"])
+def test_unpaired_surrogate_rejected_without_disclosing_identity(escape) -> None:
+    specs = parse_principals_env(
+        '[{"name":"alice' + escape + '","token":"' + TOKEN + '"}]'
+    )
+    with pytest.raises(ValueError, match="principal name") as exc:
+        PrincipalRegistry(principals=specs)
+    assert "alice" not in str(exc.value)
+    assert TOKEN not in str(exc.value)
+
+
+def test_principal_name_accepts_valid_unicode_pair() -> None:
+    specs = parse_principals_env(r'[{"name":"Jos\u00e9 \ud83c\udf10","token":"ta"}]')
+    principal = PrincipalRegistry(principals=specs).resolve("Bearer ta")
+    assert principal.name == "José \U0001f310"
+
+
 def test_no_auth_configured_resolves_local_trusted() -> None:
     reg = PrincipalRegistry()
     assert reg.auth_configured is False

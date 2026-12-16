@@ -666,7 +666,8 @@ already resolve any entry, so the readback is open there too and matches the
 posture of every other write surface.
 
 Principal names must fit on one line in the `KB-Principal` Git trailer.
-Startup rejects names containing embedded line breaks or NUL characters.
+Startup rejects names with embedded line breaks, NUL characters or invalid
+Unicode that cannot be encoded as UTF-8.
 Names are ownership identities, so they must be unique. The registry
 refuses a configuration with two credentials of the same name, including two
 unnamed ones, because they would otherwise share ownership of each other's
