@@ -143,11 +143,11 @@ def test_image_tag_supports_readyz_and_rootless_flow() -> None:
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
     # Two stages, build then runtime, on the same digest-pinned Alpine base of
-    # the 3.15 line (a full 64-hex index digest), so the venv's interpreter
+    # the 3.15 line on Alpine 3.24 (a full 64-hex index digest), so the venv's interpreter
     # symlink resolves identically in the runtime stage.
     froms = [line for line in text.splitlines() if line.startswith("FROM ")]
     assert len(froms) == 2, froms
-    pattern = r"FROM (python:3\.15-alpine@sha256:[0-9a-f]{64}) AS (build|runtime)"
+    pattern = r"FROM (python:3\.15-alpine3\.24@sha256:[0-9a-f]{64}) AS (build|runtime)"
     parsed = [re.fullmatch(pattern, line) for line in froms]
     assert all(parsed), froms
     assert [m.group(2) for m in parsed if m] == ["build", "runtime"], froms
@@ -170,7 +170,8 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
                   if line.strip() and not line.strip().startswith("#")]
     joined = "\n".join(directives)
     assert "apk upgrade --no-cache" in runtime_directives
-    assert "apk add --no-cache git openssh-client ca-certificates tini" in runtime_directives
+    packages = "apk add --no-cache git openssh-client ca-certificates tini"
+    assert f"{packages} 'sqlite-libs>=3.54.1-r1'" in runtime_directives
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives
