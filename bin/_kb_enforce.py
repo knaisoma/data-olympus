@@ -626,10 +626,6 @@ def main(argv: list[str]) -> int:
                 else:
                     print(f"note: {name} has a fixed tier; --mode soft has no "
                           f"effect (use --mode off to uninstall)")
-            if (name == "opencode" and cmd == "install" and not shutil.which("opencode")
-                    and not os.getenv("KB_OPENCODE_MAJOR")):
-                print("opencode: skipped (missing executable, set KB_OPENCODE_MAJOR to install)")
-                continue
             target = provider.default_target()
             rc |= {
                 "install": provider.install, "uninstall": provider.uninstall,

@@ -58,6 +58,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* `kb enforce install --all` now reports failure when the OpenCode plugin cannot be installed because its version is unknown. Set `KB_OPENCODE_MAJOR=1` or `2` when installing for a system without the executable (#492).
+
 * Agora now tells the previous session when its owner releases, returns or completes work. Watchers recover from expired saved sessions and recheck subscriptions during outages. Personal opt-out stops the status client before it sends workspace and session details. Inbox counts distinguish a complete page of 200 items from a partial result. The designated person can supply a missing first option after a decision times out (#492).
 
 * Browser alerts now remember consent with a per-login marker in tab session storage. Sign-out, personal opt-out and disabling alerts clear it. Opening Agora removes earlier participant-named local storage settings when accessible. See [retention and disposal](docs/agora.md#audit-access-and-retention) for shared devices (#492).
