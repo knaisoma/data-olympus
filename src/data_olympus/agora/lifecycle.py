@@ -110,12 +110,15 @@ class HandoverService:
     def acts_for(self, actor: Participant, name: str) -> bool:
         return actor.name == name or actor.name == self._owner(name)
 
+    def _available(self, name: str, thread: Thread) -> bool:
+        candidate = self.ctx.participant_for(name)
+        return bool(candidate and self.ctx.can_post(name)
+                    and self.store.preferences(candidate.accountable).get("") != "off"
+                    and self.access.can_read_thread(candidate, thread))
+
     def _require_candidate(self, name: str, thread: Thread, session_id: str | None,
                            *, takeover: bool = False) -> None:
-        candidate = self.ctx.participant_for(name)
-        self.access.require(candidate is not None and self.ctx.can_post(name) and
-                            self.access.can_read_thread(candidate, thread),
-                            "the candidate cannot read this hand-over")
+        self.access.require(self._available(name, thread), "the candidate is unavailable")
         if session_id:
             attending = self.store.get_session(session_id)
             self.access.require(attending is not None and attending.participant == name
@@ -184,12 +187,10 @@ class HandoverService:
                                     "the session must attend this project")
                 if event.type == "handover_moved" and dest.state != "active":
                     return None
-            if after.holder and (current.holder != after.holder or
-                                 event.type == "takeover_approved"):
-                holder = self.ctx.participant_for(after.holder)
-                self.access.require(holder is not None and
-                                    self.access.can_read_thread(holder, current),
-                                    "the new holder cannot read this hand-over")
+            if after.holder and (current.holder != after.holder
+                                 or event.type in ("takeover_approved", "handover_moved")):
+                self.access.require(self._available(after.holder, current),
+                                    "the new holder is unavailable")
             return ThreadWrite(after, message, highlight, event, notices)
 
         result = self.store.update_thread_if(before.id, decide)
@@ -434,8 +435,7 @@ class HandoverService:
             if (not fresh or fresh.state != "active" or fresh.participant != thread.holder
                     or project_of(fresh.scope) != project_of(thread.scope)):
                 return None
-            if (actor.name != fresh.participant or not self.ctx.can_post(actor.name)
-                    or not self.access.can_read_thread(actor, thread)):
+            if actor.name != fresh.participant or not self._available(actor.name, thread):
                 return None
             pending = thread.payload.get("pending_takeover")
             after = replace(thread, updated_at=self.ctx.clock(), stalled=False,
@@ -505,6 +505,15 @@ class HandoverService:
         return self.acts_for(actor, thread.originator) or (
             project is not None and self.access.is_project_owner(actor, project))
 
+    def pending_status(self, actor: Participant, thread: Thread) -> float | None:
+        if thread.state != "in_progress" or actor.name != thread.holder:
+            return None
+        request = self._latest(thread, "status_requested")
+        since = thread.payload.get("last_progress_at") or thread.payload.get("started_at") or 0
+        if request and request.created_at > since and actor.name in request.addressed:
+            return max(thread.updated_at, request.created_at)
+        return None
+
     def inbox_reasons(self, actor: Participant, thread: Thread) -> list[tuple[str, float]]:
         """Status requests have their own time because they do not bump the thread version."""
         if (thread.state == "claim_pending"
@@ -518,10 +527,9 @@ class HandoverService:
         if actor.name == thread.holder:
             if thread.stalled:
                 reasons.append(("stalled_held", thread.updated_at))
-            request = self._latest(thread, "status_requested")
-            since = thread.payload.get("last_progress_at") or thread.payload.get("started_at") or 0
-            if request and request.created_at > since and actor.name in request.addressed:
-                reasons.append(("status_requested", request.created_at))
+            at = self.pending_status(actor, thread)
+            if at is not None:
+                reasons.append(("status_requested", at))
         return reasons
 
     @audited

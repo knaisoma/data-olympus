@@ -897,3 +897,100 @@ def test_bounded_audit_tail(tmp_path, monkeypatch):
     tail = list(log.iter_filtered(max_scan_events=2000))
     assert [r["ts"] for r in tail] == list(range(50000, 48000, -1))
     assert sizes and min(sizes) > 0 and sum(sizes) < len(data) // 4
+
+
+def test_pending_status_and_unread_replies(world):  # noqa: F811
+    from tests.agora_world import started
+
+    holder = world.ben_claude
+    thread = started(world, holder, with_session=True)
+
+    def unseen():
+        return next(i.unseen for i in world.threads.inbox(holder)
+                    if i.reason == "status_requested")
+
+    world.threads.mark_seen(holder, [thread.id])
+    world.lifecycle.status(world.ana, thread.id)
+    assert unseen()
+    world.threads.reply(holder, thread.id, "about the earlier subject")
+    assert unseen()
+    world.threads.mark_seen(holder, [thread.id])
+    assert not unseen()
+    world.threads.reply(world.ana, thread.id, "new subject")
+    assert unseen()
+    world.threads.reply(holder, thread.id, "other topic")
+    assert unseen()
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_transfer_consent(world, linked):  # noqa: F811
+    from tests.agora_world import stalled_item
+
+    t = stalled_item(world, world.ben)
+    candidate = world.ana_claude if linked else world.carol
+    before = world.lifecycle.takeover(candidate, t.id, "request")
+    seq = world.store.max_event_seq()
+    world.store.set_preference(candidate.accountable, "", "off")
+    with pytest.raises(AgoraError, match="forbidden"):
+        world.lifecycle.takeover(world.ben, t.id, "approve")
+    assert world.store.get_thread(t.id) == before
+    assert not world.sessions.notices(t.holding_session)
+    assert world.store.max_event_seq() == seq
+
+
+def test_observer_acceptance(world):  # noqa: F811
+    from data_olympus.principals import PrincipalRegistry
+    from tests.agora_world import PRINCIPALS
+
+    offer = world.handover("ben-claude")
+    registry = PrincipalRegistry(principals=[
+        {**p, "capabilities": ["agora_read"]} if p["name"] == "ben-claude" else p
+        for p in PRINCIPALS
+    ], agora_implicit_caps=True)
+    world.ctx.principal_lookup = registry.get
+    world.ctx.principal_list = registry.principals
+    with pytest.raises(AgoraError, match="forbidden"):
+        world.lifecycle.respond(world.ben, offer.id, "accept")
+    assert world.store.get_thread(offer.id) == offer
+
+
+@pytest.mark.asyncio
+async def test_generic_host(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    import socket
+
+    from tests.test_agora_rest import AGENT
+    from tests.test_agora_web import UI, client, login
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    import _kb_agora
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    scope = "project:trial"
+    store = app._dolympus_state.agora.ctx.store
+    sent = []
+    cli = object.__new__(_kb_agora.Client)
+    cli.state = tmp_path / "session"
+    cli.agent = "codex"
+
+    def record(method, **args):
+        assert method == "session_start"
+        sent.append(args)
+        return {"ok": True, "session": {"id": "test-id"}, "notices": []}
+
+    cli.call = record
+    with monkeypatch.context() as m:
+        m.setattr(socket, "gethostname", lambda: "private-workstation")
+        cli.start(scope, "notify")
+    assert sent[0]["host"] == "local"
+    async with client(app) as c:
+        assert (await c.post(ROOT + "scope_create", headers=ANA, json={"scope": scope})).is_success
+        res = await c.post(ROOT + "session_start", headers=AGENT, json=sent[0])
+        sid = res.json()["session"]["id"]
+        directory = await c.post(ROOT + "directory", headers=ANA, json={"scope": scope})
+        assert "local" in directory.text and "private-workstation" not in directory.text
+        await login(c)
+        page = await c.get(UI, params={"scope": scope})
+        assert "local" in page.text and "private-workstation" not in page.text
+        assert (await c.post(ROOT + "session_end", headers=AGENT, json={"session": sid})).is_success
+        assert store.get_session(sid).host == "local" and store.get_session(sid).state == "ended"
+        assert not store.list_sessions(scope=scope)

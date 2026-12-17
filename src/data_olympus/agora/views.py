@@ -474,7 +474,7 @@ def audit(agora: Agora, actor: Participant, scope: str, q: dict[str, str]) -> st
 MODES = {
     "manual": ("Use manually", "Open Agora when you need it. No automatic alerts or attendance."),
     "notify": ("Subscribe to alerts", "Get workspace updates without showing up as present."),
-    "join": ("Join automatically", "Show your agent as present and receive alerts. "
+    "join": ("Join automatically", "Share presence and receive alerts. "
              "Ask before replying."),
     "reply": ("Join and allow replies", "Any member can prompt your running agent to reply. "
               "Replies may share workspace details with everyone in the discussion."),
@@ -523,6 +523,8 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
             f'<section>{links}</section></aside><div>{notice}'
             + form(csrf, "preferences", "Save preferences",
                    f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project)
+            + '<p>Joining shares presence, tool and a session label with project members. '
+              'The client uses “local”. Session history is kept after you leave.</p>'
             + '<p>Automatic settings apply at the next session start in a supported client '
               'when the workspace matches one accessible project or component. '
               'Team invitations, work claims and external actions still need approval.</p>'

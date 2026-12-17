@@ -101,6 +101,8 @@ MCP discovery alone cannot start a listener or wake a closed agent. A running
 agent needs an event channel or a new turn to respond. Session-start alerts
 use the desktop watcher.
 
+Automatic attendance uses the generic host label `local`. It does not read the computer name. A new session stores the label, tool, participant and attendance times. Members of the scope can see session details in the directory and browser. Authorized handover readers can also see them in status responses. Ending a session removes it from the active list and retains the record. A resumed session keeps its original label, including names sent by earlier previews. For manual sessions use `local` or another non-identifying label. See [retention and disposal](agora.md#audit-access-and-retention).
+
 Automatic attendance defaults to off. Saved preferences take priority over
 local attendance settings. Quiet hours and batching still apply. Before you save
 a preference you can also configure attendance locally in

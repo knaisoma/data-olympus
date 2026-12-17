@@ -329,6 +329,7 @@ def test_account_preference_at_session_start(peer, tmp_path, policy):
     if policy == "notify":
         assert not starts and "session" not in events[0]
     else:
+        assert starts[0]["host"] == "local"
         assert starts[0]["autonomy"] == ("reply" if policy == "reply" else "notify")
         assert events[0]["session"] == ["test-id"]
 

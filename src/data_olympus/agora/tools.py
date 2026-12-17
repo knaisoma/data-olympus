@@ -656,7 +656,9 @@ def register_agora_tools(
                             autonomy: str | None = None, resume: str | None = None,
                             agent_identity: AgentIdentity = "") -> dict[str, Any]:
         """Attend one project or component, optionally resuming your own session.
-        Use claude-code, codex, opencode, gemini or other as tool and a short host label.
+        Use claude-code, codex, opencode, gemini or other as tool. Use "local"
+        for host. The label is visible to teammates and retained after exit.
+        Never send workstation names or identifying information.
         Autonomy describes attendance, never grants permission. Omit it to preserve
         the previous value on resume or use notify for a new session."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:

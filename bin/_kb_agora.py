@@ -13,7 +13,6 @@ import os
 import queue
 import re
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -164,7 +163,7 @@ class Client:
         self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         tools = ("claude-code", "codex", "opencode", "gemini")
         tool = self.agent if self.agent in tools else "other"
-        args = dict(scope=scope, tool=tool, host=socket.gethostname()[:48],
+        args = dict(scope=scope, tool=tool, host="local",
                     autonomy=autonomy)
         resume = self.saved()
         result = self.call("session_start", resume=resume, **args)
