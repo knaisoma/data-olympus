@@ -270,6 +270,37 @@ class AuditLog:
                 seen_hashed = True
         return (True, -1)
 
+    @staticmethod
+    def _recent_lines(path: str, limit: int) -> list[str]:
+        """Snapshot at most limit nonblank records, newest first.
+
+        Split on newline bytes before decoding so multibyte text can straddle
+        a block boundary. A long record may span several blocks.
+        """
+        lines: list[str] = []
+        fragments: list[bytes] = []
+        with open(path, "rb") as stream:
+            position = stream.seek(0, os.SEEK_END)
+            while position > 0 and len(lines) < limit:
+                size = min(position, 65536)
+                position -= size
+                stream.seek(position)
+                parts = stream.read(size).split(b"\n")
+                if len(parts) == 1 and position:
+                    fragments.append(parts[0])
+                    continue
+                if fragments:
+                    parts[-1] += b"".join(reversed(fragments))
+                    fragments.clear()
+                if position:
+                    fragments.append(parts.pop(0))
+                for raw in reversed(parts):
+                    if raw.strip():
+                        lines.append(raw.decode("utf-8"))
+                        if len(lines) == limit:
+                            break
+        return lines
+
     def iter_filtered(
         self,
         *,
@@ -305,9 +336,16 @@ class AuditLog:
             # Read under the lock so we never see a torn append, then yield from
             # the in-memory snapshot (holding the lock across yields would block
             # appends for as long as the caller iterates).
-            with self._lock, open(path, encoding="utf-8") as f:
-                lines = f.readlines()
-            for line in reversed(lines):
+            if max_scan_events is not None:
+                if scanned >= max_scan_events:
+                    return
+                with self._lock:
+                    lines = self._recent_lines(path, max_scan_events - scanned)
+            else:
+                with self._lock, open(path, encoding="utf-8") as f:
+                    lines = f.readlines()
+                lines.reverse()
+            for line in lines:
                 if max_scan_events is not None and scanned >= max_scan_events:
                     return
                 line = line.strip()

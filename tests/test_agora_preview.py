@@ -778,6 +778,16 @@ async def test_long_conversation(tmp_kb, tmp_index_path, tmp_path):
         old = await c.get(UI, params={**args, "around": anchor})
         assert "Later messages" in old.text and "Latest messages" in old.text
         assert "Mark seen" not in old.text and "first message" in old.text
+        reader = agora.ctx.participant_for("ana")
+
+        def unread():
+            return any(i.thread_id == t.id and i.unseen for i in agora.threads.inbox(reader))
+
+        assert unread()
+        reply = dict(action="reply", thread_id=t.id, csrf=csrf(old), body="about the start")
+        assert (await c.post(UI, data=reply)).status_code == 303
+        assert unread()
+        page = await c.get(UI, params=args)
 
         def mark_data(resp):
             form = next(f for f in re.findall(r"<form .*?</form>", resp.text, re.S)
@@ -788,12 +798,17 @@ async def test_long_conversation(tmp_kb, tmp_index_path, tmp_path):
         assert stale["csrf"] == csrf(page)
         agora.threads.reply(ben, t.id, "newest")
         assert (await c.post(UI, data=stale)).status_code == 409
-        reader = agora.ctx.participant_for("ana")
-        assert any(i.thread_id == t.id for i in agora.threads.inbox(reader))
+        assert unread()
+        assert (await c.post(ROOT + "reply", headers=ANA, json={
+            "thread_id": t.id, "body": "sent from earlier view"})).is_success
+        assert unread()
         fresh = await c.get(UI, params=args)
         assert "newest" in fresh.text
         assert (await c.post(UI, data=mark_data(fresh))).status_code == 303
         assert not agora.threads.inbox(agora.ctx.participant_for("ana"))
+        agora.threads.reply(ben, t.id, "arrived while composing")
+        assert (await c.post(UI, data=reply)).status_code == 303
+        assert unread()
 
 
 def test_historic_owner(world):  # noqa: F811
@@ -825,3 +840,60 @@ async def test_withdrawn_invite_refresh(world):  # noqa: F811
         assert (">Join<" in notifications(world.agora, world.ben, "test")) == (action == "invite")
     assert not world.events.list_for(world.carol, after_seq=cursor)
     await stream.aclose()
+
+
+@pytest.mark.parametrize("recipient", ["ben", "ben-claude"])
+def test_direct_recipient_access(world, recipient):  # noqa: F811
+    scope = "project:private"
+    world.core.scope_create(world.ana, scope)
+    target = world.ctx.participant_for(recipient)
+    world.core.contact(world.ana, action="request", other=recipient)
+    world.core.contact(target, action="accept", other="ana")
+
+    def send():
+        return world.threads.post(world.ana, scope=scope, audience="participant:" + recipient,
+                                  kind="question", title="Hello", body="Question")
+
+    for state in ("absent", "pending"):
+        before = world.store.max_event_seq()
+        with pytest.raises(AgoraError, match="unavailable"):
+            send()
+        assert world.store.max_event_seq() == before
+        if state == "absent":
+            world.core.membership(world.ana, action="invite", participant="ben", project=scope)
+    world.core.membership(world.ben, action="accept", participant="ben", project=scope)
+    thread = send()
+    assert thread.waiting_for == recipient
+    assert any(i.thread_id == thread.id for i in world.threads.inbox(target))
+    world.store.set_preference("ben", "", "off")
+    with pytest.raises(AgoraError, match="unavailable"):
+        send()
+
+
+def test_bounded_audit_tail(tmp_path, monkeypatch):
+    import json
+    from io import BytesIO
+
+    from data_olympus.audit_log import AuditLog
+
+    path = tmp_path / "audit.log"
+    log = AuditLog(log_path=str(path))
+    data = b"".join(json.dumps({"ts": n, "name": "ä" * 25},
+                               ensure_ascii=False).encode() + b"\n" for n in range(50000))
+    data += b"\n" + json.dumps({"ts": 50000, "name": "z" * 70000}).encode()
+    path.write_bytes(data)
+    sizes = []
+
+    class Metered(BytesIO):
+        def read(self, n=-1):
+            sizes.append(n)
+            return super().read(n)
+
+        def readlines(self, *_args):
+            pytest.fail("unbounded read of retained history")
+
+    monkeypatch.setattr("data_olympus.audit_log.open", lambda *_a, **_k: Metered(data),
+                        raising=False)
+    tail = list(log.iter_filtered(max_scan_events=2000))
+    assert [r["ts"] for r in tail] == list(range(50000, 48000, -1))
+    assert sizes and min(sizes) > 0 and sum(sizes) < len(data) // 4

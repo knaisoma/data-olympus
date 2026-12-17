@@ -20,7 +20,6 @@ from data_olympus.agora.service import (
     THREAD_KINDS,
     short_text,
 )
-from data_olympus.principals import CAP_AGORA_POST, CAP_AGORA_READ
 
 if TYPE_CHECKING:
     import builtins
@@ -314,12 +313,20 @@ class ThreadService:
         self.access.require(self.access.can_read_scope(actor, record),
                             "you cannot post in this scope")
         if audience_type == "participant":
-            if self.ctx.known(audience_value) is None:
+            recipient = self.ctx.participant_for(audience_value)
+            if recipient is None:
                 raise AgoraError("not_found", f"no participant {audience_value!r}")
             if not self.core.contact_ok(actor, audience_value):
                 raise AgoraError("contact_required",
                                  f"{audience_value} has not accepted you as a contact; "
                                  "send a contact request first")
+            # An accepted contact grants no project membership. Check the
+            # linked person's opt-out and the recipient's current access.
+            if (not self.access.can_read_scope(recipient, record)
+                    or self.ctx.store.preferences(recipient.accountable).get("") == "off"
+                    or (kind in ("question", "handover")
+                        and not self.ctx.can_post(recipient.name))):
+                raise AgoraError("forbidden", "The recipient is unavailable for this request.")
         now = self.ctx.clock()
         payload: dict[str, Any] = {}
         timeout_at: float | None = None
@@ -337,13 +344,9 @@ class ThreadService:
             payload, timeout_at = self.decisions.build_payload(actor, decision, now)
             if decision.approver is not None:
                 target = self.ctx.participant_for(audience_value)
-                principal = self.ctx.principal_lookup(audience_value)
-                available = not self.ctx.settings.auth_on or (
-                    principal and principal.has(CAP_AGORA_READ) and principal.has(CAP_AGORA_POST))
                 if (audience_type != "participant" or audience_value != decision.approver
-                        or not target or target.kind != "person" or not available
-                        or self.ctx.store.preferences(audience_value).get("") == "off"
-                        or not self.access.can_read_scope(target, record)):
+                        or not target or target.kind != "person"
+                        or not self.ctx.can_post(audience_value)):
                     raise AgoraError("invalid", "Address the decision to an available person.")
                 if not decision.options:
                     raise AgoraError("invalid", "Provide options for the approver.")
@@ -434,7 +437,11 @@ class ThreadService:
         if not self.ctx.store.add_message(msg, refuse_states=("closed", "withdrawn"),
                 event=EventSpec("message", actor.name, addressed=self._recipients(thread))):
             raise AgoraError("conflict", "the thread was closed meanwhile")
-        self.ctx.store.mark_seen(actor.name, thread.id, self.ctx.clock())
+        # A reply can come from an earlier window or race another reply.
+        # Only advance an already up-to-date marker past our own message.
+        seen = self.ctx.store.seen_map(actor.name, [thread.id])
+        if seen.get(thread.id, 0.0) >= thread.updated_at:
+            self.ctx.store.mark_seen(actor.name, thread.id, msg.created_at)
         self.ctx.record("thread.reply", actor, thread=thread.id, message=msg.id,
                         **body_fields(text))
         return msg
