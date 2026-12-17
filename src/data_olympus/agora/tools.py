@@ -202,8 +202,9 @@ def register_agora_tools(
                          before: int = 10, after: int = 10,
                          session: str | None = None,
                          agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """Read one thread: its fields, messages (the first 200, or with
-        around=<message id> the messages around a headline's event), votes and,
+        """Read one thread. Returns the latest 200 messages or a window around
+        a message ID. If messages_truncated, pass older or newer as around to
+        continue in that direction. Also returns fields, votes and,
         for a decision, the separate people and agent tallies. Use agora_mark_seen to
         acknowledge it. Reply with agora_reply; list threads with agora_threads."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
@@ -246,11 +247,14 @@ def register_agora_tools(
     @expose
     def agora_mark_seen(thread_ids: list[str],
                         session: str | None = None,
-                        agent_identity: AgentIdentity = "") -> dict[str, Any]:
+                        agent_identity: AgentIdentity = "",
+                        expected_version: int | None = None) -> dict[str, Any]:
         """Mark threads seen so their activity leaves your inbox (action items
-        stay until acted on)."""
+        stay until acted on). For one thread pass its expected_version to
+        avoid acknowledging replies that arrived after you read the latest page."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
-            return {"marked": threads.mark_seen(actor, thread_ids)}
+            return {"marked": threads.mark_seen(actor, thread_ids,
+                                                 expected_version=expected_version)}
         return run(agent_identity, session, True, fn)
 
     @app.tool(title="Agora Profile", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)

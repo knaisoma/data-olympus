@@ -186,3 +186,58 @@ def test_access_log_query_string_is_redacted_after_uvicorn_configures_logging() 
     assert captured
     assert FAKE not in captured[0]
     assert '"GET /mcp?<redacted> HTTP/1.1" 406' in captured[0]
+
+
+@pytest.mark.asyncio
+async def test_uvicorn_peer_redaction_with_trusted_proxy():
+    import asyncio
+    import socket
+
+    import httpx
+    import uvicorn
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+
+    from data_olympus.server import _uvicorn_proxy_kwargs
+
+    async def route(request):
+        return PlainTextResponse(request.client.host)
+
+    mcp_sanitize.install_log_filter()
+    app = Starlette(routes=[Route("/{path:path}", route)])
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="info",
+                            **_uvicorn_proxy_kwargs(["127.0.0.1"]))
+    server = uvicorn.Server(config)
+    captured = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            captured.append(_format(record))
+
+    access = logging.getLogger("uvicorn.access")
+    handler = Capture()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        access.addHandler(handler)
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    await asyncio.sleep(0.01)
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}",
+                                         trust_env=False) as client:
+                for path in ("/agora/", "/api/v1/agora/status", "/ui/oidc/callback"):
+                    for headers, peer in [({}, "127.0.0.1"),
+                                          ({"X-Forwarded-For": "192.0.2.7"}, "192.0.2.7")]:
+                        res = await client.get(path + "?code=private-code", headers=headers)
+                        assert res.text == peer
+        finally:
+            server.should_exit = True
+            await task
+            access.removeHandler(handler)
+    assert len(captured) == 6
+    for line in captured:
+        assert all(secret not in line for secret in ("127.0.0.1", "192.0.2.7", "private-code"))
+        assert "<redacted>" in line and "200" in line

@@ -398,6 +398,17 @@
           "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
           "type": "string"
         },
+        "expected_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "session": {
           "anyOf": [
             {

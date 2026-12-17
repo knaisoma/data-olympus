@@ -94,6 +94,8 @@ trigram, auth, audit rotation):
   qualified ref such as `refs/heads/master` are refused, as is anything else
   outside that set. A rejected value fails startup with the setting and the
   reason named, rather than being passed to git.
+- `KB_HTTP_LOOPBACK_ONLY` defaults to `off` (listen on all IPv4 interfaces).
+  Use `on` for a local trial bound to `127.0.0.1`.
 - `KB_HTTP_PORT`: TCP port the MCP HTTP server binds (default `8080`).
 - `KB_CONFIDENCE_THRESHOLD`: the auto-commit confidence cutoff, in `[0, 1]`
   (default `0.85`). A proposal at or above it from a principal holding

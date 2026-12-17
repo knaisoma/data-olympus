@@ -704,3 +704,124 @@ def test_tracker_guidance_parity(monkeypatch):
     import _kb_agora
 
     assert _kb_agora.TRACKER_GUIDANCE == TRACKER_GUIDANCE
+
+
+def test_server_bind_default(tmp_kb, monkeypatch):
+    from data_olympus.config import load_config
+
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_kb))
+    monkeypatch.delenv("KB_HTTP_LOOPBACK_ONLY", raising=False)
+    assert not load_config().http_loopback_only
+    monkeypatch.setenv("KB_HTTP_LOOPBACK_ONLY", "invalid")
+    with pytest.raises(ValueError, match="KB_HTTP_LOOPBACK_ONLY"):
+        load_config()
+
+
+def test_quickstart_state(tmp_kb, tmp_path, monkeypatch):
+    import shlex
+
+    from data_olympus.config import load_config
+    from data_olympus.server import build_app
+
+    root = Path(__file__).resolve().parents[1]
+    command = (root / "docs/quickstart.md").read_text().split("Start the installed MCP server")[1]
+    command = command.split("KB_MAIN_PATH=", 1)[1].split("data-olympus-mcp", 1)[0]
+    state = tmp_path / ".data-olympus"
+    state.mkdir()
+    for key in ("KB_LEDGER_PATH", "KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    for assignment in shlex.split("KB_MAIN_PATH=" + command.replace("\\\n", " ")):
+        key, value = assignment.split("=", 1)
+        monkeypatch.setenv(key, value.replace("$PWD", str(tmp_path)))
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_kb))
+    cfg = load_config()
+    assert Path(cfg.ledger_path).parent == state
+    assert cfg.http_loopback_only
+    app = build_app(kb_main_path=tmp_kb, kb_index_path=cfg.kb_index_path,
+                    sync_interval_sec=60, staleness_degraded_sec=600,
+                    bootstrap_now=True, loaded_config=cfg)
+    assert app._dolympus_state.agora
+    assert (state / "agora/agora.db").is_file() and (state / "agora/audit.log").is_file()
+    assert "KB_LEDGER_PATH=" in (root / "scripts/run-local.sh").read_text().split(
+        'echo "Serving')[-1]
+
+
+@pytest.mark.asyncio
+async def test_long_conversation(tmp_kb, tmp_index_path, tmp_path):
+    import re
+
+    from data_olympus.agora.models import EventSpec, Message
+    from tests.test_agora_web import UI, client, csrf, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    agora = app._dolympus_state.agora
+    ben = agora.ctx.participant_for("ben")
+    t = agora.threads.post(ben, scope="universal", audience="everyone", kind="discussion",
+                           title="Long conversation", body="first message")
+    with agora.ctx.store.audited():
+        for i in range(201):
+            message = Message(f"msg_test{i}", t.id, "ben", "", f"paragraph {i}.", (),
+                              agora.ctx.clock())
+            agora.ctx.store.add_message(message, event=EventSpec("message", "ben"))
+    async with client(app) as c:
+        await login(c)
+        args = dict(view="thread", thread_id=t.id)
+        page = await c.get(UI, params=args)
+        assert "paragraph 200." in page.text and "Earlier messages" in page.text
+        latest = (await c.post(ROOT + "thread_get", headers=ANA, json={"thread_id": t.id})).json()
+        assert latest["messages_truncated"] and len(latest["messages"]) == 200
+        assert latest["messages"][-1]["id"] == "msg_test200" and not latest["newer"]
+        anchor = latest["older"]
+        prior = (await c.post(ROOT + "thread_get", headers=ANA,
+                              json={"thread_id": t.id, "around": anchor})).json()
+        assert prior["newer"] and "first message" in prior["messages"][0]["body"]
+        old = await c.get(UI, params={**args, "around": anchor})
+        assert "Later messages" in old.text and "Latest messages" in old.text
+        assert "Mark seen" not in old.text and "first message" in old.text
+
+        def mark_data(resp):
+            form = next(f for f in re.findall(r"<form .*?</form>", resp.text, re.S)
+                        if 'value="mark_seen"' in f)
+            return dict(re.findall('name="([^"]+)" value="([^"]*)"', form))
+
+        stale = mark_data(page)
+        assert stale["csrf"] == csrf(page)
+        agora.threads.reply(ben, t.id, "newest")
+        assert (await c.post(UI, data=stale)).status_code == 409
+        reader = agora.ctx.participant_for("ana")
+        assert any(i.thread_id == t.id for i in agora.threads.inbox(reader))
+        fresh = await c.get(UI, params=args)
+        assert "newest" in fresh.text
+        assert (await c.post(UI, data=mark_data(fresh))).status_code == 303
+        assert not agora.threads.inbox(agora.ctx.participant_for("ana"))
+
+
+def test_historic_owner(world):  # noqa: F811
+    from data_olympus.agora.views import thread
+
+    t = world.threads.post(world.ana_claude, scope="universal", audience="everyone",
+                           kind="question", title="Hello", body="First")
+    world.reassign_owner("ana-claude", "carol")
+    page = thread(world.agora, world.ben, "test", {"thread_id": t.id}, None)
+    assert "owned by ana" in page and "currently owned by carol" in page
+
+
+@pytest.mark.asyncio
+async def test_withdrawn_invite_refresh(world):  # noqa: F811
+    import asyncio
+
+    from data_olympus.agora.rest import _stream
+    from data_olympus.agora.views import notifications
+
+    scope = "project:trial"
+    world.core.scope_create(world.ana, scope)
+    cursor = world.store.max_event_seq()
+    stream = _stream(world.agora, world.ben, cursor, None, set(), set(), True)
+    assert b"connected" in await anext(stream)
+    for action in ("invite", "remove"):
+        world.core.membership(world.ana, action=action, participant="ben", project=scope)
+        frame = await asyncio.wait_for(anext(stream), 2)
+        assert b'"membership"' in frame and scope.encode() not in frame
+        assert (">Join<" in notifications(world.agora, world.ben, "test")) == (action == "invite")
+    assert not world.events.list_for(world.carol, after_seq=cursor)
+    await stream.aclose()

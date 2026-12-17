@@ -1825,7 +1825,8 @@ def main() -> None:
     # warn at boot about the silent-breakage shape (host protection on + public
     # bind + no allowed host) that 421s every proxied request.
     allowed_hosts = _resolve_allowed_hosts(config)
-    _warn_if_unprotected_bind(bind_host="0.0.0.0", allowed_hosts=allowed_hosts)
+    bind_host = "127.0.0.1" if config.http_loopback_only else "0.0.0.0"
+    _warn_if_unprotected_bind(bind_host=bind_host, allowed_hosts=allowed_hosts)
     http_app = app.http_app(
         transport="streamable-http",
         allowed_hosts=allowed_hosts,
@@ -1976,7 +1977,7 @@ def main() -> None:
         uvicorn_kwargs = _uvicorn_proxy_kwargs(config.trusted_proxies)
         server = uvicorn.Server(
             uvicorn.Config(
-                http_app, host="0.0.0.0", port=config.http_port, log_level="info",
+                http_app, host=bind_host, port=config.http_port, log_level="info",
                 **uvicorn_kwargs,
             )
         )

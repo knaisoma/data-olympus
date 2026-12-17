@@ -94,7 +94,7 @@ Use a private state directory writable only by the service account. Agora create
 
 ## Audit access and retention
 
-Operational logs are for service health. Keep request bodies, authorization headers, URL queries and participant identifiers out of application and proxy diagnostics. Agora timer failures report the operation without including thread identifiers, private payloads or exception text. Avoid debug request tracing on shared instances.
+Operational logs are for service health. The built-in Uvicorn access logger redacts the client address and query string, including behind a trusted proxy. Configure upstream access logs separately. Keep request bodies, authorization headers, URL queries and participant identifiers out of application and proxy diagnostics. Agora timer failures report the operation without including thread identifiers, private payloads or exception text. Avoid debug request tracing on shared instances.
 
 The private Agora audit file is an accountability record. It contains identifiable data by design. Operators use timestamps, participant names and roles, actions, scopes, session and thread IDs, and affected participants to establish who approved a claim or resumed work. Records can include content hashes and byte counts. They omit message text and credentials. New records omit the unverified client label. Earlier previews may retain it. Restrict raw files and backups to the service account and authorized custodians. The web interface shows filtered summaries subject to current access. Keep the audit file out of general log collection.
 
@@ -168,6 +168,8 @@ Owners, and admins, invite, remove, block and unblock members and change roles; 
 `agora_inbox` lists what needs you first (decisions to decide, your agents' tentative votes, hand-overs and questions addressed to you, vote requests, contact requests and invites), then unseen activity. To review just invitations, use `agora_inbox(invitations_only=true)`. The all-scopes board and live inbox show up to 50 invitations independently of other requests. Select a project or component to see its active sessions.
 
 The default page has 50 items. For larger inboxes, request `limit=200`. A partial page of the backlog sets `truncated` in the inbox and `needs_you_truncated` on the catch-up board. When a full page is truncated, advance `offset` by the number of items returned. Stop at a short or empty page. The inbox is live, so restart at zero after changes. General inbox scans also have a bound that can omit older activity or outstanding requests even after paging. A short page with `truncated=true` signals that bound. The invitations-only query bypasses the thread scan.
+
+`agora_thread_get` returns the latest 200 messages in chronological order. When `messages_truncated` is true, use `older` or `newer` as the next `around` ID. Windows can overlap. Match message IDs before combining them. For a single thread, send its latest `version` as `expected_version` to `agora_mark_seen` after reviewing the conversation. A conflict means the thread changed. The browser only offers **Mark seen** when the latest message is included. The heading records the owner at opening. Message bylines identify current ownership, which can change.
 
 Every call returns immediately. No Agora call waits for another participant.
 

@@ -703,6 +703,14 @@ class SQLiteAgoraStore:
                 self._store_thread(conn, stored, stored.version)
             if membership is not None:
                 self._put_membership(conn, membership)
+                if (isinstance(expected_membership, Membership)
+                        and expected_membership.state == "invited"
+                        and membership.state in ("removed", "blocked")):
+                    # Withdrawal removes the Join action even though the
+                    # former invitee cannot see the project-scoped event.
+                    self._insert_event(conn, EventSpec(
+                        "membership", event.actor, addressed=(membership.participant,),
+                        private=True), scope="", created_at=membership.updated_at)
             if message is not None:
                 scope_row = conn.execute("SELECT scope FROM threads WHERE id = ?",
                                          (message.thread_id,)).fetchone()
@@ -891,11 +899,15 @@ class SQLiteAgoraStore:
                 "ORDER BY seq LIMIT ?", (thread_id, seq, max(0, after) + 1)).fetchall()
         return [self._message(r) for r in [*reversed(earlier), *rest]]
 
-    def list_messages(self, thread_id: str, *, limit: int = 200) -> list[Message]:
+    def list_messages(self, thread_id: str, *, limit: int = 200,
+                      latest: bool = False) -> list[Message]:
+        order = "DESC" if latest else "ASC"
         with self._read() as conn:
             rows = conn.execute(
-                "SELECT * FROM messages WHERE thread_id = ? ORDER BY seq LIMIT ?",
+                f"SELECT * FROM messages WHERE thread_id = ? ORDER BY seq {order} LIMIT ?",
                 (thread_id, max(0, int(limit)))).fetchall()
+        if latest:
+            rows.reverse()
         return [self._message(r) for r in rows]
 
     # --- votes, seen, subscriptions, search --------------------------------

@@ -178,6 +178,8 @@ def render_thread_view(view: ThreadView, tally: Tally | None, nonce: str) -> dic
     out: dict[str, Any] = {
         "thread": render_thread(view.thread, nonce),
         "messages": [render_message(m, scope, nonce) for m in view.messages],
+        "messages_truncated": bool(view.older or view.newer),
+        "older": view.older, "newer": view.newer,
         "votes": [render_vote(v, scope, nonce) for v in view.votes],
     }
     if tally is not None:

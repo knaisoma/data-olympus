@@ -122,6 +122,8 @@ class ThreadView:
     thread: Thread
     messages: list[Message]
     votes: list[Vote] = field(default_factory=list)
+    older: str | None = None
+    newer: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,20 +494,29 @@ class ThreadService:
     # --- reading ------------------------------------------------------------
     def get(self, actor: Participant, thread_id: str, *, around: str | None = None,
             before: int = 10, after: int = 10, mark_seen: bool = True) -> ThreadView:
+        read_at = self.ctx.clock()
         thread = self.load(actor, thread_id)
         store = self.ctx.store
+        older = newer = None
         if around is not None:
+            before, after = max(0, min(int(before), 100)), max(0, min(int(after), 100))
             messages = store.list_messages_around(
-                thread.id, around, before=max(0, min(int(before), 100)),
-                after=max(0, min(int(after), 100)))
+                thread.id, around, before=before + 1, after=after + 1)
             if not messages:
                 raise AgoraError("not_found", "no such message in this thread")
+            anchor = next(i for i, m in enumerate(messages) if m.id == around)
+            if len(messages) - anchor - 1 > after:
+                newer = messages.pop().id
+            if anchor > before:
+                older = messages.pop(0).id
         else:
-            messages = store.list_messages(thread.id, limit=MAX_MESSAGES)
+            messages = store.list_messages(thread.id, limit=MAX_MESSAGES + 1, latest=True)
+            if len(messages) > MAX_MESSAGES:
+                older = messages.pop(0).id
         votes = store.list_votes(thread.id)
-        if mark_seen:
-            store.mark_seen(actor.name, thread.id, self.ctx.clock())
-        return ThreadView(thread, messages, votes)
+        if mark_seen and newer is None:
+            store.mark_seen(actor.name, thread.id, read_at)
+        return ThreadView(thread, messages, votes, older, newer)
 
     def list(self, actor: Participant, *, scope: str, kinds: Sequence[str] | None = None,
              states: Sequence[str] | None = None, limit: int = 50,
@@ -544,14 +555,19 @@ class ThreadService:
                 break
         return out
 
-    def mark_seen(self, actor: Participant, thread_ids: Sequence[str]) -> int:
+    @audited
+    def mark_seen(self, actor: Participant, thread_ids: Sequence[str], *,
+                  expected_version: int | None = None) -> int:
+        if expected_version is not None and len(thread_ids) != 1:
+            raise AgoraError("invalid", "expected_version applies to a single thread")
         count = 0
-        now = self.ctx.clock()
         for tid in list(thread_ids)[:200]:
             thread = self.ctx.store.get_thread(tid) if isinstance(tid, str) else None
             if thread is None or not self.access.can_read_thread(actor, thread):
                 continue
-            self.ctx.store.mark_seen(actor.name, thread.id, now)
+            if expected_version is not None and thread.version != expected_version:
+                raise AgoraError("conflict", "This thread changed. Read the latest messages.")
+            self.ctx.store.mark_seen(actor.name, thread.id, self.ctx.clock())
             count += 1
         return count
 

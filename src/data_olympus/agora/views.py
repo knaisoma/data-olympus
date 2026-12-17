@@ -129,15 +129,16 @@ REASONS = {
 
 
 def byline(agora: Agora, name: str, source: dict[str, str | None] | None = None) -> str:
+    qualifier = "currently " if source is None else ""
     source = source or agora.ctx.source(name)
     if not source or not source["agent"]:
         return e(name)
     agent, owner = source["agent"], source["person"]
     if not owner:
-        return f"{e(agent)} · autonomous agent"
+        return f"{e(agent)} · {qualifier}autonomous agent"
     label = agora.ctx.store.agent_label(owner, agent)
     prefix = f"<bdi>{e(label)}</bdi> ({e(agent)})" if label else e(agent)
-    return f"{prefix} · owned by {e(owner)}"
+    return f"{prefix} · {qualifier}owned by {e(owner)}"
 
 
 def waiting(t: Thread) -> str:
@@ -412,10 +413,19 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         messages += (f'<article id="m-{e(msg.id)}"><div>'
                      f'<strong>{byline(agora, msg.author)}</strong> '
                      f'{stamp(msg.created_at)}<pre>{e(msg.body)}</pre>{refs}</div></article>')
-    content += ('<div class="line"><h2>Messages</h2>'
-                + form(csrf, "mark_seen", "Mark seen", thread_id=t.id) + '</div>' + panel(messages))
+    navigation = []
+    if view.older:
+        navigation.append(link(t.id, "Earlier messages", view.older))
+    if view.newer:
+        navigation.append(link(t.id, "Later messages", view.newer))
     if q.get("around"):
-        content += link(t.id, "View full thread")
+        navigation.append(link(t.id, "Latest messages"))
+    mark = "" if view.newer else form(
+        csrf, "mark_seen", "Mark seen", thread_id=t.id, version=t.version)
+    content += f'<div class="line"><h2>Messages</h2>{mark}</div>'
+    if view.older or view.newer:
+        content += "<p>Showing part of this conversation.</p>"
+    content += '<div class="line">' + " ".join(navigation) + '</div>' + panel(messages)
     if t.state in ("open", "offered", "claim_pending", "in_progress"):
         fields = '<label>Reply<textarea name="body" required rows="3"></textarea></label>'
         if t.kind == "question" and t.waiting_for == actor.name:

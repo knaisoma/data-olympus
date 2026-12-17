@@ -234,12 +234,13 @@ def _from_sdk(record: logging.LogRecord) -> bool:
 
 
 def _redact_access_log(record: logging.LogRecord) -> None:
-    """Keep uvicorn's access line, minus a query string the caller chose."""
+    """Keep method, route and status without client addresses or query data."""
     args = record.args
     if record.msg == _ACCESS_LOG and isinstance(args, tuple) and len(args) == 5:
         target = args[2]
         if isinstance(target, str) and "?" in target:
-            record.args = (*args[:2], target.split("?", 1)[0] + "?" + REDACTED, *args[3:])
+            target = target.split("?", 1)[0] + "?" + REDACTED
+        record.args = (REDACTED, args[1], target, *args[3:])
 
 
 def _source(record: logging.LogRecord) -> str:

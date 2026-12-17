@@ -76,7 +76,7 @@ the current `/state/audit/` for forensics before any further writes; a clean bac
 ## 2. Backup
 
 The KB **content** is a git repo, so `origin/main` is the primary backup: every
-committed document is on the remote. But three pieces of state live only on the
+committed document is on the remote. Other state lives only on the
 pod's PVCs and are **not** covered by the git remote. Back these up separately.
 
 ### 2.1 What the git remote does NOT cover
@@ -90,6 +90,23 @@ pod's PVCs and are **not** covered by the git remote. Back these up separately.
    commits that were made on a session branch but not yet pushed (including frozen
    or demoted push-queue entries). Until they reach `origin/main` they exist only
    on the pod.
+
+4. **Agora state** on writable servers, by default `/state/agora/agora.db`
+   and `/state/agora/audit.log` alongside the ledger directory. Check
+   `KB_LEDGER_PATH`, `KB_AGORA_STATE_PATH` and `KB_AGORA_AUDIT_LOG_PATH`
+   for overrides. The KB audit archive below does not include these files.
+
+### Backing up and restoring Agora
+
+Stop all writers before taking a storage snapshot. Capture the entire Agora
+directory including any SQLite sidecars, and the matching audit file if
+stored elsewhere. Record the version and paths. Keep the snapshot private
+under the [retention policy](agora.md#audit-access-and-retention). Test a
+restore on a separate instance. For recovery, stop writers, preserve the
+current state separately and restore both files and their sidecars from
+one snapshot to a clean directory with service-only permissions. Start one
+writer on the matching version. Check readiness, the audit chain and recent
+messages and membership. Reconcile activity after the snapshot separately.
 
 ### 2.2 Backing up the audit chain
 
@@ -242,7 +259,8 @@ After an upgrade, verify all of these behaviors with the same authenticated MCP
 principal used by production agents:
 
 1. `tools/list` returns the seven documented core tools plus `tool_search` and
-   `call_tool`.
+   `call_tool`. Writable servers with Agora enabled also list the native
+   `agora_inbox` tool.
 2. `tool_search` finds a hidden native tool such as `kb_outline`.
 3. `call_tool` invokes that hidden tool successfully.
 4. Calling `kb_outline` by its original name still succeeds.

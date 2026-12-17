@@ -303,7 +303,9 @@ class AgoraService:
         decision was made on), so a stale accept cannot undo a block, and when
         it would leave the project without an active owner."""
         event = EventSpec("membership", actor.name, addressed=(m.participant,),
-                          private=m.state == "invited")
+                          private=m.state == "invited" or (
+                              verb is None and expected is not None
+                              and expected.state == "invited"))
         if verb is not None and self.highlights is not None:
             ok = bool(self.highlights.commit_membership(actor, m, verb,
                                                         expected=expected, event=event))

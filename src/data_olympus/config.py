@@ -256,6 +256,7 @@ class Config:
     agora_takeover_grace_sec: int = 14400
     agora_stream_max_per_participant: int = 8
     agora_stream_max_total: int = 256
+    http_loopback_only: bool = False
 
     def __post_init__(self) -> None:
         base = Path(self.ledger_path).parent / "agora"
@@ -847,6 +848,7 @@ def load_config() -> Config:
         staleness_degraded_sec=int(os.environ.get("KB_STALENESS_DEGRADED_SEC", "600")),
         confidence_threshold=threshold,
         http_port=int(os.environ.get("KB_HTTP_PORT", "8080")),
+        http_loopback_only=_env_bool_strict("KB_HTTP_LOOPBACK_ONLY"),
         worktree_root=worktree_root,
         pending_root=pending_root,
         push_queue_root=push_queue_root,

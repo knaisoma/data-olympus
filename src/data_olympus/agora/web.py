@@ -79,7 +79,7 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
                 dict(action=action.split("_")[0] if takeover else action, thread_id=tid,
                      expected_version=int(data["version"])), ROOT)
     if action == "mark_seen":
-        return action, {"thread_ids": [tid]}, ROOT
+        return action, {"thread_ids": [tid], "expected_version": int(data["version"])}, ROOT
     if action == "answer":
         return "reply", {"thread_id": tid, "body": data["body"], "answer": True}, target
     fields = {"vote": ("option_id", "rationale"), "reply": ("body",),
