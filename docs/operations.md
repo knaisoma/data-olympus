@@ -104,7 +104,11 @@ stored elsewhere. Use separate files for the KB audit log, Agora audit log
 and Agora database. Reserve each log's rotated segments and the database's
 `-wal`, `-shm` and `-journal` paths. Avoid intersecting rotation patterns. For example, `audit` and `audit.log` in
 the same directory would both match `audit-20261217T121212000000.log`.
-Use dedicated directories to avoid collisions.
+Use dedicated directories to avoid collisions. Choose paths that stay distinct
+when case and Unicode normalization differ between filesystems. The startup
+check uses case folding and canonical Unicode decomposition even on
+case-sensitive systems. It does not create probe files. Keep directory
+ownership and links stable while the server is running.
 Python callers supplying a loaded configuration must use its KB audit path.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain

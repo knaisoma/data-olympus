@@ -273,3 +273,46 @@ def test_independent_rotation_namespaces(tmp_path, monkeypatch):
     for name in ("audit.txt", "audit2", "other/audit", "other/audit.log"):
         monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / name))
         assert load_config().agora_enabled
+
+
+@pytest.mark.parametrize("kb,agora", [
+    ("audit.log", "AUDIT.LOG"), ("a.log", "AGORA.DB-WAL"),
+    ("AGORA.DB-SHM", "other.log"), ("a.log", "AGORA.DB-JOURNAL"),
+    ("agora.DB", "other.log"), ("Logs/audit.log", "logs/AUDIT.LOG"),
+    ("AUDIT.LOG", "audit"), ("audit.log", "AUDIT-New.LOG"),
+    ("caf\u00e9.log", "CAFE\u0301.LOG"),
+])
+def test_portable_storage_identity_before_creation(tmp_path, monkeypatch, kb, agora):
+    monkeypatch.setenv("KB_REMOTE_URL", "https://example.org/kb.git")
+    monkeypatch.setenv("KB_AUDIT_HMAC_KEY", "synthetic-signing-key")
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(tmp_path / kb))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / agora))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "agora.db"))
+    with pytest.raises(ValueError, match="KB_AGORA"):
+        load_config()
+    assert not list(tmp_path.iterdir())
+
+
+def test_signed_restart_rejects_case_alias_without_touching_logs(tmp_path, monkeypatch):
+    from data_olympus.audit_log import AuditLog
+
+    paths = (tmp_path / "audit.log", tmp_path / "agora.log")
+    monkeypatch.setenv("KB_AUDIT_HMAC_KEY", "synthetic-signing-key")
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(paths[0]))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(paths[1]))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "agora.db"))
+    for _ in range(2):
+        cfg = load_config()
+        for path in paths:
+            log = AuditLog(log_path=str(path), hmac_key=cfg.audit_hmac_key, max_bytes=1)
+            log.append({"action": path.stem})
+            assert log.verify()[0]
+        before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+        for name in ("AUDIT.LOG", "AGORA.DB-WAL", "AUDIT", "AUDIT-extra.LOG"):
+            monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / name))
+            with pytest.raises(ValueError, match="KB_AGORA"):
+                load_config()
+        assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+        monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(paths[1]))
+        assert all(AuditLog(log_path=str(p), hmac_key=cfg.audit_hmac_key).verify()[0]
+                   for p in paths)

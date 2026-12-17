@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -279,9 +280,15 @@ def _check_agora_storage(config: Config) -> None:
     owners: dict[Path | tuple[int, int], str] = {}
     rotations: list[tuple[str, Path, str, str]] = []
 
+    def portable_key(path: Path) -> Path:
+        # Files and even their parents may not exist yet. Use a conservative
+        # comparison on every platform so a backup can move between volumes.
+        # Only the comparison key changes. Open/stat use the original paths.
+        return Path(unicodedata.normalize("NFD", str(path).casefold()))
+
     def reserve(name: str, file: Path) -> None:
         for path in (file.parent.resolve() / file.name, file.resolve()):
-            previous = owners.setdefault(path, name)
+            previous = owners.setdefault(portable_key(path), name)
             if previous != name:
                 raise ValueError(f"{name} and {previous} must use separate files")
             try:
@@ -303,8 +310,9 @@ def _check_agora_storage(config: Config) -> None:
                     reserve(name, Path(str(base) + suffix))
         else:
             for base in (file, file.resolve()):
-                stem, ext = os.path.splitext(base.name)
-                rotations.append((name, base.parent.resolve(), stem + "-", ext))
+                rotation = portable_key(base.parent.resolve() / base.name)
+                stem, ext = os.path.splitext(rotation.name)
+                rotations.append((name, rotation.parent, stem + "-", ext))
             # Existing segments can also be hard links to another destination.
             for segment in rotated_paths(value):
                 reserve(name, Path(segment))
