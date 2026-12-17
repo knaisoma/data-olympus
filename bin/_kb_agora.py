@@ -196,7 +196,7 @@ def notice_summary(notices):
     ids = [n["thread_id"] for n in notices if n.get("reason") in (
         "moved", "taken_over", "released", "ended")
            and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", n.get("thread_id", ""))]
-    return " Stop work on transferred hand-overs " + ", ".join(ids) + "." if ids else ""
+    return " Stop work on these hand-overs " + ", ".join(ids) + "." if ids else ""
 
 
 def attend(client, status, parent):
@@ -276,17 +276,67 @@ def show_status(args):
               f"{note}{notice_summary(status.get('notices', []))}")
 
 
+class WatchConsent:
+    """Bind the queue and each digest to one observed notification policy."""
+
+    def __init__(self, client, args):
+        self.client = client
+        self.args = args
+        self.version = 0
+        self.snapshot = None
+
+    def _read(self, session):
+        status = self.client.status(session)
+        if self.args.parent and (status.get("automatic") != getattr(self.args, "policy", None)
+                                 or status.get("scope") != self.args.scope):
+            raise Disabled("attendance preference changed")
+        subscriptions = {s["scope"]: s for s in status["subscriptions"]}
+        snapshot = (status.get("automatic"), status.get("scope"), subscriptions)
+        return status["cursor"], snapshot
+
+    def invalidate(self):
+        self.version += 1
+        self.snapshot = None
+
+    def refresh(self, session=None):
+        # Only the listener advances the version. A successful resubscription
+        # must never resurrect items queued before an observed withdrawal.
+        try:
+            cursor, snapshot = self._read(session)
+        except FAILURES:
+            self.invalidate()
+            raise
+        if snapshot != self.snapshot:
+            self.invalidate()
+            self.snapshot = snapshot
+        return cursor, snapshot[2]
+
+    def current(self, version):
+        # A detached listener can have hours of quiet time. Check consent
+        # again at dispatch, even if the stream has not reported any change.
+        try:
+            _, snapshot = self._read(None)
+        except FAILURES:
+            return False
+        return self.snapshot == snapshot and self.version == version
+
+
 class Digest:
     """Bounded memory during quiet hours. Send through any one-line channel."""
 
-    def __init__(self, send, batch, quiet):
+    def __init__(self, send, batch, quiet, *, consent=None):
+        self.consent = consent
         self.send = send
         self.batch = batch
         self.quiet = quiet
         self.count = 0
 
-    def add(self, line, now):
-        if not self.count:
+    def add(self, line, now, version=None):
+        if self.consent and self.consent.version != version:
+            return
+        if not self.count or self.version != version:
+            self.count = 0
+            self.version = version
             self.first = line
             self.deadline = time.monotonic() + self.batch
         self.count += 1
@@ -300,8 +350,10 @@ class Digest:
             quiet = start <= now < end if start <= end else now >= start or now < end
             if quiet:
                 return
-        self.send(self.first if self.count == 1 else f"Agora has {self.count} events. "
-                  "Open agora_inbox to review them.")
+        if not self.consent or self.consent.current(self.version):
+            self.send(self.first if self.count == 1 else f"Agora has {self.count} events. "
+                      "Open agora_inbox to review them.")
+        self.first = ""
         self.count = 0
 
 
@@ -361,14 +413,13 @@ def wanted(event, subscriptions, args):
             and (not sub["kinds"] or event.get("kind") in sub["kinds"]))
 
 
-def listen(client, args, send):
+def listen(client, args, send, *, consent=None):
     policy = getattr(args, "policy", None)
     session = None if policy == "notify" else args.session or client.saved()
+    consent = consent or WatchConsent(client, args)
+
     def refresh():
-        status = client.status(session)
-        if args.parent and (status.get("automatic") != policy or status.get("scope") != args.scope):
-            raise Disabled("attendance preference changed")
-        return status["cursor"], {s["scope"]: s for s in status["subscriptions"]}
+        return consent.refresh(session)
 
     try:
         start, subscriptions = refresh()
@@ -389,6 +440,7 @@ def listen(client, args, send):
                     if event["seq"] <= cursor:
                         continue
                     if event["type"] in ("subscribe", "unsubscribe", "subscription"):
+                        consent.invalidate()
                         _, subscriptions = refresh()
                     elif wanted(event, subscriptions, args):
                         send(message(event))
@@ -400,6 +452,7 @@ def listen(client, args, send):
             # might already have replaced the saved session, so leave it alone.
             session = None
         except PermissionError:
+            consent.invalidate()
             return
         except FAILURES:
             if time.monotonic() >= next_poll:
@@ -455,10 +508,16 @@ def watch(args):
             return
         args.attend = True
     pending = queue.Queue(maxsize=256)
-    worker = threading.Thread(target=listen, args=(client, args, pending.put), daemon=True)
+    consent = WatchConsent(client, args)
+
+    def enqueue(line):
+        pending.put((consent.version, line))
+
+    worker = threading.Thread(target=listen, args=(client, args, enqueue),
+                              kwargs={"consent": consent}, daemon=True)
     worker.start()
     send = (lambda line: print(line, flush=True)) if args.stdout else desktop
-    digest = Digest(send, args.batch, args.quiet_hours)
+    digest = Digest(send, args.batch, args.quiet_hours, consent=consent)
     while worker.is_alive() or not pending.empty():
         if args.parent:
             try:
@@ -466,11 +525,11 @@ def watch(args):
             except ProcessLookupError:
                 return
         try:
-            line = pending.get(timeout=0.2)
+            version, line = pending.get(timeout=0.2)
         except queue.Empty:
             digest.flush(time.strftime("%H:%M"))
         else:
-            digest.add(line, time.strftime("%H:%M"))
+            digest.add(line, time.strftime("%H:%M"), version)
     raise ValueError("listener failed")
 
 

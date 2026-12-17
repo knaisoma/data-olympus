@@ -166,3 +166,58 @@ def test_distinct_audit_paths(tmp_path, monkeypatch, alias, other):
     assert "private-path" not in str(exc.value)
     monkeypatch.setenv("KB_AGORA_ENABLED", "off")
     assert not load_config().agora_enabled
+
+
+@pytest.mark.parametrize("audit", [
+    "audit-agora.log", "audit", "agora.db-wal", "agora.db-shm", "agora.db-journal",
+    "alias", "linked", "state-link-wal",
+])
+def test_reserved_storage(tmp_path, monkeypatch, audit):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", "agora.db")
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", "audit.log" if audit != "audit" else "audit-kb")
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", audit)
+    if audit == "alias":
+        (tmp_path / audit).symlink_to(tmp_path / "agora.db-wal")
+    if audit == "linked":
+        segment = tmp_path / "audit-20261217T121212000000.log"
+        segment.touch()
+        (tmp_path / audit).hardlink_to(segment)
+    if audit == "state-link-wal":
+        (tmp_path / "state-link").symlink_to(tmp_path / "agora.db")
+        monkeypatch.setenv("KB_AGORA_STATE_PATH", "state-link")
+    with pytest.raises(ValueError, match="KB_AGORA"):
+        load_config()
+
+
+def test_disabled_build_ignores_unused_storage(tmp_path, monkeypatch):
+    from data_olympus.server import build_app_from_config
+
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    monkeypatch.setenv("KB_AGORA_ENABLED", "off")
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", "/state/agora/audit.log")
+    cfg = load_config()
+    assert build_app_from_config(cfg, bootstrap_now=False)._dolympus_state.config is cfg
+
+
+def test_signed_rotation_preserves_separate_chains(tmp_path, monkeypatch):
+    from data_olympus.audit_log import AuditLog
+
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(tmp_path / "audit.log"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "agora.log"))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "agora.db"))
+    cfg = load_config()
+    key = "test-audit"
+    logs = [AuditLog(log_path=p, hmac_key=key, max_bytes=1)
+            for p in (cfg.audit_log_path, cfg.agora_audit_log_path)]
+    for i in range(3):
+        for log in logs:
+            log.append({"action": f"test-{i}"})
+    load_config()
+    assert all(log.verify()[0] for log in logs)
+    segment = next(tmp_path.glob("audit-*.log"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(segment))
+    with pytest.raises(ValueError, match="KB_AGORA_AUDIT_LOG_PATH"):
+        load_config()
+    assert all(log.verify()[0] for log in logs)

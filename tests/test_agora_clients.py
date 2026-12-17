@@ -473,3 +473,74 @@ def test_listener_outage_rechecks_consent(peer, local_listener, change, monkeypa
     with suppress(StopIteration):
         cli.listen(instance, args, sent.append)
     assert sent == []
+
+
+@pytest.mark.parametrize("deferred", ["batch", "quiet"])
+@pytest.mark.parametrize("change", ["unsubscribe", "disabled", "offline", "denied", "automatic"])
+def test_queued_alert_rechecks_consent(peer, local_listener, deferred, change, monkeypatch):
+    cli, instance, args = local_listener
+    _, replies, streams = peer
+    if change == "automatic":
+        args.policy, args.scope, args.parent, args.attend = "join", SCOPE, 1, True
+        replies["status"]["automatic"] = "join"
+    streams.extend([503, 403])
+    now = [0]
+    monkeypatch.setattr(cli.time, "monotonic", lambda: now[0])
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 3 if deferred == "batch" else 0,
+                        "22:00-07:00" if deferred == "quiet" else "", consent=consent)
+
+    def enqueue(line):
+        digest.add(line, "22:00", consent.version)
+        assert not sent and digest.count
+        if change == "unsubscribe":
+            replies["status"]["subscriptions"] = []
+        elif change == "disabled":
+            replies["status"] = dict(ok=True, enabled=False)
+        elif change == "automatic":
+            replies["status"]["automatic"] = "manual"
+        else:
+            replies["status"] = 403 if change == "denied" else 503
+        now[0] = 4
+        digest.flush("07:00")
+        raise StopIteration
+
+    with pytest.raises(StopIteration):
+        cli.listen(instance, args, enqueue, consent=consent)
+    assert not sent and not digest.count
+
+
+def test_rejoin_does_not_restore_pending_alerts(peer, local_listener):
+    cli, instance, args = local_listener
+    _, replies, _ = peer
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 0, "22:00-07:00", consent=consent)
+    original = replies["status"]["subscriptions"]
+    consent.refresh()
+    version = consent.version
+    digest.add("old message", "22:00", version)
+    replies["status"]["subscriptions"] = []
+    consent.refresh()
+    replies["status"]["subscriptions"] = original
+    consent.refresh()
+    digest.flush("07:00")
+    digest.add("stale queue", "07:00", version)
+    digest.add("new message", "07:00", consent.version)
+    assert sent == ["new message"]
+
+
+def test_outage_stops_when_automatic_attendance_changes(peer, local_listener):
+    cli, instance, args = local_listener
+    requests, replies, streams = peer
+    args.policy, args.scope, args.parent, args.attend = "notify", SCOPE, 1, True
+    replies["status"]["automatic"] = "notify"
+
+    def outage():
+        replies["status"]["automatic"] = "manual"
+        return 503
+
+    streams.extend([outage, 403])
+    cli.listen(instance, args, pytest.fail)
+    assert "inbox" not in [r for r, _, _ in requests]

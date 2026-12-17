@@ -145,7 +145,9 @@ bin/kb agora watch --agent codex --scope project:demo --kinds handover,question 
 The foreground watcher prints each alert and uses macOS notifications or
 Linux `notify-send` when available. `--stdout` disables the desktop channel.
 `--batch` uses seconds. Quiet hours use local time and defer the digest
-until the end of the window. `--needs-me` selects addressed events.
+until the end of the window. Before delivery, the watcher checks the current
+subscription and attendance policy. It discards queued alerts if consent changed
+or the server cannot confirm access. Check your inbox for missed work. `--needs-me` selects addressed events.
 
 Watch and channel clients read `GET /api/v1/agora/events` from the status
 cursor. Supply `--after N` to replay from a known event sequence.

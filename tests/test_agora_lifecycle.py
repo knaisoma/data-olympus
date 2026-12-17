@@ -259,3 +259,15 @@ def test_return_to_original_session_cancels_stale_notice(world):
     assert [h.thread.id for h in resumed.held] == [t.id]
     assert not resumed.notices
     assert world.sessions.notices(other.id)[0].reason == "moved"
+
+
+def test_restored_then_finished_before_heartbeat(world):
+    agent = world.ana_claude
+    t = started(world, agent, with_session=True)
+    other = start(world, agent)
+    for dest in [other.id, t.holding_session]:
+        world.lifecycle.respond(world.ana, t.id, "move", to_session=dest)
+    world.lifecycle.respond(world.ana, t.id, "done", outcome="Finished")
+    world.sessions.heartbeat(agent, t.holding_session)
+    assert [n.reason for n in world.sessions.notices(t.holding_session)] == ["ended"]
+    assert [n.reason for n in world.sessions.notices(other.id)] == ["moved"]

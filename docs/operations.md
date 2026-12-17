@@ -101,7 +101,9 @@ pod's PVCs and are **not** covered by the git remote. Back these up separately.
 Stop all writers before taking a storage snapshot. Capture the entire Agora
 directory including any SQLite sidecars, and the matching audit file if
 stored elsewhere. Use separate files for the KB audit log, Agora audit log
-and Agora database. Record the version, paths and whether the audit chain
+and Agora database. Reserve each log's rotated segments and the database's
+`-wal`, `-shm` and `-journal` paths. Use dedicated directories to avoid collisions.
+Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in
 your secret manager for the full backup lifetime. Restore that exact version
 before checking a signed chain. For an unkeyed chain leave the key unset. Keep the snapshot private

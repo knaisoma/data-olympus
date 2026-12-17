@@ -21,10 +21,21 @@ try {
   // Private browsing may block local storage.
 }
 
+// Send only a revocation signal. Suspended tabs also lose their server-side
+// marker on opt-out and cannot resume consent when the account returns.
+const revocations = window.BroadcastChannel ? new BroadcastChannel(alertKey) : null;
+if (revocations) revocations.onmessage = () => {
+  forgetAlerts();
+  if (alerts) alerts.textContent = "Enable alerts";
+};
+
 document.addEventListener("submit", event => {
   const field = name => event.target.elements.namedItem(name)?.value;
   if (field("action") === "logout" ||
-      (field("action") === "preferences" && field("mode") === "off")) forgetAlerts();
+      (field("action") === "preferences" && field("mode") === "off")) {
+    forgetAlerts();
+    revocations?.postMessage("off");
+  }
 });
 
 function alertsEnabled() {
@@ -140,6 +151,7 @@ if (statusLabel && window.EventSource) {
     statusLabel.textContent = "Updates available";
   };
   stream.onerror = () => {
+    if (stream.readyState === EventSource.CLOSED) forgetAlerts();
     statusLabel.textContent = stream.readyState === EventSource.CLOSED ? "Offline" : "Reconnecting";
     statusLabel.classList.remove("active");
   };

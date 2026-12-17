@@ -39,6 +39,13 @@ if TYPE_CHECKING:
 GENESIS = ""
 
 
+def rotated_paths(log_path: str) -> list[str]:
+    """Return all segments covered by this log's rotation namespace."""
+    stem, suffix = os.path.splitext(log_path)
+    pattern = f"{glob.escape(stem)}-*{glob.escape(suffix)}"
+    return sorted(p for p in glob.glob(pattern) if p != log_path)
+
+
 class AuditLog:
     def __init__(
         self, *, log_path: str, hmac_key: str = "", max_bytes: int = 0,
@@ -106,9 +113,7 @@ class AuditLog:
         live file. Sorting the glob lexically orders them chronologically because
         the timestamp is fixed-width ``YYYYmmddTHHMMSSffffff``. The live file
         itself is excluded (its name has no timestamp segment)."""
-        stem, suffix = os.path.splitext(self._path)
-        pattern = f"{glob.escape(stem)}-*{suffix}"
-        return sorted(p for p in glob.glob(pattern) if p != self._path)
+        return rotated_paths(self._path)
 
     def _rotated_path_for(self, when: float) -> str:
         stem, suffix = os.path.splitext(self._path)

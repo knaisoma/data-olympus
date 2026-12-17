@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from data_olympus.audit_log import rotated_paths
 from data_olympus.tool_discovery import ToolDiscoveryMode, load_tool_discovery_mode
 
 _log = logging.getLogger("data_olympus.config")
@@ -265,25 +266,54 @@ class Config:
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
         if self.agora_enabled:
-            destinations = {
-                "KB_AUDIT_LOG_PATH": self.audit_log_path,
-                "KB_AGORA_AUDIT_LOG_PATH": self.agora_audit_log_path,
-                "KB_AGORA_STATE_PATH": self.agora_state_path,
-            }
-            seen: dict[Path | tuple[int, int], str] = {}
-            for name, value in destinations.items():
-                if not value:
-                    continue
-                path = Path(value).resolve()
-                key: Path | tuple[int, int] = path
-                try:
-                    info = path.stat()
-                    key = (info.st_dev, info.st_ino)
-                except FileNotFoundError:
-                    pass
-                if key in seen:
-                    raise ValueError(f"{name} and {seen[key]} must use separate files")
-                seen[key] = name
+            _check_agora_storage(self)
+
+
+def _check_agora_storage(config: Config) -> None:
+    """Reserve each writer's files, including future rotation and SQLite sidecars."""
+    destinations = {
+        "KB_AUDIT_LOG_PATH": config.audit_log_path,
+        "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,
+        "KB_AGORA_STATE_PATH": config.agora_state_path,
+    }
+    owners: dict[Path | tuple[int, int], str] = {}
+    rotations: list[tuple[str, Path, str, str]] = []
+
+    def reserve(name: str, file: Path) -> None:
+        for path in (file.parent.resolve() / file.name, file.resolve()):
+            previous = owners.setdefault(path, name)
+            if previous != name:
+                raise ValueError(f"{name} and {previous} must use separate files")
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                continue
+            previous = owners.setdefault((info.st_dev, info.st_ino), name)
+            if previous != name:
+                raise ValueError(f"{name} and {previous} must use separate files")
+
+    for name, value in destinations.items():
+        if not value:
+            continue
+        file = Path(value)
+        reserve(name, file)
+        if name == "KB_AGORA_STATE_PATH":
+            for base in (file, file.resolve()):
+                for suffix in ("-wal", "-shm", "-journal"):
+                    reserve(name, Path(str(base) + suffix))
+        else:
+            for base in (file, file.resolve()):
+                stem, ext = os.path.splitext(base.name)
+                rotations.append((name, base.parent.resolve(), stem + "-", ext))
+            # Existing segments can also be hard links to another destination.
+            for segment in rotated_paths(value):
+                reserve(name, Path(segment))
+
+    for name, directory, prefix, suffix in rotations:
+        for key, owner in owners.items():
+            if (owner != name and isinstance(key, Path) and key.parent == directory
+                    and key.name.startswith(prefix) and key.name.endswith(suffix)):
+                raise ValueError(f"{owner} overlaps rotated segments of {name}")
 
 
 # Agora participant names (principal names, self-declared agent identities and

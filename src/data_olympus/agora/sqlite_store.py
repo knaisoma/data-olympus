@@ -671,6 +671,11 @@ class SQLiteAgoraStore:
              json.dumps(list(thread.topics)), version, thread.holder, thread.holding_session,
              thread.renewed_at, thread.stalled, thread.id),
         )
+        if thread.state == "in_progress" and thread.holding_session:
+            # Supersede any loss from a previous tenure in this transaction,
+            # even if this session loses the work again before polling.
+            conn.execute("DELETE FROM session_notices WHERE thread_id=? AND session_id=? "
+                         "AND delivered=0", (thread.id, thread.holding_session))
 
     def commit_event(
         self, *, event: EventSpec, thread: Thread | None = None,

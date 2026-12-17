@@ -606,13 +606,11 @@ def build_app(
             config_kwargs["ledger_path"] = ledger_path
     if audit_log_path is not None:
         config_kwargs["audit_log_path"] = audit_log_path
-    config = Config(**config_kwargs)  # type: ignore[arg-type]
-    # Issue #291: rebuilding a Config from this function's own keyword arguments
-    # silently reverts every field it does not take as a parameter to its
-    # default. On the production path, build_app_from_config passes the loaded
-    # Config, and the running state uses exactly that object. The rebuild above
-    # remains only for direct callers that construct the app from arguments.
-    if loaded_config is not None:
+    # Validate only the effective settings. Rebuilding a supplied config with
+    # defaults can reject unused paths or silently reset fields (#291).
+    if loaded_config is None:
+        config = Config(**config_kwargs)  # type: ignore[arg-type]
+    else:
         config = loaded_config
         if auth_required and not config.auth_required:
             config = dataclasses.replace(config, auth_required=True)

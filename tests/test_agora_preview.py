@@ -838,7 +838,8 @@ async def test_withdrawn_invite_refresh(world):  # noqa: F811
         world.core.membership(world.ana, action=action, participant="ben", project=scope)
         frame = await asyncio.wait_for(anext(stream), 2)
         assert b'"membership"' in frame and scope.encode() not in frame
-        assert (">Join<" in notifications(world.agora, world.ben, "test")) == (action == "invite")
+        panel = notifications(world.agora, world.ben, "test", activity_id="browser")
+        assert (">Join<" in panel) == (action == "invite")
     assert not world.events.list_for(world.carol, after_seq=cursor)
     await stream.aclose()
 
@@ -1170,7 +1171,15 @@ def test_browser_alert_lifetime():
     const localStorage = storage(), sessionStorage = storage();
     localStorage["olympus.alerts.alice"] = "yes";
     localStorage.unrelated = "preserved";
-    function page(marker) {
+    const channels = [];
+    class BroadcastChannel {
+      constructor() { channels.push(this); }
+      postMessage(value) {
+        assert.equal(value, "off");
+        for (const peer of channels) if (peer !== this) peer.onmessage({data: value});
+      }
+    }
+    function page(marker, tab=sessionStorage) {
       let submit;
       const button = {dataset: {user: "alice"}};
       const document = {
@@ -1181,7 +1190,8 @@ def test_browser_alert_lifetime():
       };
       const Notification = {permission: "granted", requestPermission: async () => "granted"};
       require("node:vm").runInNewContext(code, {document, Notification,
-        window: {Notification, isSecureContext: true}, localStorage, sessionStorage});
+        BroadcastChannel, window: {Notification, BroadcastChannel, isSecureContext: true},
+        localStorage, sessionStorage: tab});
       return {button, leave(action, mode) {
         submit({target: {elements: {namedItem: k => ({value: ({action, mode})[k]})}}});
       }};
@@ -1201,6 +1211,15 @@ def test_browser_alert_lifetime():
         else if (action === "off") page("");
         else next.leave(action, "off");
         assert.deepEqual(Object.keys(sessionStorage), []);
+      }
+      for (const action of ["logout", "preferences"]) {
+        const second = storage();
+        const active = page("b", second);
+        await active.button.onclick();
+        assert.equal(active.button.textContent, "Disable alerts");
+        page("b").leave(action, "off");
+        assert.deepEqual(Object.keys(second), []);
+        assert.equal(page("b", second).button.textContent, "Enable alerts");
       }
       assert.deepEqual(Object.keys(localStorage), ["unrelated"]);
     })().catch(err => {console.error(err); process.exitCode = 1;});
