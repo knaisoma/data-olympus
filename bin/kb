@@ -20,6 +20,7 @@
 #   kb onboard component <workspace> <component>
 #   kb onboard rename <from> <to>
 #   kb onboard playbook [--kind dispatch|project|component] [--workspace W] [--component C]
+#   kb agora status|watch|channel [--help]
 #   kb enforce install|uninstall|status|doctor [--agent NAME | --all] [--settings PATH]
 #   kb enforce report [--workspace W] [--range A..B | --since S] [--json] [--fail-on-unverified]
 #
@@ -750,6 +751,9 @@ cmd_session_recap() {
 # the generic flag loop below. format_json + url_encode are defined later;
 # we forward-reference them from cmd_* by relying on bash's late binding.
 case "$SUBCMD" in
+  agora)
+    exec python3 -I "$(dirname "$0")/_kb_agora.py" "$@"
+    ;;
   propose)
     [[ $# -ge 1 ]] || { echo "kb: propose requires subcommand (memory|edit)" >&2; exit 64; }
     SUB2="$1"; shift

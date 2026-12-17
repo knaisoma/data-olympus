@@ -24,10 +24,12 @@ from data_olympus.models import (
 from data_olympus.tools_read import kb_search_fn
 
 if TYPE_CHECKING:
+    from data_olympus.agora.bundle import Agora
     from data_olympus.audit_log import AuditLog
     from data_olympus.enforce_policy import ConsultationLedger, IntentClassifier
     from data_olympus.index import Index
     from data_olympus.pending import PendingQueue
+    from data_olympus.principals import Principal
 
 # Longest intent kb_consult_fn classifies and searches. The prompt hook posts
 # whole user prompts (review prompts carry patches of hundreds of KiB) as the
@@ -104,6 +106,8 @@ def kb_consult_fn(
     pending_queue: PendingQueue | None = None,
     limit: int = 5,
     trigger: str = EXPLICIT_TRIGGER,
+    agora: Agora | None = None,
+    principal: Principal | None = None,
 ) -> ConsultResponse:
     """Classify the intent, retrieve governing rules when governed, and record a
     consultation in the ledger keyed by (source_session, workspace).
@@ -213,6 +217,10 @@ def kb_consult_fn(
                     "count": live_count,
                 }
                 pending_actions = [*(pending_actions or []), item]
+    if agora is not None and principal is not None:
+        from data_olympus.agora.status import reminder
+        if notice := reminder(agora, principal, agent_identity):
+            pending_actions = [*(pending_actions or []), notice]
     return ConsultResponse(
         is_governed_decision=result.is_governed_decision,
         rules=rules, consulted_at=now, ttl_seconds=int(ttl_sec),

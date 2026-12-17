@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -24,7 +25,7 @@ CORE = {
     "kb_consult", "kb_search", "kb_get", "kb_health", "kb_gate_check",
     "kb_record_event", "kb_session_recap",
 }
-SEARCH = CORE | {"tool_search", "call_tool"}
+SEARCH = CORE | {"agora_inbox", "tool_search", "call_tool"}
 
 async def probe() -> None:
     endpoint, mode = sys.argv[1:3]
@@ -51,6 +52,7 @@ required = {
     "kb",
     "kb-enforce-hook",
     "_kb_enforce.py",
+    "_kb_agora.py",
     "_kb_fallback.py",
     "_kb_detect_workspace.sh",
     "opencode/data-olympus-gate.ts",
@@ -163,6 +165,8 @@ def _server_env(
             "KB_PUSH_QUEUE_ROOT": str(scratch / f"push-queue-{mode}"),
             "KB_AUDIT_LOG_PATH": str(scratch / f"audit-{mode}.log"),
             "KB_LEDGER_PATH": str(scratch / f"ledger-{mode}.json"),
+            "KB_AGORA_STATE_PATH": str(scratch / f"agora-{mode}.db"),
+            "KB_AGORA_AUDIT_LOG_PATH": str(scratch / f"agora-{mode}.log"),
             "KB_HTTP_PORT": str(port),
             "KB_TOOL_DISCOVERY_MODE": mode,
             "KB_DISABLE_VERSION_CHECK": "1",
@@ -272,9 +276,10 @@ def run(
     is_distribution = artifact.suffix == ".whl" or artifact.name.endswith(".tar.gz")
     if not artifact.is_file() or not is_distribution:
         raise ValueError(f"distribution artifact does not exist: {artifact}")
-    scratch = root / "to-delete" / "wheel-smoke"
-    shutil.rmtree(scratch, ignore_errors=True)
-    scratch.mkdir(parents=True)
+    # Other interpreter and artifact checks can run in this checkout at once.
+    parent = root / "to-delete"
+    parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="wheel-smoke-", dir=parent))
     try:
         venv = scratch / "venv"
         base_env = dict(os.environ)

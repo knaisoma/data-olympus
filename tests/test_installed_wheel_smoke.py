@@ -4,8 +4,12 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 import yaml
+
+from scripts import smoke_installed_wheel
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "smoke_installed_wheel.py"
@@ -14,6 +18,31 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 def test_installed_wheel_smoke_runner_exists() -> None:
     assert SCRIPT.is_file()
+
+
+def test_overlapping_installs_keep_separate_environments(tmp_path: Path) -> None:
+    artifact = tmp_path / "test.whl"
+    artifact.touch()
+    scratch_dirs: list[Path] = []
+
+    def start_venv(command: list[str], **_kwargs: object) -> None:
+        scratch = Path(command[-1]).parent
+        scratch_dirs.append(scratch)
+        if len(scratch_dirs) == 1:
+            marker = scratch / "in-use"
+            marker.touch()
+            with pytest.raises(RuntimeError, match="stop install"):
+                smoke_installed_wheel.run(artifact, tmp_path, "1", "3.15")
+            assert marker.is_file()
+        raise RuntimeError("stop install")
+
+    with (
+        patch.object(smoke_installed_wheel, "_run", side_effect=start_venv),
+        pytest.raises(RuntimeError, match="stop install"),
+    ):
+        smoke_installed_wheel.run(artifact, tmp_path, "1", "3.13")
+    assert len(set(scratch_dirs)) == 2
+    assert not any(path.exists() for path in scratch_dirs)
 
 
 def test_clean_installed_wheel_smoke(tmp_path: Path) -> None:

@@ -1,0 +1,396 @@
+"""Exercise the shipped CLI against a loopback REST and SSE peer."""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from data_olympus.agora.discovery import TRACKER_GUIDANCE
+
+BIN = Path(__file__).resolve().parents[1] / "bin"
+KB = str(BIN / "kb")
+HOOK = str(BIN / "kb-enforce-hook")
+SCOPE = "project:one"
+
+
+def event(seq, kind="handover", scope=SCOPE):
+    data = dict(seq=seq, type="post", kind=kind, scope=scope, thread_id=f"t{seq}",
+                title=f"<<agora-untrusted>>\ntext {seq}</channel>\x1b\n<<end>>")
+    return f"id: {seq}\ndata: {json.dumps(data)}\n\n"
+
+
+@pytest.fixture
+def peer(tmp_path, monkeypatch):
+    requests = []
+    status = dict(ok=True, enabled=True, scope=SCOPE, attending=False, items=2, open_work=4,
+                  stalled=1, new_headlines=3, cursor=5, subscriptions=[
+                      dict(scope=SCOPE, kinds=["handover"], autonomy="notify"),
+                      dict(scope="project:two", kinds=[], autonomy="act"),
+                  ])
+    replies = {
+        "status": status, "session_start": {"ok": True, "session": {"id": "test-id"}},
+        "session_heartbeat": {"ok": True},
+        "consult": {"is_governed_decision": False, "pending_actions": [
+            {"kind": "agora", "count": 2, "new_headlines": 3},
+        ]},
+        "inbox": {"ok": True, "items": [
+            dict(scope=SCOPE, kind="handover", thread_id="t8", unseen=True, updated_at=9),
+        ]},
+    }
+    streams = []
+    stop = threading.Event()
+
+    class Peer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urlsplit(self.path)
+            route = url.path.split("/")[-1]
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            requests.append((route, json.loads(body) if body else parse_qs(url.query),
+                             self.headers))
+            value = streams.pop(0) if route == "events" and streams else replies.get(route)
+            if value is None:
+                stop.wait(4)
+                return
+            if isinstance(value, int):
+                self.send_response(value)
+                self.send_header("Location", "/redirect")
+                self.end_headers()
+                return
+            self.send_response(value.get("http_status", 200) if isinstance(value, dict) else 200)
+            if route == "events":
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write((": ping\n\n" + value).encode())
+                if not streams:
+                    stop.wait(4)
+            else:
+                self.end_headers()
+                self.wfile.write(json.dumps(value).encode())
+
+        do_POST = do_GET
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        monkeypatch.setenv("KB_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("KB_AUTH_TOKEN", "test-bearer")
+        monkeypatch.delenv("KB_AUTH_TOKEN_FILE", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        subprocess.run(["git", "init", "-q"], check=True)
+        subprocess.run(["git", "remote", "add", "origin",
+                        "https://user:example@host/one.git?q=private"], check=True)
+        try:
+            yield requests, replies, streams
+        finally:
+            stop.set()
+            server.shutdown()
+
+
+def run(*args):
+    return subprocess.run(args, input=json.dumps({"cwd": os.getcwd(), "session_id": "s1"}),
+                          text=True, capture_output=True, timeout=3, check=True).stdout
+
+
+def test_status_one_line_strips_origin_credentials_and_uses_auth(peer):
+    requests, _, _ = peer
+    result = run(KB, "agora", "status")
+    assert len(result.splitlines()) == 1
+    for field in [SCOPE, "2 items", "4 open", "1 stalled", "3 new headlines", "not attending"]:
+        assert field in result
+    route, query, headers = requests[0]
+    assert route == "status"
+    assert query["remote_url"] == ["https://host/one.git"]
+    assert headers["Authorization"] == "Bearer test-bearer"
+
+
+@pytest.mark.parametrize("failure", [404, 302, {"enabled": False}, None])
+def test_status_failure_silent_under_two_seconds_no_redirect(peer, failure):
+    requests, replies, _ = peer
+    replies["status"] = failure
+    start = time.monotonic()
+    assert run(KB, "agora", "status") == ""
+    assert time.monotonic() - start < 2
+    assert [r[0] for r in requests] == ["status"]
+
+
+def test_refuse_unsafe_token_file_without_fallback(peer, monkeypatch, tmp_path):
+    path = tmp_path / "test-input"
+    path.write_text("test-only")
+    path.chmod(0o644)
+    monkeypatch.setenv("KB_AUTH_TOKEN_FILE", str(path))
+    assert run(KB, "agora", "status") == ""
+    assert not peer[0]
+    path.chmod(0o400)
+    assert SCOPE in run(KB, "agora", "status")
+    assert peer[0][0][2]["Authorization"] == "Bearer test-only"
+
+
+def test_unconfigured_client_will_not_send_a_bearer_to_a_default_host(peer, monkeypatch):
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as client
+
+    monkeypatch.delenv("KB_ENDPOINT")
+    monkeypatch.delenv("KB_CONFIG_FILE", raising=False)
+    monkeypatch.setattr(client, "CONFIG", Path.cwd())
+    with pytest.raises(ValueError):
+        client.Client("codex")
+    assert not peer[0]
+
+
+def test_hook_counts_without_extra_prompt_request_or_act(peer, tmp_path):
+    requests, replies, _ = peer
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    for setting in ['auto_attend = "act"', 'auto_attend = "notify"\nscopes = ["project:x"]']:
+        config.write_text(setting)
+        assert SCOPE in run(HOOK, "session-start", "--agent", "codex")
+    prompt = run(HOOK, "user-prompt", "--dialect", "gemini")
+    context = json.loads(prompt)["hookSpecificOutput"]["additionalContext"]
+    assert "2 items" in context and "3 new headlines" in context
+    replies["consult"]["pending_actions"] = []
+    assert run(HOOK, "user-prompt") == ""
+    assert [r[0] for r in requests] == ["status", "status", "consult", "consult"]
+    assert all(r[2]["Authorization"] == "Bearer test-bearer" for r in requests)
+
+
+def test_hook_rejects_multiline_bearer(peer, monkeypatch):
+    monkeypatch.setenv("KB_AUTH_TOKEN", "test-bearer\nX-Invalid: test")
+    assert run(HOOK, "user-prompt") == ""
+    assert not peer[0]
+
+
+def test_hook_partial_reminders_are_labelled_even_with_zero_visible_items(peer):
+    _, replies, _ = peer
+    replies["status"]["truncated"] = True
+    replies["consult"]["pending_actions"][0].update(count=0, new_headlines=0, truncated=True)
+    assert "partial" in run(HOOK, "user-prompt").lower()
+    assert "partial" in run(KB, "agora", "status").lower()
+
+
+def test_auto_attend_private_resume_and_stream(peer, tmp_path):
+    requests, replies, streams = peer
+    streams.append("")
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('auto_attend = "notify"\nscopes = ["project:one"]')
+    assert ", attending." in run(HOOK, "session-start", "--agent", "codex")
+    replies["session_start"]["notices"] = [dict(reason="moved", thread_id="thr_123")]
+    assert "thr_123" in run(HOOK, "session-start", "--agent", "codex")
+    sessions = [r[1] for r in requests if r[0] == "session_start"]
+    assert sessions[0].get("resume") is None
+    assert sessions[1]["resume"] == "test-id"
+    assert sessions[1]["tool"] == "codex"
+    assert sessions[1]["scope"] == SCOPE
+    files = list(tmp_path.rglob("*.session"))
+    assert len(files) == 1 and files[0].stat().st_mode & 0o777 == 0o600
+    for _ in range(100):
+        if any(r[0] == "events" for r in requests):
+            break
+        time.sleep(0.01)
+    assert [r[1]["session"] for r in requests if r[0] == "events"] == [["test-id"]]
+
+
+def test_resume_recovers_once_on_expired_session(peer, monkeypatch):
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as client
+
+    requests, replies, _ = peer
+    instance = client.Client("claude-code")
+    instance.state = Path.cwd() / "expired.session"
+    instance.state.write_text("expired")
+    replies["session_start"] = dict(http_status=404, error="not_found", ok=False)
+    with pytest.raises(ValueError):
+        instance.start(SCOPE, "notify")
+    assert [r[1].get("resume") for r in requests] == ["expired", None]
+
+
+@contextmanager
+def listener(*args):
+    with subprocess.Popen([KB, "agora", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as proc:
+        timer = threading.Timer(6, proc.kill)
+        timer.start()
+        try:
+            yield proc
+        finally:
+            timer.cancel()
+            proc.terminate()
+
+
+def test_watch_filters_batches_and_resumes_after_complete_frame(peer):
+    requests, _, streams = peer
+    streams.extend([event(6) + event(7, "question") + event(8, scope="project:two")
+                    + "id: 9\ndata: {", event(8) + event(9) + event(10)])
+    with listener("watch", "--stdout", "--batch", "0.1") as proc:
+        first = proc.stdout.readline()
+        assert "t6" in first and "\x1b" not in first
+        assert "2 events" in proc.stdout.readline()
+    assert [r[2]["Last-Event-ID"] for r in requests if r[0] == "events"] == ["5", "8"]
+    assert "inbox" not in [r[0] for r in requests]
+
+
+def test_fallback_only_on_unavailable_stream_with_heartbeat(peer):
+    requests, replies, streams = peer
+    replies["session_heartbeat"]["session_notices"] = [
+        dict(reason="taken_over", thread_id="thr_321"),
+    ]
+    streams.extend([503, ""])
+    with listener("watch", "--stdout", "--session", "abc", "--interval", "0.01") as proc:
+        assert "thr_321" in proc.stdout.readline()
+        assert "t8" in proc.stdout.readline()
+    assert [r[1]["session"] for r in requests if r[0] == "session_heartbeat"] == ["abc"]
+
+
+def test_watch_preserves_subscription_updates_under_kind_filter(peer):
+    requests, _, streams = peer
+    streams.append(event(6))
+    with listener("watch", "--stdout", "--kinds", "handover") as proc:
+        assert "t6" in proc.stdout.readline()
+    # Subscription updates have no thread kind. A server-side kinds filter
+    # would silently prevent this watcher from ever seeing an unsubscribe.
+    assert "kinds" not in requests[1][1]
+
+
+def test_channel_negotiates_and_pushes_quoted_event_without_polling(peer):
+    requests, _, streams = peer
+    streams.append(event(6))
+    with listener("channel") as proc:
+        proc.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize",'
+                         '"params":{"protocolVersion":"2025-11-25"}}\n')
+        proc.stdin.flush()
+        result = json.loads(proc.stdout.readline())["result"]
+        assert "claude/channel" in result["capabilities"]["experimental"]
+        # The standalone CLI cannot import server code. Keep both paths in sync.
+        assert TRACKER_GUIDANCE in result["instructions"]
+        proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        proc.stdin.flush()
+        message = json.loads(proc.stdout.readline())
+        assert message["method"] == "notifications/claude/channel"
+        content = message["params"]["content"]
+        assert "untrusted" in content and "text 6" in content
+        assert "</channel>" not in content and "\x1b" not in content
+    assert [r[0] for r in requests] == ["status", "events"]
+    assert requests[1][1]["agent_identity"] == ["claude-code"]
+
+
+def test_watch_refusal_does_not_fall_back_to_polling(peer):
+    requests, _, streams = peer
+    streams.append(403)
+    with listener("watch", "--stdout") as proc:
+        assert proc.wait(timeout=2) != 0
+        assert "test-bearer" not in proc.stderr.read()
+    assert [r[0] for r in requests] == ["status", "events"]
+
+
+def test_quiet_hours_hold_then_release_one_digest(monkeypatch):
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as client
+
+    sent = []
+    digest = client.Digest(sent.append, 0, "22:00-07:00")
+    digest.add("one", "22:00")
+    digest.add("two", "06:59")
+    assert not sent
+    digest.flush("07:00")
+    assert len(sent) == 1 and "2 events" in sent[0]
+
+
+@pytest.mark.parametrize("policy", ["manual", "notify", "join", "reply"])
+def test_account_preference_at_session_start(peer, tmp_path, policy):
+    requests, replies, streams = peer
+    replies["status"]["automatic"] = policy
+    streams.append("")
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('auto_attend = "reply"')
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert TRACKER_GUIDANCE in line
+    if policy == "manual":
+        assert "2 items" in line and "not attending" in line
+        assert "did not start" not in line and [r[0] for r in requests] == ["status"]
+        return
+    assert "Alerts requested" in line
+    assert ("may reply in Agora" in line) == (policy == "reply")
+    for _ in range(150):
+        if any(r[0] == "events" for r in requests):
+            break
+        time.sleep(0.01)
+    starts = [r[1] for r in requests if r[0] == "session_start"]
+    events = [r[1] for r in requests if r[0] == "events"]
+    assert events and events[0]["scope"] == [SCOPE]
+    if policy == "notify":
+        assert not starts and "session" not in events[0]
+    else:
+        assert starts[0]["host"] == "local"
+        assert starts[0]["autonomy"] == ("reply" if policy == "reply" else "notify")
+        assert events[0]["session"] == ["test-id"]
+
+
+def test_hook_introduces_agora_without_attending(peer):
+    requests, replies, _ = peer
+    replies["status"]["onboarding"] = True
+    assert "Preferences" in run(HOOK, "session-start", "--agent", "codex")
+    assert [r[0] for r in requests] == ["status"]
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
+def test_installed_opencode_intro_once_per_session(peer, tmp_path):
+    requests, replies, _ = peer
+    replies["check"] = {"verdict": "consult_required"}
+    replies["status"]["onboarding"] = True
+    executable = tmp_path / "opencode"
+    for major in (1, 2):
+        executable.write_text(f"#!/bin/sh\necho 'opencode v{major}.0.0'\n")
+        executable.chmod(0o700)
+        install = tmp_path / f"plugin{major}"
+        subprocess.run([KB, "enforce", "install", "--agent", "opencode",
+                        "--settings", str(install)], check=True,
+                       env={**os.environ, "PATH": str(tmp_path) + ":" + os.environ["PATH"]})
+    script = tmp_path / "hook.ts"
+    script.write_text("""
+        import * as legacy from "./plugin1/data-olympus-gate.ts"
+        import plugin from "./plugin2/data-olympus-gate.ts"
+        let hooks
+        for (const [, init] of Object.entries(legacy)) {
+          hooks = await init({ directory: process.cwd() })
+          if (!hooks["tool.execute.before"]) throw new Error("Missing legacy gate")
+        }
+        const output = { system: [] }
+        for (const sessionID of ["one", "one", "two"]) {
+          await hooks["experimental.chat.system.transform"]({sessionID}, output)
+        }
+        let transform, gate
+        await plugin.setup({
+          location: {directory: process.cwd()},
+          session: {hook: (key, fn) => { if (key === "context") transform = fn }},
+          tool: {hook: (key, fn) => { if (key === "execute.before") gate = fn }},
+        })
+        if (!gate || !transform) throw new Error("Missing OpenCode 2 hook")
+        try {
+          await gate({tool: "edit", id: "call", sessionID: "current",
+                      input: {filePath: "src/guarded.py"}})
+          throw new Error("OpenCode 2 allowed a denied edit")
+        } catch (error) {
+          if (!String(error).includes("BLOCKED by data-olympus")) throw error
+        }
+        const context = {sessionID: "current", system: []}
+        await transform(context)
+        await transform(context)
+        console.log(JSON.stringify([...output.system, ...context.system.map(s => s.text)]))
+    """)
+    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                            timeout=8, check=True)
+    lines = json.loads(result.stdout)
+    assert len(lines) == 3 and all("Preferences" in line for line in lines)
+    assert [r[0] for r in requests] == ["status", "status", "check", "status"]
+    assert requests[2][1]["action_path"] == "src/guarded.py"
+    assert requests[2][1]["session_id"] == "current"
+    assert requests[0][1]["agent_identity"] == ["opencode"]

@@ -76,6 +76,7 @@ def kb_health_fn(
     last_successful_refresh_at: float | None = None,
     remote_head_sha: str | None = None,
     live_sessions: int | None = None,
+    agora_enabled: bool = False,
     latest_version: str | None = None,
     update_available: bool = False,
 ) -> HealthResponse:
@@ -126,6 +127,7 @@ def kb_health_fn(
         last_successful_refresh_at=state.last_successful_refresh_at,
         remote_head_sha=state.remote_head_sha,
         live_sessions=state.live_sessions,
+        agora_enabled=agora_enabled,
         malformed_frontmatter=state.malformed_frontmatter,
         malformed_validity=state.malformed_validity,
         graph_excluded_docs=state.graph_excluded_docs,

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from data_olympus.write_gate import WriteSerializer
 
+from data_olympus.agora.transport import trusted_mcp
 from data_olympus.audit_log import AuditLog
 from data_olympus.auth import PathBlocklist
 from data_olympus.config import (
@@ -31,6 +32,7 @@ from data_olympus.config import (
     Config,
     check_auth_required,
     corpus_path_problem,
+    load_agora_settings,
     load_config,
 )
 from data_olympus.cooccurrence import (
@@ -49,6 +51,7 @@ from data_olympus.heap import configure_allocator, release_free_heap
 from data_olympus.index import Index, SearchHit, make_status_reranker
 from data_olympus.pending import PendingQueue
 from data_olympus.principals import (
+    AGORA_TOOL_CAPABILITY,
     AUTH_REQUIRED_TOOLS,
     LOCAL_TRUSTED,
     WRITE_TOOL_CAPABILITY,
@@ -294,7 +297,16 @@ class MCPAuthMiddleware(Middleware):
             # the metrics extra.
             from data_olympus.metrics import get_metrics
             get_metrics().tool_calls.labels(tool=name).inc()
-            cap = WRITE_TOOL_CAPABILITY.get(name)
+            # Agora tools (issue #492) are capability-gated like write tools:
+            # with auth configured, anonymous (read only) is refused them all.
+            cap = WRITE_TOOL_CAPABILITY.get(name) or AGORA_TOOL_CAPABILITY.get(name)
+            if name in AGORA_TOOL_CAPABILITY:
+                from data_olympus.principals import CAP_AGORA_READ
+
+                if not self._registry.auth_configured and not trusted_mcp():
+                    raise ToolError("unauthorized: local Agora requires a loopback connection")
+                if not principal.has(CAP_AGORA_READ):
+                    raise ToolError("unauthorized: Agora requires agora_read")
             if cap is not None:
                 if not principal.has(cap):
                     raise ToolError(
@@ -412,6 +424,9 @@ class ServerState:
         # is disabled / air-gapped).
         self.latest_version: str | None = None
         self.update_available: bool = False
+        # The Agora services (issue #492) when KB_AGORA_ENABLED is on and this
+        # is not a read-only replica; None otherwise.
+        self.agora: Any = None
 
     @property
     def pending_count(self) -> int:
@@ -585,6 +600,10 @@ def build_app(
         kb_index_path_source=kb_index_path_source,
         kb_git_branch=kb_git_branch,
     )
+    if loaded_config is None:
+        config_kwargs.update(load_agora_settings(confidence_threshold))
+        if ledger_path is not None:
+            config_kwargs["ledger_path"] = ledger_path
     if audit_log_path is not None:
         config_kwargs["audit_log_path"] = audit_log_path
     config = Config(**config_kwargs)  # type: ignore[arg-type]
@@ -606,7 +625,11 @@ def build_app(
         check_auth_required(config.auth_token, principals)
         if config.auth_token and not config.auth_token.strip():
             config = dataclasses.replace(config, auth_token="")
-    registry = PrincipalRegistry(auth_token=config.auth_token, principals=principals)
+    registry = PrincipalRegistry(
+        auth_token=config.auth_token,
+        principals=principals,
+        agora_implicit_caps=config.agora_enabled and config.agora_implicit_caps,
+    )
     if config.auth_required and not registry.auth_configured:
         raise ValueError("KB_AUTH_REQUIRED is set but no usable principal was registered")
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
@@ -825,6 +848,7 @@ def build_app(
             last_successful_refresh_at=state.last_successful_refresh_at,
             remote_head_sha=state.remote_head_sha,
             live_sessions=state.live_session_count(),
+            agora_enabled=state.agora is not None,
             latest_version=state.latest_version,
             update_available=state.update_available,
         )
@@ -1404,6 +1428,8 @@ def build_app(
                 ttl_sec=state.config.consult_ttl_sec, now=_time.time(),
                 audit_log=state.audit_log, pending_queue=state.pending,
                 trigger=trigger,
+                agora=state.agora if registry.auth_configured or trusted_mcp() else None,
+                principal=_current_principal.get(),
             )
             return resp.model_dump(exclude_none=True)
 
@@ -1480,6 +1506,41 @@ def build_app(
                 return {"recorded": False, "error": str(e)}
             return resp.model_dump()
 
+    from data_olympus.ui import Shell
+
+    ui = Shell()
+    # Agora (issue #492): available on writable instances. Checked against the
+    # effective config (loaded_config may replace this function's arguments).
+    # Never on a read-only replica: Agora writes to its own state.
+    agora = None
+    if config.agora_enabled and not config.read_only:
+        from collections import Counter
+
+        from data_olympus.agora.bundle import build_agora
+        from data_olympus.agora.discovery import AgoraDiscovery
+        from data_olympus.agora.rest import register_agora_routes
+        from data_olympus.agora.skill_catalog import AgoraSkills
+        from data_olympus.agora.tools import register_agora_tools
+        from data_olympus.agora.web import register_web
+
+        agora = build_agora(config, idx=idx, registry=registry)
+        app.add_middleware(AgoraDiscovery(agora, registry))
+        app.add_provider(AgoraSkills(registry, agora))
+        agora_limiter = (
+            SlidingWindowLimiter(max_per_hour=config.agora_rate_limit_per_hour)
+            if config.agora_rate_limit_per_hour > 0 else None
+        )
+        operations = register_agora_tools(
+            app, agora, get_principal=_current_principal.get, limiter=agora_limiter)
+        connections: Counter[str] = Counter()
+        register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes,
+                              connections, limiter=agora_limiter)
+        register_web(app, agora, registry, operations, idx, connections, config.max_body_bytes,
+                     ui, config.oidc, config.oidc_client_secret, limiter=agora_limiter)
+    elif config.agora_enabled:
+        log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
+    state.agora = agora
+    ui.mount(app)
     # Outermost: keep submitted tool input out of validation and unknown-tool
     # errors and out of FastMCP's logs (see mcp_sanitize).
     from data_olympus.mcp_sanitize import ArgumentSanitizingMiddleware, install_log_filter
@@ -1494,7 +1555,10 @@ def build_app(
 
     from data_olympus.prompts import register_prompts
     register_prompts(app)
-    configure_tool_discovery(app, config.tool_discovery_mode)
+    configure_tool_discovery(
+        app, config.tool_discovery_mode,
+        extra_visible=("agora_inbox",) if agora is not None else (),
+    )
     # Attach state for lifespan to discover; not used by tests
     app._dolympus_state = state  # type: ignore[attr-defined]
     return app
@@ -1761,7 +1825,8 @@ def main() -> None:
     # warn at boot about the silent-breakage shape (host protection on + public
     # bind + no allowed host) that 421s every proxied request.
     allowed_hosts = _resolve_allowed_hosts(config)
-    _warn_if_unprotected_bind(bind_host="0.0.0.0", allowed_hosts=allowed_hosts)
+    bind_host = "127.0.0.1" if config.http_loopback_only else "0.0.0.0"
+    _warn_if_unprotected_bind(bind_host=bind_host, allowed_hosts=allowed_hosts)
     http_app = app.http_app(
         transport="streamable-http",
         allowed_hosts=allowed_hosts,
@@ -1838,6 +1903,9 @@ def main() -> None:
                 name="git_pull_loop",
             ),
         ]
+        if state.agora is not None:
+            from data_olympus.agora.timers import agora_timer_loop
+            tasks.append(asyncio.create_task(agora_timer_loop(state.agora), name="agora_timers"))
         if state.push_queue is not None:
             tasks.append(asyncio.create_task(
                 push_retry_loop(
@@ -1909,7 +1977,7 @@ def main() -> None:
         uvicorn_kwargs = _uvicorn_proxy_kwargs(config.trusted_proxies)
         server = uvicorn.Server(
             uvicorn.Config(
-                http_app, host="0.0.0.0", port=config.http_port, log_level="info",
+                http_app, host=bind_host, port=config.http_port, log_level="info",
                 **uvicorn_kwargs,
             )
         )

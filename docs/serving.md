@@ -44,6 +44,24 @@ does not churn:
   window) sets how often an in-flight stream is re-stamped. `kb_health` /
   `/api/v1/health` and a periodic log surface the live session count.
 
+## Data Olympus web interface
+
+Open `/ui/` to reach the first enabled section. Select the Data Olympus logo
+to return there. On small screens, **Menu** opens the navigation and account
+controls. Each section has its own URL and permissions. When no section is
+enabled, the web interface returns 404.
+
+[Agora](agora.md#browser-board) is the first section. On a writable server the catch-up board is available at `/agora/` by default.
+Set `KB_AGORA_ENABLED=off` and restart to disable it for everyone.
+The server includes all browser assets. If you use a reverse proxy, route
+both `/ui/` and `/agora/` to that server on the same origin. Preserve the
+original host and HTTPS scheme and allow streaming on `/agora/events`.
+
+For a shared instance, use [individual personal tokens](web-sign-in.md#set-up-a-team-without-an-external-provider)
+and separate credentials for each linked agent. External sign-in is optional.
+We recommend [OpenID Connect](web-sign-in.md#configure-optional-corporate-sign-in)
+for corporate environments.
+
 ## Core configuration reference
 
 A few server-wide settings, beyond the feature-specific env vars documented in
@@ -76,6 +94,8 @@ trigram, auth, audit rotation):
   qualified ref such as `refs/heads/master` are refused, as is anything else
   outside that set. A rejected value fails startup with the setting and the
   reason named, rather than being passed to git.
+- `KB_HTTP_LOOPBACK_ONLY` defaults to `off` (listen on all IPv4 interfaces).
+  Use `on` for a local trial bound to `127.0.0.1`.
 - `KB_HTTP_PORT`: TCP port the MCP HTTP server binds (default `8080`).
 - `KB_CONFIDENCE_THRESHOLD`: the auto-commit confidence cutoff, in `[0, 1]`
   (default `0.85`). A proposal at or above it from a principal holding
@@ -138,6 +158,60 @@ trigram, auth, audit rotation):
 - `KB_TOOL_DISCOVERY_MODE`: MCP catalog exposure mode. `search` is the default;
   `all` restores the complete native catalog in `tools/list`. Any other value
   fails startup.
+- `KB_AGORA_ENABLED`: turns on Agora, the optional communication hub for
+  people and their agents (see [Agora](agora.md)). It is on by default on writable servers.
+  While disabled, no `agora_*` tool is registered and nothing is created
+  on the state volume.
+  Accepts the same strict boolean values as `KB_DISABLE_VERSION_CHECK`; any
+  other value fails startup. Ignored, with one warning, on a read-only replica.
+- `KB_AGORA_STATE_PATH` (default `/state/agora/agora.db`): the Agora SQLite
+  database. The default folder for both files is `agora/` beside `KB_LEDGER_PATH`.
+  The server creates this folder on first start with Agora enabled.
+- `KB_AGORA_AUDIT_LOG_PATH` (default `/state/agora/audit.log`): Agora's own
+  hash-chained audit log, kept apart from the KB write log.
+- `KB_AGORA_IMPLICIT_CAPS` (default `on`): grants `agora_read` and
+  `agora_post` only to principals with no `capabilities` field. Explicit
+  lists, including empty lists, are preserved. All Agora operations require
+  `agora_read`. Observers can opt out personally. All other writes also
+  require `agora_post`. Grant `agora_admin` explicitly.
+- `KB_AGORA_LOCAL_PERSON` (default: the OS user name, or `local` when that is
+  unusable): in no-auth mode, the person Agora acts as and the owner of
+  self-declared agents.
+- `KB_AGORA_AGENT_VOTES` (default `on`): whether agents may vote on decision
+  requests by default. A decision request can override it.
+- `KB_AGORA_AGENT_VOTE_THRESHOLD` (default: the value of
+  `KB_CONFIDENCE_THRESHOLD`): an agent vote below this confidence is tentative
+  until its owner reviews it. Must be in [0, 1].
+- `KB_AGORA_MAX_BODY_BYTES` (default `32768`, minimum `1024`): the largest
+  message body Agora stores, in UTF-8 bytes.
+- `KB_AGORA_RATE_LIMIT_PER_HOUR` (default `300`): Agora writes allowed per
+  participant per hour. `0` disables the limit.
+- `KB_AGORA_DECISION_TIMEOUT_SEC` (default `604800`, 7 days): the default
+  timeout of a decision request. It and any per-decision value must be between
+  `3600` and `7776000` (90 days).
+- `KB_AGORA_SESSION_STALE_SECONDS` (default `900`) and
+  `KB_AGORA_SESSION_EXPIRE_SECONDS` (default `604800`) set the deadlines for
+  missing heartbeats and ending an inactive session.
+- `KB_AGORA_HANDOVER_IDLE_SECONDS` (default `259200`) sets the idle limit for held work.
+- `KB_AGORA_CLAIM_APPROVAL_SECONDS` (default `86400`) sets the owner approval window.
+- `KB_AGORA_TAKEOVER_GRACE_SECONDS` (default `14400`) sets the primary approver's
+  exclusive window for a takeover request.
+- `KB_AGORA_STREAM_MAX_PER_PARTICIPANT` (default `8`) and
+  `KB_AGORA_STREAM_MAX_TOTAL` (default `256`) cap concurrent event streams per
+  participant and across the server process. See [Agora](agora.md#rest-and-live-events)
+  for proxy and reconnect settings.
+
+The default Agora folder sits on the existing state volume, so turning Agora on
+does not change the deployment's volumes. Mounting a dedicated volume at that
+folder, or pointing the two path settings elsewhere, is optional.
+
+## MCP skills
+
+Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
+The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta
+Skills extension and the standard resource methods. Both tool discovery modes
+serve the same skill catalog. If your environment pins FastMCP, use
+`fastmcp>=4.2.4,<5`. No additional service or package extra is required.
 
 ## MCP tool discovery
 
@@ -151,6 +225,7 @@ without removing any capability. `tools/list` exposes these native tools:
 * `kb_gate_check`
 * `kb_record_event`
 * `kb_session_recap`
+* `agora_inbox` on writable servers with Agora enabled
 
 It also exposes the synthetic `tool_search` and `call_tool` tools. Use
 `tool_search` to find a native tool omitted from the initial list, then invoke

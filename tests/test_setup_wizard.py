@@ -55,10 +55,12 @@ def _completed(returncode: int, stdout: str = "", stderr: str = ""):
 # --------------------------------------------------------------------------- #
 def test_probe_endpoint_healthy():
     res = w.probe_endpoint(
-        "http://localhost:8080/", opener=_opener(200, {"kb_commit": "abc123"})
+        "http://localhost:8080/",
+        opener=_opener(200, {"kb_commit": "abc123", "agora_enabled": True})
     )
     assert res.reachable is True
     assert res.kb_commit == "abc123"
+    assert res.agora_enabled
     assert res.endpoint == "http://localhost:8080"
 
 
@@ -430,3 +432,13 @@ def test_run_yes_mode_registers_detected(tmp_path: Path, monkeypatch):
     # gemini settings.json was written
     doc = json.loads((tmp_path / ".gemini" / "settings.json").read_text())
     assert "data-olympus" in doc["mcpServers"]
+
+
+def test_setup_mentions_enabled_agora_without_enrolling(tmp_path, monkeypatch):
+    monkeypatch.setattr(w, "enforce_script", lambda: tmp_path / "absent.py")
+    for enabled in (False, True):
+        out = io.StringIO()
+        w.run(argv_endpoint="https://test", assume_yes=True, no_version_check=True,
+              env={"PATH": ""}, home=tmp_path, stream_in=io.StringIO(""), stream_out=out,
+              opener=_opener(200, {"agora_enabled": enabled}))
+        assert ("https://test/agora/?view=preferences" in out.getvalue()) == enabled

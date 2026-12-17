@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.request
@@ -21,6 +23,7 @@ SHIM_VERSION = "1"
 HOOK_BIN = str(Path(__file__).resolve().parent / "kb-enforce-hook")
 PLUGIN_SRC = Path(__file__).resolve().parent / "opencode" / "data-olympus-gate.ts"
 PLUGIN_NAME = "data-olympus-gate.ts"
+PLUGIN_VERSION = "2"
 
 
 def _home() -> str:
@@ -282,6 +285,19 @@ def _gemini_provider() -> HookFileProvider:
     )
 
 
+def _opencode_major() -> str | None:
+    """Choose one entry point. Older loaders call every module export."""
+    if explicit := os.getenv("KB_OPENCODE_MAJOR"):
+        return explicit if explicit in ("1", "2") else None
+    try:
+        version = subprocess.run(["opencode", "--version"], capture_output=True,
+                                 timeout=3, text=True, check=True).stdout
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    match = re.match(r"(?:opencode\s+)?(?:version\s+)?v?([12])\.", version.strip(), re.I)
+    return match.group(1) if match else None
+
+
 class OpenCodeProvider:
     """OpenCode provider. Unlike the hard shell-hook agents, OpenCode is wired by
     dropping a managed TypeScript plugin file into the plugin directory. Install
@@ -296,13 +312,31 @@ class OpenCodeProvider:
         return Path(_home()) / ".config" / "opencode" / "plugin"
 
     def install(self, target: Path) -> int:
+        major = _opencode_major()
+        if not major:
+            print("Cannot detect OpenCode version. Set KB_OPENCODE_MAJOR=1 or 2 for install.",
+                  file=sys.stderr)
+            return 1
         target.mkdir(parents=True, exist_ok=True)
         dest = target / PLUGIN_NAME
         if dest.exists():
             _backup(dest)
-        shutil.copy2(PLUGIN_SRC, dest)
+        cli = str(PLUGIN_SRC.parents[1] / "kb")
+        plugin = PLUGIN_SRC.read_text().replace('"__DATA_OLYMPUS_CLI__"', json.dumps(cli))
+        # The source exposes helpers for tests. The installed module exports
+        # only the selected entry point, so no loader invokes a helper as a hook.
+        plugin = plugin.replace("export function resolveWorkspace", "function resolveWorkspace")
+        shared, marker, modern = plugin.partition("// OpenCode 2 loads")
+        if not marker:
+            raise ValueError("Missing OpenCode 2 adapter")
+        if major == "2":
+            plugin = shared.partition("export const DataOlympusGate:")[0] + marker + modern
+        else:
+            plugin = shared
+        dest.write_text(plugin.replace("(managed) v2", f"(managed) v{PLUGIN_VERSION} "
+                                       f"(opencode {major})", 1))
         print(
-            f"installed data-olympus enforcement (v{SHIM_VERSION}) into {dest} "
+            f"installed data-olympus enforcement (v{PLUGIN_VERSION}) into {dest} "
             f"[opencode, tier=hard]"
         )
         return 0
@@ -317,14 +351,15 @@ class OpenCodeProvider:
         return 0
 
     def status(self, target: Path) -> int:
-        import re
         dest = target / PLUGIN_NAME
         if not (dest.exists() and "data-olympus-enforce (managed)" in dest.read_text()):
             print("opencode: not installed")
             return 0
         m = re.search(r"data-olympus-enforce \(managed\) v(\d+)", dest.read_text())
         ver = m.group(1) if m else "?"
-        stale = " (stale; run `kb enforce install`)" if ver != SHIM_VERSION else ""
+        major = _opencode_major()
+        current = major and ver == PLUGIN_VERSION and f"(opencode {major})" in dest.read_text()
+        stale = "" if current else " (stale or unknown version, run `kb enforce install`)"
         print(f"opencode: installed, tier=hard, versions=['{ver}']{stale}")
         return 0
 
@@ -334,6 +369,11 @@ class OpenCodeProvider:
         dest = target / PLUGIN_NAME
         installed = dest.exists() and "data-olympus-enforce (managed)" in dest.read_text()
         if installed:
+            major = _opencode_major()
+            marker = f"(managed) v{PLUGIN_VERSION} (opencode {major})"
+            if not major or marker not in dest.read_text():
+                print("doctor [opencode]: stale or unknown version, run `kb enforce install`")
+                return 1
             print(f"doctor [opencode]: managed plugin present at {dest}")
         else:
             print(f"doctor [opencode]: managed plugin NOT installed at {dest}")
@@ -586,6 +626,10 @@ def main(argv: list[str]) -> int:
                 else:
                     print(f"note: {name} has a fixed tier; --mode soft has no "
                           f"effect (use --mode off to uninstall)")
+            if (name == "opencode" and cmd == "install" and not shutil.which("opencode")
+                    and not os.getenv("KB_OPENCODE_MAJOR")):
+                print("opencode: skipped (missing executable, set KB_OPENCODE_MAJOR to install)")
+                continue
             target = provider.default_target()
             rc |= {
                 "install": provider.install, "uninstall": provider.uninstall,

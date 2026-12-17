@@ -1,0 +1,92 @@
+"""Visible, unseen reminders shared by session hooks and consultations."""
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any
+
+from data_olympus.agora.identity import resolve_participant
+from data_olympus.agora.preferences import automatic, choices, disabled
+from data_olympus.agora.render import render_subscription
+from data_olympus.git_ops import normalize_remote_url
+from data_olympus.principals import CAP_AGORA_READ
+
+if TYPE_CHECKING:
+    from data_olympus.agora.bundle import Agora
+    from data_olympus.agora.models import Participant
+    from data_olympus.index import Index
+    from data_olympus.principals import Principal
+
+
+def participant(agora: Agora, principal: Principal, identity: str) -> Participant:
+    settings = agora.ctx.settings
+    return resolve_participant(principal, agent_identity=identity, auth_on=settings.auth_on,
+                               local_person=settings.local_person)
+
+
+def counts(agora: Agora, actor: Participant) -> dict[str, Any]:
+    items, truncated = agora.threads.inbox_page(actor, limit=200)
+    return {
+        "items": sum(item.unseen for item in items),
+        "truncated": truncated or len(items) == 200,
+        "stalled": sum(item.reason == "stalled_held" for item in items),
+        "new_headlines": agora.highlights.count_since(actor, agora.decisions),
+    }
+
+
+def reminder(agora: Agora, principal: Principal, identity: str) -> dict[str, object] | None:
+    if not principal.has(CAP_AGORA_READ):
+        return None
+    try:
+        actor = participant(agora, principal, identity)
+        if disabled(agora, actor):
+            return None
+        summary = counts(agora, actor)
+    except Exception:
+        # A failed reminder must never invalidate a KB consultation.
+        logging.getLogger(__name__).warning("Agora reminder unavailable")
+        return None
+    unseen, headlines = summary["items"], summary["new_headlines"]
+    if not (unseen or headlines or summary["truncated"]):
+        return None
+    message = f"Agora: {unseen} unseen items, {headlines} new headlines."
+    if summary["truncated"]:
+        message += " Partial count. Check agora_inbox."
+    return {"kind": "agora", "message": message, "count": unseen,
+            "new_headlines": headlines, "truncated": summary["truncated"]}
+
+
+def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
+           session: str | None) -> dict[str, Any]:
+    prefs = choices(agora, actor)
+    if prefs.get("") == "off":
+        return {"ok": True, "enabled": False}
+    store = agora.ctx.store
+    cursor = store.max_event_seq()
+    summary = counts(agora, actor)
+    scopes = {s.id: s for s in agora.core.scopes(actor)}
+    matched: set[str] = set()
+    remote = normalize_remote_url(remote_url)
+    if remote:
+        matched.update(s.id for s in scopes.values()
+                       if s.remote_url and normalize_remote_url(s.remote_url) == remote)
+        for doc in idx.list_with_remote_url():
+            if normalize_remote_url(doc["git_remote_url"]) != remote:
+                continue
+            parts = doc["path"].split("/")
+            if len(parts) >= 4 and doc["tier"] == "T4":
+                matched.add(f"component:{parts[1]}/{parts[3]}")
+            elif len(parts) >= 2 and doc["tier"] == "T3":
+                matched.add(f"project:{parts[1]}")
+    matched.intersection_update(scopes)
+    # Ambiguity must never silently attend the wrong project.
+    scope = next(iter(matched)) if len(matched) == 1 else None
+    attending = bool(scope and session and any(
+        s.id == session for s in store.list_sessions(
+            participant=actor.name, scope=scope, states=("active",))))
+    offers = store.count_open_work(scope, agora.access.direct_for(actor)) if scope else 0
+    return {"ok": True, "enabled": True, "scope": scope, "attending": attending,
+            "open_work": offers, "cursor": cursor, **summary,
+            "onboarding": not prefs, "automatic": automatic(prefs, scope),
+            "subscriptions": [render_subscription(sub)
+                              for sub in store.list_subscriptions(actor.name)
+                              if sub.scope in scopes]}

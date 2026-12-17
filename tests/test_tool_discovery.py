@@ -18,7 +18,7 @@ CORE_TOOLS = {
     "kb_record_event",
     "kb_session_recap",
 }
-SEARCH_TOOLS = CORE_TOOLS | {"tool_search", "call_tool"}
+SEARCH_TOOLS = CORE_TOOLS | {"agora_inbox", "tool_search", "call_tool"}
 
 
 def test_config_defaults_tool_discovery_to_search(monkeypatch: pytest.MonkeyPatch) -> None:

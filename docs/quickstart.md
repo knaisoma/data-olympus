@@ -45,12 +45,18 @@ git -C my-kb add .
 git -C my-kb commit -m "docs: initialize knowledge bundle"
 ```
 
-Start the installed MCP server. Runtime state stays outside the bundle:
+Start the installed MCP server. Runtime state stays outside the bundle.
+Keep the listener private. Use a separate test directory for each trial.
+For an RC, run both commands from a virtual environment with the exact
+candidate installed. Open `http://localhost:8080/ui/` for the local Agora
+board. See [Agora setup](agora.md) before enabling shared access.
 
 ```bash
-mkdir -p .data-olympus
+mkdir -p -m 700 .data-olympus
 KB_MAIN_PATH="$PWD/my-kb" \
+KB_LEDGER_PATH="$PWD/.data-olympus/ledger.json" \
 KB_INDEX_PATH="$PWD/.data-olympus/kb.db" \
+KB_HTTP_LOOPBACK_ONLY=on \
 KB_REMOTE_URL="" \
 KB_WORKTREE_ROOT="$PWD/.data-olympus/worktrees" \
 KB_PENDING_ROOT="$PWD/.data-olympus/pending" \
@@ -190,8 +196,15 @@ Point the server at any git-initialized directory following the
 `example-bundle/` layout:
 
 ```bash
+mkdir -p -m 700 "$PWD/.data-olympus"
 KB_MAIN_PATH=/path/to/your-bundle \
-  KB_INDEX_PATH=/tmp/your-kb.db \
+  KB_INDEX_PATH="$PWD/.data-olympus/kb.db" \
+  KB_LEDGER_PATH="$PWD/.data-olympus/ledger.json" \
+  KB_WORKTREE_ROOT="$PWD/.data-olympus/worktrees" \
+  KB_PENDING_ROOT="$PWD/.data-olympus/pending" \
+  KB_PUSH_QUEUE_ROOT="$PWD/.data-olympus/push-queue" \
+  KB_AUDIT_LOG_PATH="$PWD/.data-olympus/audit.log" \
+  KB_HTTP_LOOPBACK_ONLY=on \
   KB_REMOTE_URL="" \
   uv run data-olympus-mcp
 ```

@@ -94,6 +94,8 @@ class Config:
     audit_max_bytes: int = 0
     auth_token: str = ""
     auth_principals: list[dict[str, Any]] = field(default_factory=list)
+    oidc: str = field(default="", repr=False)
+    oidc_client_secret: str = field(default="", repr=False)
     # KB_AUTH_REQUIRED: refuse to start unless a usable principal is configured.
     auth_required: bool = False
     consult_ttl_sec: int = 300
@@ -232,6 +234,153 @@ class Config:
     # path would freeze the event loop for the timeout and stall readiness).
     disable_version_check: bool = False
     version_check_interval_sec: int = 86400
+    # Agora (issue #492): an optional communication hub for people and their
+    # agents. Available by default. When disabled, no agora_* tool is registered and
+    # nothing is created on the state volume. The default folder sits on the
+    # existing state volume, so enabling it never changes a StatefulSet's
+    # volumes; a deployment may mount a dedicated volume there instead.
+    agora_enabled: bool = True
+    agora_state_path: str = ""
+    agora_audit_log_path: str = ""
+    agora_implicit_caps: bool = True
+    agora_local_person: str = "local"
+    agora_agent_votes: bool = True
+    agora_agent_vote_threshold: float = 0.85
+    agora_max_body_bytes: int = 32768
+    agora_rate_limit_per_hour: int = 300
+    agora_decision_timeout_sec: int = 604800
+    agora_session_stale_sec: int = 900
+    agora_session_expire_sec: int = 604800
+    agora_handover_idle_sec: int = 259200
+    agora_claim_approval_sec: int = 86400
+    agora_takeover_grace_sec: int = 14400
+    agora_stream_max_per_participant: int = 8
+    agora_stream_max_total: int = 256
+    http_loopback_only: bool = False
+
+    def __post_init__(self) -> None:
+        base = Path(self.ledger_path).parent / "agora"
+        if not self.agora_state_path:
+            object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
+        if not self.agora_audit_log_path:
+            object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
+
+
+# Agora participant names (principal names, self-declared agent identities and
+# the local person). Shared with data_olympus.agora so the two cannot drift.
+# Always used with fullmatch, so a trailing newline never passes as `$` would allow.
+AGORA_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
+AGORA_MIN_DECISION_TIMEOUT_SEC = 3600
+AGORA_MAX_DECISION_TIMEOUT_SEC = 7776000
+AGORA_MIN_BODY_BYTES = 1024
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer; got {raw!r}") from None
+
+
+def _bounded_int(name: str, default: int, low: int = 1, high: int | None = None) -> int:
+    value = _env_int(name, default)
+    if value < low or (high is not None and value > high):
+        bounds = f"between {low} and {high}" if high is not None else f"at least {low}"
+        raise ValueError(f"{name} must be {bounds}")
+    return value
+
+
+def _default_local_person() -> str:
+    import getpass
+
+    try:
+        name = getpass.getuser()
+    except Exception:  # noqa: BLE001 - any failure means "no usable OS user"
+        return "local"
+    if not isinstance(name, str) or not AGORA_NAME_PATTERN.fullmatch(name):
+        return "local"
+    return name
+
+
+def load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
+    """Parse the KB_AGORA_* settings. Every error names its setting."""
+    enabled = _env_bool_strict("KB_AGORA_ENABLED", default=True)
+    implicit_caps = _env_bool_strict("KB_AGORA_IMPLICIT_CAPS", default=True)
+    agent_votes = _env_bool_strict("KB_AGORA_AGENT_VOTES", default=True)
+    state_path = os.getenv("KB_AGORA_STATE_PATH", "").strip()
+    audit_path = os.getenv("KB_AGORA_AUDIT_LOG_PATH", "").strip()
+    raw_person = os.getenv("KB_AGORA_LOCAL_PERSON", "").strip()
+    if raw_person:
+        if not AGORA_NAME_PATTERN.fullmatch(raw_person):
+            raise ValueError(
+                "KB_AGORA_LOCAL_PERSON must match "
+                f"{AGORA_NAME_PATTERN.pattern}"
+            )
+        local_person = raw_person
+    else:
+        local_person = _default_local_person()
+    raw_threshold = os.getenv("KB_AGORA_AGENT_VOTE_THRESHOLD", "").strip()
+    if raw_threshold:
+        try:
+            vote_threshold = float(raw_threshold)
+        except ValueError:
+            raise ValueError(
+                f"KB_AGORA_AGENT_VOTE_THRESHOLD must be a number in [0, 1]; "
+                f"got {raw_threshold!r}"
+            ) from None
+    else:
+        vote_threshold = confidence_threshold
+    if not 0.0 <= vote_threshold <= 1.0:
+        raise ValueError(
+            f"KB_AGORA_AGENT_VOTE_THRESHOLD must be in [0, 1]; got {vote_threshold}"
+        )
+    max_body = _env_int("KB_AGORA_MAX_BODY_BYTES", 32768)
+    if max_body < AGORA_MIN_BODY_BYTES:
+        raise ValueError(
+            f"KB_AGORA_MAX_BODY_BYTES must be at least {AGORA_MIN_BODY_BYTES}; "
+            f"got {max_body}"
+        )
+    rate = _env_int("KB_AGORA_RATE_LIMIT_PER_HOUR", 300)
+    if rate < 0:
+        raise ValueError(
+            f"KB_AGORA_RATE_LIMIT_PER_HOUR must be 0 (off) or positive; got {rate}"
+        )
+    timeout = _env_int("KB_AGORA_DECISION_TIMEOUT_SEC", 604800)
+    if not AGORA_MIN_DECISION_TIMEOUT_SEC <= timeout <= AGORA_MAX_DECISION_TIMEOUT_SEC:
+        raise ValueError(
+            "KB_AGORA_DECISION_TIMEOUT_SEC must be between "
+            f"{AGORA_MIN_DECISION_TIMEOUT_SEC} and {AGORA_MAX_DECISION_TIMEOUT_SEC}; "
+            f"got {timeout}"
+        )
+    return {
+        "agora_enabled": enabled,
+        "agora_state_path": state_path,
+        "agora_audit_log_path": audit_path,
+        "agora_implicit_caps": implicit_caps,
+        "agora_local_person": local_person,
+        "agora_agent_votes": agent_votes,
+        "agora_agent_vote_threshold": vote_threshold,
+        "agora_max_body_bytes": max_body,
+        "agora_rate_limit_per_hour": rate,
+        "agora_decision_timeout_sec": timeout,
+        "agora_session_stale_sec": _bounded_int(
+            "KB_AGORA_SESSION_STALE_SECONDS", 900, 60, 86400),
+        "agora_session_expire_sec": _bounded_int(
+            "KB_AGORA_SESSION_EXPIRE_SECONDS", 604800, 3600, 7776000),
+        "agora_handover_idle_sec": _bounded_int(
+            "KB_AGORA_HANDOVER_IDLE_SECONDS", 259200, 3600, 7776000),
+        "agora_claim_approval_sec": _bounded_int(
+            "KB_AGORA_CLAIM_APPROVAL_SECONDS", 86400, 300, 2592000),
+        "agora_takeover_grace_sec": _bounded_int(
+            "KB_AGORA_TAKEOVER_GRACE_SECONDS", 14400, 300, 2592000),
+        "agora_stream_max_per_participant": _bounded_int(
+            "KB_AGORA_STREAM_MAX_PER_PARTICIPANT", 8),
+        "agora_stream_max_total": _bounded_int(
+            "KB_AGORA_STREAM_MAX_TOTAL", 256),
+    }
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -684,6 +833,7 @@ def load_config() -> Config:
     version_check_interval_sec = int(
         os.getenv("KB_VERSION_CHECK_INTERVAL_SEC", "86400")
     )
+    agora = load_agora_settings(threshold)
     kb_main_path, kb_main_path_source = _env_path("KB_MAIN_PATH", "/kb-main")
     kb_index_path, kb_index_path_source = _env_path(
         "KB_INDEX_PATH", "/index/kb.db"
@@ -698,6 +848,7 @@ def load_config() -> Config:
         staleness_degraded_sec=int(os.environ.get("KB_STALENESS_DEGRADED_SEC", "600")),
         confidence_threshold=threshold,
         http_port=int(os.environ.get("KB_HTTP_PORT", "8080")),
+        http_loopback_only=_env_bool_strict("KB_HTTP_LOOPBACK_ONLY"),
         worktree_root=worktree_root,
         pending_root=pending_root,
         push_queue_root=push_queue_root,
@@ -728,6 +879,8 @@ def load_config() -> Config:
         audit_max_bytes=audit_max_bytes,
         auth_token=auth_token,
         auth_principals=auth_principals,
+        oidc=os.getenv("KB_OIDC", ""),
+        oidc_client_secret=os.getenv("OIDC_CLIENT_SECRET", "") if os.getenv("KB_OIDC") else "",
         auth_required=auth_required,
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,
@@ -759,4 +912,5 @@ def load_config() -> Config:
         public_hostnames=public_hostnames,
         disable_version_check=disable_version_check,
         version_check_interval_sec=version_check_interval_sec,
+        **agora,
     )

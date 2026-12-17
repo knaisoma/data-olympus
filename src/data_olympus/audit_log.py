@@ -44,6 +44,8 @@ class AuditLog:
         self, *, log_path: str, hmac_key: str = "", max_bytes: int = 0,
     ) -> None:
         self._path = log_path
+        self._durable = False
+        self._suspended = False
         self._hmac_key = hmac_key or ""
         # Size-based rotation threshold in bytes. 0 (the default) disables
         # rotation entirely, so an operator who never sets KB_AUDIT_MAX_BYTES keeps
@@ -54,7 +56,7 @@ class AuditLog:
         # concurrently; without this lock two threads read the same _last_hash
         # and produce sibling events that break the hash chain. Reads (verify /
         # iter_filtered) take the same lock so they never observe a torn append.
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._last_hash = self._load_last_hash()
 
     # --- hashing helpers ---------------------------------------------------
@@ -136,6 +138,59 @@ class AuditLog:
         os.rename(self._path, self._rotated_path_for(time.time()))
 
     # --- public API --------------------------------------------------------
+    def require_private_writes(self) -> None:
+        """Check the Agora destination at startup, before accepting writes."""
+        os.makedirs(os.path.dirname(self._path) or ".", mode=0o700, exist_ok=True)
+        with self._lock:
+            fd = self._private_open(self._path, os.O_RDWR | os.O_CREAT | os.O_APPEND)
+            try:
+                if os.fstat(fd).st_size:
+                    os.lseek(fd, -1, os.SEEK_END)
+                    if os.read(fd, 1) != b"\n":
+                        raise OSError("incomplete Agora audit record")
+                if not self.verify()[0]:
+                    raise OSError("invalid Agora audit chain")
+            finally:
+                os.close(fd)
+            self._durable = True
+
+    @staticmethod
+    def _private_open(path: str, flags: int) -> int:
+        fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def _append_durable(self, record: bytes) -> None:
+        """Restore the verified prefix after a short write or failed sync.
+
+        A failed rollback or close leaves durability uncertain. Refuse further
+        writes until an operator checks the log and restarts the single writer.
+        """
+        fd = self._private_open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        try:
+            offset = os.fstat(fd).st_size
+            try:
+                if os.write(fd, record) != len(record):
+                    raise OSError("short Agora audit write")
+                os.fsync(fd)
+            except BaseException:
+                self._suspended = True
+                os.ftruncate(fd, offset)
+                os.fsync(fd)
+                self._suspended = False
+                raise
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                self._suspended = True
+                raise
+
     def append(self, event: dict[str, Any]) -> None:
         """Append a single JSON object as one line, chained to the previous event.
 
@@ -147,14 +202,19 @@ class AuditLog:
         """
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
         with self._lock:
+            if self._suspended:
+                raise OSError("Agora audit writes suspended pending recovery")
             self._maybe_rotate_locked()
             chained = dict(event)
             chained["event_id"] = uuid.uuid4().hex
             chained["prev_hash"] = self._last_hash
             chained["hash"] = self._digest(self._canonical(chained))
             line = json.dumps(chained, ensure_ascii=False)
-            with open(self._path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            if self._durable:
+                self._append_durable((line + "\n").encode("utf-8"))
+            else:
+                with open(self._path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
             self._last_hash = chained["hash"]
 
     def verify(self) -> tuple[bool, int]:
@@ -210,6 +270,37 @@ class AuditLog:
                 seen_hashed = True
         return (True, -1)
 
+    @staticmethod
+    def _recent_lines(path: str, limit: int) -> list[str]:
+        """Snapshot at most limit nonblank records, newest first.
+
+        Split on newline bytes before decoding so multibyte text can straddle
+        a block boundary. A long record may span several blocks.
+        """
+        lines: list[str] = []
+        fragments: list[bytes] = []
+        with open(path, "rb") as stream:
+            position = stream.seek(0, os.SEEK_END)
+            while position > 0 and len(lines) < limit:
+                size = min(position, 65536)
+                position -= size
+                stream.seek(position)
+                parts = stream.read(size).split(b"\n")
+                if len(parts) == 1 and position:
+                    fragments.append(parts[0])
+                    continue
+                if fragments:
+                    parts[-1] += b"".join(reversed(fragments))
+                    fragments.clear()
+                if position:
+                    fragments.append(parts.pop(0))
+                for raw in reversed(parts):
+                    if raw.strip():
+                        lines.append(raw.decode("utf-8"))
+                        if len(lines) == limit:
+                            break
+        return lines
+
     def iter_filtered(
         self,
         *,
@@ -245,9 +336,16 @@ class AuditLog:
             # Read under the lock so we never see a torn append, then yield from
             # the in-memory snapshot (holding the lock across yields would block
             # appends for as long as the caller iterates).
-            with self._lock, open(path, encoding="utf-8") as f:
-                lines = f.readlines()
-            for line in reversed(lines):
+            if max_scan_events is not None:
+                if scanned >= max_scan_events:
+                    return
+                with self._lock:
+                    lines = self._recent_lines(path, max_scan_events - scanned)
+            else:
+                with self._lock, open(path, encoding="utf-8") as f:
+                    lines = f.readlines()
+                lines.reverse()
+            for line in lines:
                 if max_scan_events is not None and scanned >= max_scan_events:
                     return
                 line = line.strip()

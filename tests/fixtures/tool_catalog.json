@@ -1,5 +1,1741 @@
 {
   "all": {
+    "agora_catch_up": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "after_seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "group_by": {
+          "default": "scope",
+          "enum": [
+            "topic",
+            "action",
+            "scope"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "default": 200,
+          "type": "integer"
+        },
+        "pinned_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "since_ts": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "topics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "agora_caught_up": {
+      "additionalProperties": false,
+      "properties": {
+        "ack": {
+          "type": "integer"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "ack"
+      ],
+      "type": "object"
+    },
+    "agora_contact": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "request",
+            "accept",
+            "revoke"
+          ],
+          "type": "string"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "type": "string"
+        },
+        "other": {
+          "type": "string"
+        },
+        "recipient": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "action",
+        "other"
+      ],
+      "type": "object"
+    },
+    "agora_decide": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "option_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "description": "One line, at most 200 characters, written by you: it becomes the catch-up headline for this change.",
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "option_id",
+        "rationale",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "agora_directory": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "agora_handover_respond": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "accept",
+            "decline",
+            "claim",
+            "approve_claim",
+            "reject_claim",
+            "cancel_claim",
+            "progress",
+            "done",
+            "return",
+            "release",
+            "move"
+          ],
+          "type": "string"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "properties": {
+                "branch": {
+                  "default": "",
+                  "type": "string"
+                },
+                "commit": {
+                  "default": "",
+                  "type": "string"
+                },
+                "done": {
+                  "default": "",
+                  "type": "string"
+                },
+                "left": {
+                  "default": "",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expected_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "note": {
+          "default": "",
+          "type": "string"
+        },
+        "outcome": {
+          "default": "",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        },
+        "to_session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "thread_id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "agora_inbox": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "invitations_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "agora_mark_seen": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "expected_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "thread_ids"
+      ],
+      "type": "object"
+    },
+    "agora_membership": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "invite",
+            "accept",
+            "decline",
+            "remove",
+            "block",
+            "unblock",
+            "set_role"
+          ],
+          "type": "string"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "participant": {
+          "type": "string"
+        },
+        "project": {
+          "description": "project:<name>, or * for an instance-wide block (agora_admin only).",
+          "type": "string"
+        },
+        "role": {
+          "default": "member",
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "action",
+        "project",
+        "participant"
+      ],
+      "type": "object"
+    },
+    "agora_option_add": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "cons": {
+          "default": "",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "pros": {
+          "default": "",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "agora_pin": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "headline": {
+          "description": "One line, at most 200 characters, written by you: it becomes the catch-up headline for this change.",
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "message_id",
+        "headline"
+      ],
+      "type": "object"
+    },
+    "agora_post": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "audience": {
+          "description": "everyone, capability:<skill tag> or participant:<name>. A participant must have accepted you as a contact (agora_contact).",
+          "type": "string"
+        },
+        "body": {
+          "default": "",
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "properties": {
+                "agent_votes": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Whether agents may vote; unset uses the instance setting KB_AGORA_AGENT_VOTES."
+                },
+                "approver": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Only this person may decide. Use audience participant:<same name> and provide options."
+                },
+                "context": {
+                  "default": "",
+                  "type": "string"
+                },
+                "options": {
+                  "items": {
+                    "properties": {
+                      "cons": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "description": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "pros": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "title"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                "question": {
+                  "type": "string"
+                },
+                "recommendation": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "option_index": {
+                          "description": "0-based index into options.",
+                          "type": "integer"
+                        },
+                        "rationale": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "option_index",
+                        "rationale"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "timeout_sec": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "3600 to 7776000; unset uses KB_AGORA_DECISION_TIMEOUT_SEC. On expiry the decision becomes unresolved_advisory; nothing waits on it."
+                },
+                "voting": {
+                  "default": true,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "question"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "handover": {
+          "anyOf": [
+            {
+              "properties": {
+                "branch": {
+                  "default": "",
+                  "type": "string"
+                },
+                "done": {
+                  "default": "",
+                  "type": "string"
+                },
+                "left": {
+                  "default": "",
+                  "type": "string"
+                },
+                "repo": {
+                  "default": "",
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "verify": {
+                  "default": "",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "summary"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "enum": [
+            "discussion",
+            "question",
+            "decision",
+            "handover"
+          ],
+          "type": "string"
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tickets": {
+          "anyOf": [
+            {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "system": {
+                    "enum": [
+                      "jira",
+                      "github",
+                      "gitlab",
+                      "youtrack",
+                      "other"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "url": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "system",
+                  "key"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "title": {
+          "description": "1 to 200 characters; also the headline when a decision or hand-over opens.",
+          "type": "string"
+        },
+        "topics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 5 lowercase topic tags for the catch-up board."
+        }
+      },
+      "required": [
+        "scope",
+        "audience",
+        "kind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "agora_profile_get": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "agora_profile_set": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "auto_approve_claims": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "availability": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "skills": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "agora_recommend": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "option_id": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "option_id",
+        "rationale"
+      ],
+      "type": "object"
+    },
+    "agora_reply": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "answer": {
+          "default": false,
+          "type": "boolean"
+        },
+        "body": {
+          "type": "string"
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "agora_scope_create": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "remote_url": {
+          "default": "",
+          "type": "string"
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "agora_scopes": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "agora_search": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "agora_session_end": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "agora_session_heartbeat": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "agora_session_start": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "autonomy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "host": {
+          "type": "string"
+        },
+        "resume": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "skills": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "tool",
+        "host"
+      ],
+      "type": "object"
+    },
+    "agora_status_request": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
+    "agora_subscribe": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "autonomy": {
+          "default": "notify",
+          "enum": [
+            "notify",
+            "reply",
+            "act"
+          ],
+          "type": "string"
+        },
+        "kinds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "agora_takeover": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "request",
+            "approve",
+            "reject"
+          ],
+          "type": "string"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "expected_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "note": {
+          "default": "",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "agora_thread_get": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": 10,
+          "type": "integer"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "around": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "before": {
+          "default": 10,
+          "type": "integer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
+    "agora_thread_state": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "One line, at most 200 characters, written by you: it becomes the catch-up headline for this change.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "state": {
+          "enum": [
+            "answered",
+            "closed"
+          ],
+          "type": "string"
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "state",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "agora_threads": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "kinds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "open_work": {
+          "default": false,
+          "type": "boolean"
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "states": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "agora_unpin": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "highlight_id": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "highlight_id"
+      ],
+      "type": "object"
+    },
+    "agora_unsubscribe": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "agora_vote": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "needs_human": {
+          "default": false,
+          "type": "boolean"
+        },
+        "option_id": {
+          "type": "string"
+        },
+        "rationale": {
+          "default": "",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "option_id"
+      ],
+      "type": "object"
+    },
+    "agora_vote_review": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "confirm",
+            "change",
+            "drop"
+          ],
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "option_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "agent",
+        "action"
+      ],
+      "type": "object"
+    },
+    "agora_withdraw": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "outcome": {
+          "default": "",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
     "kb_audit": {
       "additionalProperties": false,
       "properties": {
@@ -788,6 +2524,40 @@
     }
   },
   "search": {
+    "agora_inbox": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "invitations_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
     "call_tool": {
       "additionalProperties": false,
       "properties": {

@@ -310,8 +310,15 @@ not read `KB_MAIN_PATH` and must not be pointed at your own bundle.
 To serve your own bundle instead, invoke the MCP server directly:
 
 ```bash
+mkdir -p -m 700 "$PWD/.data-olympus"
 KB_MAIN_PATH=/path/to/your-bundle \
-  KB_INDEX_PATH=/tmp/your-kb.db \
+  KB_INDEX_PATH="$PWD/.data-olympus/kb.db" \
+  KB_LEDGER_PATH="$PWD/.data-olympus/ledger.json" \
+  KB_WORKTREE_ROOT="$PWD/.data-olympus/worktrees" \
+  KB_PENDING_ROOT="$PWD/.data-olympus/pending" \
+  KB_PUSH_QUEUE_ROOT="$PWD/.data-olympus/push-queue" \
+  KB_AUDIT_LOG_PATH="$PWD/.data-olympus/audit.log" \
+  KB_HTTP_LOOPBACK_ONLY=on \
   KB_REMOTE_URL="" \
   uv run data-olympus-mcp
 ```

@@ -1,0 +1,97 @@
+/* Agora workspace only. */
+h3 { padding: 14px 20px; font-size: 12px; text-transform: uppercase; letter-spacing: .095em;
+  color: #4a6080; background: #f9faff; border-bottom: 1px solid var(--line) }
+b { background: #e4eaff; color: var(--blue); border-radius: 6px; padding: 2px 7px;
+  margin-left: 4px; font-size: 13px; vertical-align: 2px }
+article, .actions, .line { display: flex; align-items: center; gap: 12px }
+.active { color: #08705b }
+span.active:before, small.active:before { content: ""; display: inline-block; border-radius: 50%;
+  background: #0c9d77; width: 7px; height: 7px; margin-right: 7px; vertical-align: 1px }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 24%); gap: 32px }
+.columns > *, article > div { min-width: 0 }
+aside h2 { margin-bottom: 0 }
+aside section { margin: 14px 0 }
+aside a { font-size: 14px }
+.line { justify-content: space-between; flex-wrap: wrap }
+.line:has(h1) { margin-bottom: 10px }
+.line h2 + form { margin-top: 14px }
+section { border: 1px solid var(--line); border-radius: 13px; background: white; overflow: hidden;
+  box-shadow: 0 2px 3px #16264504 }
+article { padding: 19px 20px; gap: 15px }
+article + article, article + h3 { border-top: 1px solid #e8ecf3 }
+article:target { background: #fff8da; scroll-margin: 80px }
+.grow { flex: 1 }
+main > a + small { margin: 20px 0 6px }
+.options > section { display: flex; flex-direction: column }
+.options > section > form:last-of-type { margin-top: auto; padding-top: 16px }
+.actions { gap: 8px; font-size: 14px }
+.symbol { display: grid; place-items: center; width: 38px; height: 38px; flex: none;
+  border-radius: 11px; color: #335cd0; background: #eaf0ff }
+.decision { background: #f4eafa; color: #803998 }
+.handover { background: #dcf6ef; color: #08705b }
+.arrow { width: 20px; height: 24px; color: #6279a5; background: none }
+.empty { padding: 18px 20px; color: var(--muted); margin: 0; font-size: 14px }
+.filters { color: var(--muted); font-size: 13px; align-items: center }
+.filters + section, .filters + small { margin-top: 14px }
+.filters input { width: 135px }
+.filters button, .line button, .actions form + form button { background: white;
+  color: var(--blue); border: 1px solid #cbd6e6 }
+.options { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit,minmax(min(300px,100%),1fr)) }
+.options section, section:has(> p:not(.empty)) { padding: 22px }
+.options h2 { margin: 0 }
+.options form, details, section + form { margin-top: 18px }
+.login { width: min(440px,92%); margin: 12vh auto; background: white; border: 1px solid var(--line);
+  padding: 38px; border-radius: 16px; box-shadow: 0 15px 70px #11204310 }
+.login .brand { margin-left: 0 }
+.login p { color: var(--muted); margin: 12px 0 24px }
+.login form { display: grid }
+.login button { margin-top: 8px; padding: 12px }
+@media (max-width: 1140px) {
+  .columns { grid-template-columns: 1fr; gap: 0 }
+}
+@media (max-width: 820px) {
+  article { flex-wrap: wrap; padding: 16px; gap: 10px }
+  article .grow { flex-basis: 65% }
+  .actions:not(:empty) { margin-left: 48px; flex-wrap: wrap }
+  .arrow ~ .actions { margin-left: 30px }
+  .filters select { max-width: 70vw }
+}
+.tickets { list-style: none; padding: 0; margin: 10px 0 }
+.tickets li { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline;
+  padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--line) }
+.tickets span { color: var(--muted) }
+.welcome { padding: 20px 22px; background: #edf2ff; border-color: #cedbff; margin: 22px 0 4px }
+.welcome h2, .settings h2 { margin: 0 }
+.welcome p, .settings p { font-size: 14px; color: var(--muted); margin: 4px 0 0 }
+.welcome .actions { margin: 0; gap: 16px; flex-wrap: wrap }
+.welcome a { display: flex; align-items: center; gap: 6px; background: var(--blue);
+  color: white; border-radius: 7px; padding: 8px 14px }
+.welcome button { background: transparent; padding-inline: 0; border: 0 }
+.settings { display: grid; grid-template-columns: minmax(0, 620px) minmax(206px, 280px);
+  gap: 32px; margin-top: 24px; align-items: start }
+.settings aside { grid-column: 2; grid-row: 1 }
+.settings section { padding: 4px 20px 16px }
+.settings section a { display: block; padding-top: 12px }
+.settings section small + a { margin-top: 12px; border-top: 1px solid var(--line) }
+.settings form { display: grid; gap: 18px; justify-items: start }
+.settings fieldset { border: none; margin: 0; padding: 0; min-width: 0; width: 100% }
+.settings legend { font-weight: 650; font-size: 19px; margin-bottom: 14px; padding: 0 }
+.settings label { grid-template-columns: auto 1fr; align-items: start; gap: 12px;
+  padding: 15px 18px; font-size: 15px; cursor: pointer; border: 1px solid var(--line);
+  background: white; border-radius: 10px; margin-bottom: 8px }
+.settings label:has(:checked) { border-color: var(--blue); background: #eef3ff }
+.settings input { margin: 3px 0; width: 17px; height: 17px; accent-color: var(--blue) }
+.settings small { font-weight: 400; margin: 2px 0 0 }
+.settings p { margin: 15px 0 }
+.settings p.active { margin-top: 0; color: #08705b; font-weight: 600 }
+@media (max-width: 920px) {
+  .settings { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .settings aside { grid-column: 1 }
+  .settings section { max-height: 165px; overflow: auto }
+}
+.roster { display: grid; gap: 12px; padding: 18px }
+.roster form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap }
+.roster label { flex: 1 1 220px; min-width: 0 }
+#requests { scroll-margin-top: 20px }
+#requests [data-request] + [data-request] { border-top: 1px solid var(--line) }
+#inbox { white-space: nowrap; font-weight: 600 }

@@ -1,0 +1,98 @@
+"""Cross-transport Agora contracts, including the authenticated event stream."""
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from data_olympus.principals import AGORA_TOOL_CAPABILITY
+from tests.test_agora_mcp import PRINCIPALS, _app
+
+pytestmark = pytest.mark.asyncio
+ANA = {"Authorization": "Bearer t-ana"}
+AGENT = {"Authorization": "Bearer t-ac"}
+BEN = {"Authorization": "Bearer t-ben"}
+ROOT = "/api/v1/agora/"
+
+
+def _client(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app.http_app()),
+                             base_url="http://test")
+
+
+async def test_default_upgrade_preserves_read_only_tokens(tmp_kb, tmp_index_path, tmp_path):
+    principals = [{**PRINCIPALS[0], "capabilities": ["read"]},
+                  {**PRINCIPALS[1], "capabilities": ["agora_read"]}]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    async with _client(app) as c:
+        for headers in (ANA, BEN):
+            assert (await c.post(ROOT + "post", headers=headers, json={})).status_code == 403
+        assert (await c.get(ROOT + "status", headers=ANA)).status_code == 403
+        assert (await c.get(ROOT + "status", headers=BEN)).status_code == 200
+
+
+async def test_off_has_no_agora_routes(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, agora_enabled=False)
+    async with _client(app) as c:
+        assert (await c.get(ROOT + "status")).status_code == 404
+        assert (await c.get(ROOT + "events")).status_code == 404
+        assert (await c.post(ROOT + "inbox", json={})).status_code == 404
+
+
+async def test_every_operation_checks_access_before_input(tmp_kb, tmp_index_path, tmp_path,
+                                                          monkeypatch):
+    monkeypatch.setenv("KB_AGORA_IMPLICIT_CAPS", "off")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        for name in AGORA_TOOL_CAPABILITY:
+            url = ROOT + name.removeprefix("agora_")
+            assert (await c.post(url, content=b"{")).status_code == 401, name
+            assert (await c.post(url, headers=ANA, content=b"{")).status_code == 403, name
+        for suffix in ("status", "events"):
+            assert (await c.get(ROOT + suffix)).status_code == 401
+            assert (await c.get(ROOT + suffix, headers=ANA)).status_code == 403
+
+
+async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200, (operation, response.text)
+            assert response.json()["ok"]
+            return response.json()
+
+        scope = "project:trial"
+        remote = "https://example.org/org/trial.git"
+        await post(ANA, "scope_create", scope=scope, remote_url=remote)
+        first, second = [await post(AGENT, "session_start", scope=scope, host="dev",
+                                    tool="codex") for _ in range(2)]
+        sid = first["session"]["id"]
+        assert sid != second["session"]["id"]
+        assert first["session"]["host"].startswith("<<agora-untrusted ")
+        state = (await c.get(ROOT + "status", headers=AGENT,
+                             params={"remote_url": remote, "session": sid})).json()
+        assert state["scope"] == scope and state["attending"]
+        thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
+                             title="Verify rollout", handover={"summary": "Check logs"}))["thread"]
+        tid = thread["id"]
+        claimed = await post(AGENT, "handover_respond", thread_id=tid, action="claim",
+                             session=sid, agent_identity="ana")
+        assert claimed["thread"]["state"] == "claim_pending"
+        approved = await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
+        assert approved["thread"]["state"] == "in_progress"
+        assert approved["thread"]["holding_session"] == sid
+        await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="progress",
+                   note="Verified", checkpoint={"done": "Logs checked", "commit": "abc1234"})
+        result = await post(ANA, "status_request", thread_id=tid)
+        assert result["status"]["last_note"]["body"].startswith("<<agora-untrusted ")
+        checkpoint = result["status"]["thread"]["payload"]["checkpoint"]
+        assert checkpoint["done"].startswith("<<agora-untrusted ")
+        assert (await c.post(ROOT + "session_heartbeat", headers=BEN,
+                             json={"session": sid})).status_code in (403, 404)
+        finished = await post(AGENT, "handover_respond", thread_id=tid, session=sid,
+                              action="done", outcome="Logs clean")
+        assert finished["thread"]["state"] == "done"
+        invalid = await c.post(ROOT + "post", headers=ANA, json={"kind": "bad-input-private"})
+        assert invalid.status_code == 400 and "bad-input-private" not in invalid.text
+        assert (await c.get(ROOT + "events", headers={**ANA, "Last-Event-ID": "-1"})
+                ).status_code == 400
