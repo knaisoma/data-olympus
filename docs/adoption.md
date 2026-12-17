@@ -283,7 +283,11 @@ uv run data-olympus lint <your-bundle-dir> --unresolved-targets warn
 uv run data-olympus index <your-bundle-dir>
 ```
 
-This regenerates `index.md` files at each directory level. The root
+This regenerates `index.md` files at each directory level. Documents that
+are no longer in force (retired status, closed validity window, memory
+inbox) stay listed but under a separate `Not in force` heading, each with
+the reason, so the index works as a history browser without presenting a
+retired document as current (#566). The root
 `index.md` carries `spec_version` and `okf_version` frontmatter; preserve
 those lines if you edit the root index by hand.
 
