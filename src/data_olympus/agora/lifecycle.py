@@ -113,7 +113,7 @@ class HandoverService:
     def _require_candidate(self, name: str, thread: Thread, session_id: str | None,
                            *, takeover: bool = False) -> None:
         candidate = self.ctx.participant_for(name)
-        self.access.require(candidate is not None and
+        self.access.require(candidate is not None and self.ctx.can_post(name) and
                             self.access.can_read_thread(candidate, thread),
                             "the candidate cannot read this hand-over")
         if session_id:
@@ -236,6 +236,8 @@ class HandoverService:
         if action in ("claim", "approve_claim", "cancel_claim", "reject_claim", "withdraw", "move"):
             self.run_timers()
         thread = self.load(actor, thread_id)
+        if note or outcome or checkpoint:
+            self.access.require_direct_write(actor, thread)
         if expected_version is not None and thread.version != expected_version:
             raise AgoraError("conflict", "This request changed. Refresh before approving.")
         allowed, target = TRANSITIONS[action]
@@ -319,7 +321,9 @@ class HandoverService:
                 owner = self._owner(actor.name)
                 profile = self.store.get_profile(owner) if owner else None
                 payload["claimed_at"] = now
-                if owner and not (profile and profile.auto_approve_claims):
+                if owner and not (profile and profile.auto_approve_claims
+                                  and self.ctx.can_post(owner)
+                                  and self.store.preferences(owner).get("") != "off"):
                     payload["pending_claim"] = {"by": actor.name, "session": session, "at": now}
                     deadline = now + self.ctx.settings.agora_claim_approval_sec
                     after = replace(after, timeout_at=deadline)
@@ -420,7 +424,8 @@ class HandoverService:
     def held_items(self, session_id: str) -> list[HeldItem]:
         return [HeldItem(t, t.payload.get("checkpoint")) for t in self.store.list_held(session_id)]
 
-    def on_session_back(self, session: AgentSession) -> None:
+    @audited
+    def on_session_back(self, actor: Participant, session: AgentSession) -> None:
         def restore(thread: Thread) -> ThreadWrite | None:
             if (thread.state != "in_progress" or thread.holding_session != session.id
                     or not thread.stalled):
@@ -429,8 +434,8 @@ class HandoverService:
             if (not fresh or fresh.state != "active" or fresh.participant != thread.holder
                     or project_of(fresh.scope) != project_of(thread.scope)):
                 return None
-            holder = self.ctx.participant_for(fresh.participant)
-            if holder is None or not self.access.can_read_thread(holder, thread):
+            if (actor.name != fresh.participant or not self.ctx.can_post(actor.name)
+                    or not self.access.can_read_thread(actor, thread)):
                 return None
             pending = thread.payload.get("pending_takeover")
             after = replace(thread, updated_at=self.ctx.clock(), stalled=False,
@@ -442,7 +447,10 @@ class HandoverService:
             return ThreadWrite(after, None, None, event)
 
         for thread in self.store.list_held(session.id, stalled_only=True):
-            self.store.update_thread_if(thread.id, restore)
+            if self.store.update_thread_if(thread.id, restore):
+                pending = thread.payload.get("pending_takeover")
+                self.ctx.record("handover.resume", actor, thread=thread.id, session=session.id,
+                                cancelled_takeover=pending["by"] if pending else None)
 
     def _latest(self, thread: Thread, kind: str) -> Event | None:
         events = self.store.list_events(after_seq=0, limit=1, scopes={thread.scope},
@@ -529,6 +537,8 @@ class HandoverService:
             raise AgoraError("conflict", "This request changed. Refresh before approving.")
         if thread.state != "in_progress" or not thread.stalled or not thread.holder:
             raise AgoraError("conflict", "only stalled work can be taken over")
+        if note:
+            self.access.require_direct_write(actor, thread)
         note = short_text(note, field="note", max_chars=NOTE_MAX_CHARS)
         now = self.ctx.clock()
         pending = thread.payload.get("pending_takeover")

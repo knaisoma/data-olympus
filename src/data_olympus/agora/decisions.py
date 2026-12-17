@@ -350,6 +350,7 @@ class DecisionService:
         line = short_text(outcome, field="outcome", max_chars=200,
                           required=self.highlights is not None)
         thread = self._load(actor, thread_id)
+        self.access.require_direct_write(actor, thread)
         self.access.require(actor.kind == "person" and actor.name == self.decider(thread),
                             "Only the designated person may decide this request.")
         if thread.state not in OPEN_STATES:
@@ -372,6 +373,8 @@ class DecisionService:
                  *, session: str | None = None) -> Thread:
         line = short_text(outcome, field="outcome", max_chars=200)
         thread = self._load(actor, thread_id, kinds=("decision", "handover"))
+        if line:
+            self.access.require_direct_write(actor, thread)
         if thread.kind == "handover":
             return self.handovers.withdraw(actor, thread_id, outcome, session=session)
         if session is not None:

@@ -12,7 +12,7 @@ from data_olympus.agora.access import project_of
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
-from data_olympus.agora.preferences import SETTINGS, can_post, choices
+from data_olympus.agora.preferences import SETTINGS, choices
 from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
@@ -242,7 +242,8 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
     activity = "".join(request_row(agora, actor, i, csrf) for i in agora.threads.inbox(actor)
                        if i.reason == "activity" and i.unseen and (not scope or i.scope == scope))
     content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
-    area = scope or next((i.scope for i in needs if i.scope), "universal")
+    # An invitation appears before the project directory becomes readable.
+    area = scope or "universal"
     people = directory(agora, actor, area, active_only=True)
     return (f'<div class="columns"><div>{content}</div><aside><h2>Active sessions</h2>'
             f'<small>{e(area)}</small>{people}<a href="?view=directory&amp;scope={e(area)}">'
@@ -542,7 +543,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         projects = sorted(s for s in scopes if s.startswith("project:"))
         if area and area not in projects:
             raise AgoraError("forbidden", "Project unavailable.")
-        writable = can_post(agora, actor.name)
+        writable = agora.ctx.can_post(actor.name)
         if writable:
             body = preferences(csrf, prefs, projects, area, q.get("saved") == "1")
         elif off:

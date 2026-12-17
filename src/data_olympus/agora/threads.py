@@ -462,6 +462,7 @@ class ThreadService:
             raise AgoraError("invalid", "state must be answered or closed")
         line = self._outcome(outcome, required=self.highlights is not None)
         thread = self.load(actor, thread_id)
+        self.access.require_direct_write(actor, thread)
         if thread.kind not in ("discussion", "question"):
             raise AgoraError("invalid", "only discussions and questions change state here")
         if thread.kind == "discussion" and state == "answered":

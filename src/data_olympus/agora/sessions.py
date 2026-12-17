@@ -102,7 +102,7 @@ class SessionService:
         # A previous process may have persisted the heartbeat and stopped
         # before restoring the lease. Reconcile even if already active.
         if self.handovers:
-            self.handovers.on_session_back(s)
+            self.handovers.on_session_back(actor, s)
         return s
 
     def heartbeat(self, actor: Participant, session_id: str) -> AgentSession:

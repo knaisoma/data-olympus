@@ -8,7 +8,7 @@ from functools import wraps
 from typing import TYPE_CHECKING, Any, Concatenate, Protocol
 
 from data_olympus.agora.models import Participant, ParticipantRecord
-from data_olympus.principals import CAP_AGORA_ADMIN, CAP_AGORA_READ
+from data_olympus.principals import CAP_AGORA_ADMIN, CAP_AGORA_POST, CAP_AGORA_READ
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,6 +107,12 @@ class AgoraContext:
         }
         event.update(fields)
         self.audit.append(event)
+
+    def can_post(self, name: str) -> bool:
+        if not self.settings.auth_on:
+            return True
+        principal = self.principal_lookup(name)
+        return bool(principal and principal.has(CAP_AGORA_POST) and self.eligible(name))
 
     def eligible(self, name: str) -> bool:
         """A linked agent may participate only while its owner has Agora access."""

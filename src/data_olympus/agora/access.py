@@ -189,8 +189,8 @@ class Access:
         """In a direct conversation, the originator's side keeps writing only
         while the recipient's contact stands: revoking a contact stops new
         replies, options, recommendations and votes from that side. The
-        recipient's side (the addressee or its owner) can always answer, and
-        closing your own thread (decide, withdraw, state) stays allowed."""
+        recipient's side (the addressee or its owner) can always answer.
+        Withdrawal and takeover recovery without new text stay available."""
         if thread.audience_type != "participant" or actor.admin:
             return
         recipient = thread.audience_value

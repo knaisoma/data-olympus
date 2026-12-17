@@ -494,3 +494,92 @@ def test_repeated_marker_does_not_append(world, tmp_path):  # noqa: F811
     before = log.read_bytes()
     assert world.highlights.mark_caught_up(world.ben, marker) == marker
     assert log.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_invite_on_board_before_and_after_sign_in(tmp_kb, tmp_index_path, tmp_path):
+    from tests.test_agora_web import UI, client, csrf, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    scope = "project:trial"
+    async with client(app) as c:
+        await login(c, "t-ben")
+        assert (await c.post(ROOT + "scope_create", headers=ANA, json={"scope": scope})).is_success
+        res = await c.post(ROOT + "membership", headers=ANA, json={
+            "action": "invite", "participant": "ben", "project": scope})
+        assert res.status_code == 200
+        for path in (UI + "notifications", UI):
+            page = await c.get(path)
+            assert page.status_code == 200 and ">Join<" in page.text
+        assert (await c.get(UI, params={"scope": scope})).status_code == 403
+    async with client(app) as c:
+        page = await login(c, "t-ben")
+        assert ">Join<" in page.text
+        joined = await c.post(UI, data=dict(csrf=csrf(page), action="membership",
+                                            change="accept", project=scope, participant="ben"))
+        assert joined.status_code == 303
+        page = await c.get(UI, params={"scope": scope})
+        assert page.status_code == 200 and ">Join<" not in page.text
+
+
+def test_recovery_audit_or_rollback(world, tmp_path, monkeypatch):  # noqa: F811
+    from tests.agora_world import stalled_item
+
+    t = stalled_item(world, world.ben_claude)
+    before = world.lifecycle.takeover(world.carol, t.id, "request")
+    session = world.store.get_session(t.holding_session)
+    seq = world.store.max_event_seq()
+
+    def fail(_entry):
+        raise OSError("unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(world.ctx.audit, "append", fail)
+        with pytest.raises(AgoraError, match="audit"):
+            world.sessions.heartbeat(world.ben_claude, session.id)
+    reopened = make_ctx(tmp_path)
+    assert reopened.store.get_thread(t.id) == before
+    assert reopened.store.get_session(session.id) == session
+    assert reopened.store.max_event_seq() == seq
+    world.sessions.heartbeat(world.ben_claude, session.id)
+    world.sessions.heartbeat(world.ben_claude, session.id)
+    assert reopened.store.get_thread(t.id).payload["pending_takeover"] is None
+    [entry] = [e for e in world.ctx.audit.iter_filtered()
+               if e["event"] == "agora.handover.resume"]
+    assert entry["actor"] == "ben-claude" and entry["session"] == session.id
+    assert entry["thread"] == t.id and entry["cancelled_takeover"] == "carol"
+    assert world.ctx.audit.verify()[0]
+
+
+def test_revoked_author_cannot_send_recovery_notes(world):  # noqa: F811
+    from tests.agora_world import started
+
+    t = started(world, world.ben_claude, with_session=True)
+    world.clock.advance(901)
+    world.lifecycle.run_timers()
+    other = start(world, world.ben_claude)
+    world.lifecycle.takeover(world.ben_claude, t.id, "request", session=other.id)
+    world.clock.advance(14401)
+    world.core.contact(world.ben_claude, action="revoke", other="ana")
+    before = world.store.get_thread(t.id)
+    with pytest.raises(AgoraError, match="contact"):
+        world.lifecycle.takeover(world.ana, t.id, "reject", note="new text")
+    assert world.store.get_thread(t.id) == before
+    after = world.lifecycle.takeover(world.ana, t.id, "reject")
+    assert after.payload["pending_takeover"] is None
+
+
+def test_revoked_originator_can_withdraw_without_text(world):  # noqa: F811
+    t = world.handover("ben")
+    decision, option = _decision(world.threads, world.ana, audience="participant:ben")
+    q = world.threads.post(world.ana, scope="universal", audience="participant:ben",
+                           kind="question", title="Q", body="?")
+    world.core.contact(world.ben, action="revoke", other="ana")
+    with pytest.raises(AgoraError, match="contact"):
+        world.threads.set_state(world.ana, q.id, "closed", "new text")
+    with pytest.raises(AgoraError, match="contact"):
+        world.decisions.decide(world.ana, decision.id, option, "new text", "closed")
+    for item in (t, decision):
+        with pytest.raises(AgoraError, match="contact"):
+            world.decisions.withdraw(world.ana, item.id, "new text")
+        assert world.decisions.withdraw(world.ana, item.id).state == "withdrawn"

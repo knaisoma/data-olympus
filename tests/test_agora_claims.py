@@ -87,3 +87,21 @@ def test_capability_claim_needs_profile_or_session_skill(world):
     s = start(world, world.ben_claude, skills=["python"])
     world.lifecycle.respond(world.ben_claude, t.id, "claim", session=s.id)
     assert world.lifecycle.respond(world.ben, t.id, "approve_claim").holding_session == s.id
+
+
+def test_auto_approval_suspended_when_owner_loses_post(world):
+    from data_olympus.principals import PrincipalRegistry
+    from tests.agora_world import PRINCIPALS
+
+    world.core.profile_set(world.ben, auto_approve_claims=True)
+    registry = PrincipalRegistry(principals=[
+        {**p, "capabilities": ["agora_read"]} if p["name"] == "ben" else p
+        for p in PRINCIPALS
+    ], agora_implicit_caps=True)
+    world.ctx.principal_lookup = registry.get
+    world.ctx.principal_list = registry.principals
+    t = world.lifecycle.respond(world.ben_claude, world.pool_handover().id, "claim")
+    assert t.state == "claim_pending" and t.holder is None
+    assert not t.payload.get("approved_auto")
+    assert not any(e["event"] == "agora.handover.claim_approve"
+                   for e in world.ctx.audit.iter_filtered())

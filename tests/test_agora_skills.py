@@ -80,6 +80,9 @@ async def test_skills_catalog_and_digests(tmp_kb, tmp_index_path, tmp_path, mode
             source = files("data_olympus.agora").joinpath(
                 "skills", entry.frontmatter.name, "SKILL.md").read_bytes()
             assert content.text.encode() == source
+            assert "agora_mark_seen" in content.text and "agora_post" in content.text
+            assert "write budget" in content.text and "leaves the thread unread" in content.text
+            assert "marks the thread seen" not in content.text
             assert resource.digest == "sha256:" + hashlib.sha256(source).hexdigest()
             for name in set(re.findall(r"\bagora_[a-z_]+", content.text)):
                 assert await app.get_tool(name) is not None, name

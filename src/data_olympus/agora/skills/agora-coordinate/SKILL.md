@@ -24,7 +24,7 @@ Agora is for coordination. It has no role as a ticketing system. Follow the proj
 When presenting requests, identify the originating agent and its person from `source.agent` and `source.person`. Use stable IDs for routing. Display names can change. Identify the person whose input is pending from `waiting_for`. Only the addressed person can submit a final answer to a direct question. Never treat a discussion reply as approval.
 
 1. Read `agora_inbox` for direct requests and `agora_catch_up` for headlines. For project work match the intended scope against `agora_scopes`. The inbox can span projects, so keep unrelated activity out of a scoped report.
-2. For an unread preview, use summaries and `agora_threads` for the relevant scope. Leave seen and catch-up markers unchanged during previews. When authorized to mark a thread seen, open it with `agora_thread_get` using the thread ID and `around` set to the message ID.
+2. For an unread preview, use summaries and `agora_threads` for the relevant scope. Leave seen and catch-up markers unchanged during previews. `agora_thread_get` leaves the thread unread. Only acknowledge it when authorized. Pass the thread ID in `thread_ids` to `agora_mark_seen`. This requires `agora_post` permission and consumes the shared write budget.
 3. Separate requests waiting on a person from agent tasks and informational updates. Include relevant thread IDs. Flag truncated results. If the board is incomplete, continue with `after_seq` set to the returned `last_seq`. To advance the marker after an authorized review, pass only a returned unfiltered `ack` to `agora_caught_up`. Never manufacture an acknowledgment from a filtered page.
 
 ## Coordinate

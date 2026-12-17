@@ -151,7 +151,8 @@ class AgoraService:
         current = self.ctx.store.get_profile(name) or Profile(name)
         changes: dict[str, Any] = {}
         if auto_approve_claims is not None:
-            self.access.require(actor.kind == "person" and name == actor.name,
+            self.access.require(actor.kind == "person" and name == actor.name
+                                and self.ctx.can_post(actor.name),
                                 "only a person can set their own claim approval policy")
             changes["auto_approve_claims"] = auto_approve_claims
         if description is not None:
