@@ -250,3 +250,26 @@ def test_conflicting_loaded_log_override(tmp_path, monkeypatch):
                   audit_log_path=cfg.agora_audit_log_path, loaded_config=cfg)
     assert "private" not in str(exc.value)
     assert not (tmp_path / "private").exists()
+
+
+@pytest.mark.parametrize("kb,agora", [
+    ("audit.log", "audit"), ("audit", "audit.log"), ("audit.log", "audit-new"),
+    ("audit-new", "audit.log"), ("audit-one.log", "audit-one"),
+])
+def test_future_rotation_overlap_before_files_exist(tmp_path, monkeypatch, kb, agora):
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(folder, target_is_directory=True)
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(folder / kb))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(alias / agora))
+    with pytest.raises(ValueError, match="KB_AGORA_AUDIT_LOG_PATH"):
+        load_config()
+    assert not list(folder.iterdir())
+
+
+def test_independent_rotation_namespaces(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(tmp_path / "audit.log"))
+    for name in ("audit.txt", "audit2", "other/audit", "other/audit.log"):
+        monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / name))
+        assert load_config().agora_enabled

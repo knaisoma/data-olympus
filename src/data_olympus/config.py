@@ -309,7 +309,14 @@ def _check_agora_storage(config: Config) -> None:
             for segment in rotated_paths(value):
                 reserve(name, Path(segment))
 
-    for name, directory, prefix, suffix in rotations:
+    for i, (name, directory, prefix, suffix) in enumerate(rotations):
+        # Each reader includes <stem>-*<suffix>. Two such patterns can
+        # intersect even before either writer has created a segment.
+        for other, parent, start, end in rotations[:i]:
+            if (other != name and parent == directory
+                    and (prefix.startswith(start) or start.startswith(prefix))
+                    and (suffix.endswith(end) or end.endswith(suffix))):
+                raise ValueError(f"{name} and {other} must use separate rotation paths")
         for key, owner in owners.items():
             if (owner != name and isinstance(key, Path) and key.parent == directory
                     and key.name.startswith(prefix) and key.name.endswith(suffix)):

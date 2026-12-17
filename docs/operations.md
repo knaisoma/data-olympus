@@ -102,7 +102,9 @@ Stop all writers before taking a storage snapshot. Capture the entire Agora
 directory including any SQLite sidecars, and the matching audit file if
 stored elsewhere. Use separate files for the KB audit log, Agora audit log
 and Agora database. Reserve each log's rotated segments and the database's
-`-wal`, `-shm` and `-journal` paths. Use dedicated directories to avoid collisions.
+`-wal`, `-shm` and `-journal` paths. Avoid intersecting rotation patterns. For example, `audit` and `audit.log` in
+the same directory would both match `audit-20261217T121212000000.log`.
+Use dedicated directories to avoid collisions.
 Python callers supplying a loaded configuration must use its KB audit path.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain

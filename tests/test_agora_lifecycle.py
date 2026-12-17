@@ -271,3 +271,30 @@ def test_restored_then_finished_before_heartbeat(world):
     world.sessions.heartbeat(agent, t.holding_session)
     assert [n.reason for n in world.sessions.notices(t.holding_session)] == ["ended"]
     assert [n.reason for n in world.sessions.notices(other.id)] == ["moved"]
+
+
+def test_rc1_pending_notice_upgrade_before_first_heartbeat(world, tmp_path):
+    import sqlite3
+
+    from data_olympus.agora.models import SessionNotice
+
+    agent = world.ana_claude
+    t = started(world, agent, with_session=True)
+    other = start(world, agent)
+    for dest in [other.id, t.holding_session]:
+        world.lifecycle.respond(world.ana, t.id, "move", to_session=dest)
+    # RC1 retained A's obsolete move after A -> B -> A. Preserve the
+    # delivered history and the legitimate pending notice for B.
+    world.store.add_notice(SessionNotice(t.holding_session, t.id, "taken_over", 1))
+    world.store.take_notices(t.holding_session)
+    world.store.add_notice(SessionNotice(t.holding_session, t.id, "moved", 2))
+    for _ in range(2):
+        world.store.initialize()
+    world.lifecycle.respond(world.ana, t.id, "done", outcome="Finished")
+    world.sessions.heartbeat(agent, t.holding_session)
+    assert [n.reason for n in world.sessions.notices(t.holding_session)] == ["ended"]
+    assert [n.reason for n in world.sessions.notices(other.id)] == ["moved"]
+    with sqlite3.connect(tmp_path / "agora/agora.db") as db:
+        assert db.execute("SELECT delivered FROM session_notices WHERE session_id=? "
+                          "AND thread_id=? AND reason='taken_over'",
+                          (t.holding_session, t.id)).fetchone() == (1,)

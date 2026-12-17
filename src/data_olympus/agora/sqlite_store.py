@@ -303,7 +303,8 @@ class SQLiteAgoraStore:
             # Earlier previews could link work to an unrelated session. Keep
             # checkpoints and pending takeovers, but discard invalid leases.
             leases = conn.execute(
-                "SELECT t.id, t.scope, t.holder, s.scope AS attendance, s.participant "
+                "SELECT t.id, t.scope, t.holder, t.holding_session, "
+                "s.scope AS attendance, s.participant "
                 "FROM threads t LEFT JOIN agent_sessions s ON t.holding_session=s.id "
                 "WHERE t.kind='handover' AND t.state='in_progress' "
                 "AND t.holding_session IS NOT NULL").fetchall()
@@ -314,6 +315,14 @@ class SQLiteAgoraStore:
                         or project != project_of(lease["attendance"])):
                     conn.execute("UPDATE threads SET holding_session=NULL, stalled=1, "
                                  "version=version+1 WHERE id=?", (lease["id"],))
+                else:
+                    # RC1 could leave a move pending after ownership returned.
+                    self._clear_obsolete_notices(conn, lease["id"], lease["holding_session"])
+
+    @staticmethod
+    def _clear_obsolete_notices(conn: sqlite3.Connection, thread_id: str, session: str) -> None:
+        conn.execute("DELETE FROM session_notices WHERE thread_id=? AND session_id=? "
+                     "AND delivered=0", (thread_id, session))
 
     @staticmethod
     def _migrate_v1(conn: sqlite3.Connection) -> None:
@@ -679,8 +688,7 @@ class SQLiteAgoraStore:
         if thread.state == "in_progress" and thread.holding_session:
             # Supersede any loss from a previous tenure in this transaction,
             # even if this session loses the work again before polling.
-            conn.execute("DELETE FROM session_notices WHERE thread_id=? AND session_id=? "
-                         "AND delivered=0", (thread.id, thread.holding_session))
+            SQLiteAgoraStore._clear_obsolete_notices(conn, thread.id, thread.holding_session)
 
     def commit_event(
         self, *, event: EventSpec, thread: Thread | None = None,
