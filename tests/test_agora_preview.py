@@ -560,6 +560,7 @@ def test_revoked_author_cannot_send_recovery_notes(world):  # noqa: F811
     other = start(world, world.ben_claude)
     world.lifecycle.takeover(world.ben_claude, t.id, "request", session=other.id)
     world.clock.advance(14401)
+    world.lifecycle.run_timers()
     world.core.contact(world.ben_claude, action="revoke", other="ana")
     before = world.store.get_thread(t.id)
     with pytest.raises(AgoraError, match="contact"):
@@ -1075,9 +1076,76 @@ def test_stale_transfer_preserves_holding(world):  # noqa: F811
     destination = start(world, world.carol)
     pending = world.lifecycle.takeover(world.carol, t.id, "request", session=destination.id)
     world.clock.advance(14401)
+    world.lifecycle.run_timers()
+    escalated = world.store.get_thread(t.id)
+    assert escalated.version == pending.version + 1
+    assert (escalated.holder, escalated.holding_session) == (t.holder, t.holding_session)
+    assert escalated.payload["pending_takeover"]["session"] == destination.id
     with pytest.raises(AgoraError, match="conflict|forbidden"):
         world.lifecycle.takeover(world.ana, t.id, "approve")
-    assert world.store.get_thread(t.id) == pending
+    assert world.store.get_thread(t.id) == escalated
     assert not world.sessions.notices(t.holding_session)
     world.sessions.heartbeat(world.carol, destination.id)
     assert world.lifecycle.takeover(world.ana, t.id, "approve").holder == "carol"
+
+
+@pytest.mark.parametrize("originated", [False, True])
+def test_personal_decision_reminder(world, originated):  # noqa: F811
+    from data_olympus.agora.status import counts, reminder
+    from data_olympus.agora.threads import DecisionInput, OptionInput, RecommendationInput
+
+    agent, human = world.ana_claude, world.ana
+    principal = world.ctx.principal_lookup(human.name)
+    reason = "decision_to_decide" if originated else "tentative_vote_to_review"
+    t = world.threads.post(agent if originated else world.ben, scope="stack:python",
+                           audience="everyone", kind="decision", title="Choose",
+                           decision=DecisionInput(
+                               question="?", options=[OptionInput("A"), OptionInput("B")],
+                               recommendation=RecommendationInput(0, "x") if originated else None))
+    assert not world.store.list_subscriptions(human.name)
+    world.highlights.mark_caught_up(human, world.store.max_seq())
+    for option in t.payload["options"][:1 if originated else 2]:
+        if not originated:
+            world.clock.advance(1)
+            world.decisions.vote(agent, t.id, option["id"], confidence=0.1, rationale="review")
+        world.threads.mark_seen(agent, [t.id])
+        assert any(i.reason == reason and i.unseen for i in world.threads.inbox(human))
+        assert counts(world.agora, human)["items"] >= 1
+        assert reminder(world.agora, principal, "")["count"] >= 1
+        world.threads.mark_seen(human, [t.id])
+        assert counts(world.agora, human)["items"] == 0
+        assert reminder(world.agora, principal, "") is None
+
+
+@pytest.mark.asyncio
+async def test_quiet_escalation(world):  # noqa: F811
+    import asyncio
+
+    from data_olympus.agora.rest import _stream
+    from data_olympus.agora.status import counts, reminder
+    from tests.agora_world import stalled_item
+
+    t = stalled_item(world, world.ben_claude)
+    pending = world.lifecycle.takeover(world.carol, t.id, "request")
+    world.threads.mark_seen(world.ana, [t.id])
+    cursor = world.store.max_event_seq()
+    stream = _stream(world.agora, world.ana, cursor, None, set(), set(), True)
+    assert b"connected" in await anext(stream)
+    world.clock.advance(14399)
+    world.lifecycle.run_timers()
+    assert world.store.max_event_seq() == cursor
+    world.clock.advance(2)
+    world.lifecycle.run_timers()
+    assert world.store.max_event_seq() == cursor + 1
+    assert b"takeover_escalated" in await asyncio.wait_for(anext(stream), 3)
+    await stream.aclose()
+    assert any(i.reason == "takeover_to_approve" and i.unseen
+               for i in world.threads.inbox(world.ana))
+    assert counts(world.agora, world.ana)["items"] >= 1
+    assert reminder(world.agora, world.ctx.principal_lookup("ana"), "")["count"] >= 1
+    assert not world.agora.events.list_for(world.carol, after_seq=cursor)
+    with pytest.raises(AgoraError, match="conflict"):
+        world.threads.mark_seen(world.ana, [t.id], expected_version=pending.version)
+    world.threads.mark_seen(world.ana, [t.id])
+    assert not any(i.unseen for i in world.threads.inbox(world.ana) if i.thread_id == t.id)
+    assert world.store.max_event_seq() == cursor + 1

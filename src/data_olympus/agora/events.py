@@ -18,7 +18,8 @@ EVENT_TYPES = frozenset({
     "thread_opened", "thread_state", "message", "progress", "claim_requested",
     "claim_approved", "claim_rejected", "claim_cancelled", "claim_lapsed",
     "status_requested", "takeover_requested", "takeover_approved", "takeover_rejected",
-    "takeover_cancelled", "handover_moved", "stalled", "decision_timeout", "membership",
+    "takeover_escalated", "takeover_cancelled", "handover_moved", "stalled", "decision_timeout",
+    "membership",
     "vote", "vote_review", "option", "recommendation", "contact", "subscription",
     "pin", "unpin",
 })

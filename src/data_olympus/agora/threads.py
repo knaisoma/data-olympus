@@ -705,10 +705,8 @@ class ThreadService:
         visible = [t for t in threads.values()
                    if self.access.can_read_thread(who, t)
                    and self.access.can_read_thread(actor, t)]
-        seen = store.seen_map(name, [t.id for t in visible])
-        if name != actor.name:
-            mine = store.seen_map(actor.name, [t.id for t in visible])
-            seen = {k: max(seen.get(k, 0.0), mine.get(k, 0.0)) for k in set(seen) | set(mine)}
+        # A linked agent can surface work here, but cannot acknowledge it for its owner.
+        seen = store.seen_map(actor.name, [t.id for t in visible])
         out: builtins.list[InboxItem] = []
 
         def item(t: Thread, reason: str, for_participant: str | None = None,

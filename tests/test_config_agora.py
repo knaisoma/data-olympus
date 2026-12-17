@@ -125,3 +125,22 @@ def test_agora_rejects_bad_values(
     monkeypatch.setenv(var, value)
     with pytest.raises(ValueError, match=var):
         load_config()
+
+
+@pytest.mark.parametrize("enabled", ["on", "off"])
+def test_participant_diagnostic(monkeypatch, tmp_kb, enabled):
+    import subprocess
+    import sys
+
+    name = "private-participant-identifier"
+    setting = "KB_AGORA_LOCAL_PERSON"
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_kb))
+    monkeypatch.setenv("KB_AGORA_ENABLED", enabled)
+    monkeypatch.setenv(setting, name + " invalid")
+    with pytest.raises(ValueError, match=setting + " must match") as error:
+        load_config()
+    assert name not in str(error.value)
+    result = subprocess.run([sys.executable, "-m", "data_olympus.server"],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0 and setting in result.stderr
+    assert name not in result.stderr + result.stdout

@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-STATUS_REQUEST_INTERVAL_SEC = 300
 TAKEOVER_REQUEST_INTERVAL_SEC = 3600
 
 _OFFERED = frozenset({"offered"})
@@ -395,6 +394,24 @@ class HandoverService:
             thread.holder, self._owner(thread.holder), thread.originator))
         return ThreadWrite(after, message, highlight, event)
 
+    def _escalate(self, thread: Thread) -> ThreadWrite | None:
+        """Wake additional approvers once, rechecking the request under the write lock."""
+        pending = thread.payload.get("pending_takeover")
+        now = self.ctx.clock()
+        if (thread.state != "in_progress" or not thread.stalled or not pending
+                or pending["grace_at"] > now or "escalated_at" in pending):
+            return None
+        primary = self._primary_approver(thread)
+        recipients = tuple(
+            name for name in self.ctx.all_names()
+            if name != primary and (actor := self.ctx.participant_for(name)) is not None
+            and self._can_approve(actor, thread) and self.access.can_read_thread(actor, thread)
+        )
+        payload = {**thread.payload, "pending_takeover": {**pending, "escalated_at": now}}
+        after = replace(thread, payload=payload, updated_at=now)
+        event = EventSpec("takeover_escalated", "system", addressed=recipients, private=True)
+        return ThreadWrite(after, None, None, event)
+
     @audited
     def _apply_due(self, ids: list[str], decide: Callable[[Thread], ThreadWrite | None],
                    action: str) -> int:
@@ -418,6 +435,8 @@ class HandoverService:
         candidates = self.store.list_stall_candidates(
             now, self.ctx.settings.agora_handover_idle_sec)
         stalled = self._apply_due(candidates, self._stall, "handover.stall")
+        self._apply_due(self.store.list_due_escalations(now), self._escalate,
+                        "handover.escalate")
         return TimerReport(len(changed), lapsed, stalled)
 
     def held_items(self, session_id: str) -> list[HeldItem]:

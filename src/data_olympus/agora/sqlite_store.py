@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 2
 # Search reads FTS rows in pages until it has enough distinct threads, but
 # never more than this many rows in one call.
+_STATUS_REQUEST_INTERVAL_SEC = 300
 _SEARCH_PAGE = 200
 _SEARCH_SCAN_CAP = 5000
 
@@ -1169,6 +1170,15 @@ class SQLiteAgoraStore:
                 "AND holding_session=? AND (?=0 OR stalled=1) ORDER BY updated_at DESC, id",
                 (session_id, stalled_only))]
 
+    def list_due_escalations(self, now: float) -> list[str]:
+        with self._read() as conn:
+            return [r["id"] for r in conn.execute("""
+                SELECT id FROM threads
+                WHERE kind='handover' AND state='in_progress' AND stalled=1
+                  AND json_extract(payload, '$.pending_takeover.grace_at') <= ?
+                  AND json_extract(payload, '$.pending_takeover.escalated_at') IS NULL
+            """, (now,))]
+
     def list_lapsed_claims(self, now: float) -> list[str]:
         with self._read() as conn:
             return [r["id"] for r in conn.execute(
@@ -1317,7 +1327,7 @@ class SQLiteAgoraStore:
                 if row["state"] != "active":
                     return 0
                 last = self._last_event_at(conn, spec.type, thread_id, spec.actor)
-                if last is not None and now - last < 300:
+                if last is not None and now - last < _STATUS_REQUEST_INTERVAL_SEC:
                     raise AgoraError("rate_limited", "status already requested")
                 self._advance_activity(conn, thread_id, now)
             return self._insert_event(conn, spec, scope=row["scope"], thread_id=thread_id,

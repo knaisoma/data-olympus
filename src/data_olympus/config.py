@@ -317,7 +317,7 @@ def load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
         if not AGORA_NAME_PATTERN.fullmatch(raw_person):
             raise ValueError(
                 "KB_AGORA_LOCAL_PERSON must match "
-                f"{AGORA_NAME_PATTERN.pattern}; got {raw_person!r}"
+                f"{AGORA_NAME_PATTERN.pattern}"
             )
         local_person = raw_person
     else:
