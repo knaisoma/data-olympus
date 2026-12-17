@@ -80,12 +80,12 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
-# #584: the Alpine fix changes shell.c only. Keep the newer package wherever
-# available. Alpine 3.24 has not yet published r1 for aarch64.
-RUN set -eu; arch="$(apk --print-arch)"; sqlite_min=3.54.1-r1; \
-    if [ "$arch" = aarch64 ]; then sqlite_min=3.54.1-r0; fi; \
-    apk upgrade --no-cache \
-    && apk add --no-cache git openssh-client ca-certificates tini "sqlite-libs>=$sqlite_min"
+# A lagging architecture or mirror must fail the build. Require the same
+# SQLite and BusyBox security updates on every platform, including subpackages.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache git openssh-client ca-certificates tini \
+        "sqlite-libs>=3.54.1-r1" "busybox>=1.37.0-r35" \
+        "busybox-binsh>=1.37.0-r35" "ssl_client>=1.37.0-r35"
 
 # The runtime uses the prebuilt environment. Drop the base image's installer
 # and its bootstrap copy, both of which bundle their own dependency versions.
@@ -155,7 +155,7 @@ ENV KB_MAIN_PATH=/example-bundle \
 
 EXPOSE 8080
 
-# The time-limited CVE-2026-119586 exception requires a library-only image.
+# Keep the runtime library-only even after the #584 exception was retired.
 # Check the complete filesystem after the final COPY, while still root.
 COPY deploy/docker/check-sqlite.sh /check-sqlite.sh
 RUN shells="$(find / -xdev -name sqlite3 ! -type d -print)" \

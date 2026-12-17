@@ -171,10 +171,13 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     joined = "\n".join(directives)
     assert "apk upgrade --no-cache" in runtime_directives
     packages = "apk add --no-cache git openssh-client ca-certificates tini"
-    assert f'{packages} "sqlite-libs>=$sqlite_min"' in runtime_directives
-    assert 'sqlite_min=3.54.1-r1' in runtime_directives
-    assert 'arch="$(apk --print-arch)"' in text
-    assert 'if [ "$arch" = aarch64 ]; then sqlite_min=3.54.1-r0; fi' in text
+    minimums = (
+        "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
+        "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
+    )
+    install = runtime_directives.replace("\\\n", "")
+    assert packages + " " + " ".join(f'"{spec}"' for spec in minimums) in install
+    assert "apk --print-arch" not in runtime_directives
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -182,6 +185,8 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     assert "&& sh /check-sqlite.sh" in runtime_directives
     smoke = (DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh").read_text()
     assert "run_once sh /check-sqlite.sh" in smoke
+    for spec in minimums:
+        assert f'"{spec}"' in smoke
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives
