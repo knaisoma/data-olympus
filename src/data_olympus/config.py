@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import stat
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -267,7 +268,12 @@ class Config:
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
         if self.agora_enabled and not self.read_only:
-            _check_agora_storage(self)
+            try:
+                _check_agora_storage(self)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError("Check KB_AUDIT_LOG_PATH, KB_AGORA_AUDIT_LOG_PATH "
+                                 "and KB_AGORA_STATE_PATH for inaccessible or invalid "
+                                 f"storage ({type(exc).__name__})") from None
 
 
 def _check_agora_storage(config: Config) -> None:
@@ -278,6 +284,7 @@ def _check_agora_storage(config: Config) -> None:
         "KB_AGORA_STATE_PATH": config.agora_state_path,
     }
     owners: dict[Path | tuple[int, int], str] = {}
+    directories: dict[Path, str] = {}
     rotations: list[tuple[str, Path, str, str]] = []
 
     def portable_key(path: Path) -> Path:
@@ -288,13 +295,19 @@ def _check_agora_storage(config: Config) -> None:
 
     def reserve(name: str, file: Path) -> None:
         for path in (file.parent.resolve() / file.name, file.resolve()):
-            previous = owners.setdefault(portable_key(path), name)
+            key = portable_key(path)
+            for parent in key.parents:
+                directories[parent] = name
+            previous = owners.setdefault(key, name)
             if previous != name:
                 raise ValueError(f"{name} and {previous} must use separate files")
             try:
                 info = path.stat()
             except FileNotFoundError:
                 continue
+            if stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"{name} or a reserved file is a directory. "
+                                 "Check KB_AUDIT_LOG_PATH and KB_AGORA storage paths")
             previous = owners.setdefault((info.st_dev, info.st_ino), name)
             if previous != name:
                 raise ValueError(f"{name} and {previous} must use separate files")
@@ -303,6 +316,10 @@ def _check_agora_storage(config: Config) -> None:
         if not value:
             continue
         file = Path(value)
+        # makedirs can create a component even when a later ".." removes
+        # it from the resolved destination. Reserve those ancestors too.
+        for ancestor in file.parents:
+            directories[portable_key(ancestor.resolve())] = name
         reserve(name, file)
         if name == "KB_AGORA_STATE_PATH":
             for base in (file, file.resolve()):
@@ -317,6 +334,12 @@ def _check_agora_storage(config: Config) -> None:
             for segment in rotated_paths(value):
                 reserve(name, Path(segment))
 
+    # A parent created at startup can itself occupy a reserved filename
+    # or be returned by an audit reader's segment glob on the next restart.
+    for path, creator in directories.items():
+        if path in owners:
+            raise ValueError(f"{creator} needs a directory reserved as a file by {owners[path]}")
+
     for i, (name, directory, prefix, suffix) in enumerate(rotations):
         # Each reader includes <stem>-*<suffix>. Two such patterns can
         # intersect even before either writer has created a segment.
@@ -325,9 +348,13 @@ def _check_agora_storage(config: Config) -> None:
                     and (prefix.startswith(start) or start.startswith(prefix))
                     and (suffix.endswith(end) or end.endswith(suffix))):
                 raise ValueError(f"{name} and {other} must use separate rotation paths")
-        for key, owner in owners.items():
-            if (owner != name and isinstance(key, Path) and key.parent == directory
-                    and key.name.startswith(prefix) and key.name.endswith(suffix)):
+        for path, creator in directories.items():
+            if (path.parent == directory and path.name.startswith(prefix)
+                    and path.name.endswith(suffix)):
+                raise ValueError(f"{creator} directory overlaps rotated segments of {name}")
+        for location, owner in owners.items():
+            if (owner != name and isinstance(location, Path) and location.parent == directory
+                    and location.name.startswith(prefix) and location.name.endswith(suffix)):
                 raise ValueError(f"{owner} overlaps rotated segments of {name}")
 
 

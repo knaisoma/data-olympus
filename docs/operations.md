@@ -104,7 +104,10 @@ stored elsewhere. Use separate files for the KB audit log, Agora audit log
 and Agora database. Reserve each log's rotated segments and the database's
 `-wal`, `-shm` and `-journal` paths. Avoid intersecting rotation patterns. For example, `audit` and `audit.log` in
 the same directory would both match `audit-20261217T121212000000.log`.
-Use dedicated directories to avoid collisions. Choose paths that stay distinct
+Keep directories outside the rotation patterns too. For a log named `audit`,
+a sibling directory named `audit-agora` would match its segment search.
+Use a sibling named `agora` instead. Keep unrelated entries out of reserved
+names. Choose paths that stay distinct
 when case and Unicode normalization differ between filesystems. The startup
 check uses case folding and canonical Unicode decomposition even on
 case-sensitive systems. It does not create probe files. Keep directory

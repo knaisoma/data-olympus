@@ -316,3 +316,49 @@ def test_signed_restart_rejects_case_alias_without_touching_logs(tmp_path, monke
         monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(paths[1]))
         assert all(AuditLog(log_path=str(p), hmac_key=cfg.audit_hmac_key).verify()[0]
                    for p in paths)
+
+
+@pytest.mark.parametrize("kb,agora,state", [
+    ("audit", "audit-agora/audit.log", "audit-agora/agora.db"),
+    ("audit", "other.log", "AUDIT-state/data/nested/agora.db"),
+    ("audit", "other.log", "audit-temp/../safe/agora.db"),
+    ("audit.log", "audit-data.log/nested/activity", "db"),
+    ("activity-logs/kb", "activity", "db"),
+    ("audit", "audit/kb.log", "db"),
+    ("audit", "activity", "activity/data/db"),
+    ("audit", "data.db-wal/activity", "data.db"),
+])
+def test_future_directory_collision_before_start(tmp_path, monkeypatch, kb, agora, state):
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(tmp_path / kb))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / agora))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / state))
+    with pytest.raises(ValueError, match="KB_AGORA") as exc:
+        load_config()
+    assert str(tmp_path) not in str(exc.value)
+    assert not list(tmp_path.iterdir())
+
+
+def test_signed_restart_directory_collision(tmp_path, monkeypatch):
+    from data_olympus.audit_log import AuditLog
+
+    log = tmp_path / "audit"
+    args = dict(log_path=str(log), hmac_key="test-key", max_bytes=1)
+    writer = AuditLog(**args)
+    writer.append({"action": "first"})
+    writer.append({"action": "second"})
+    before = log.read_bytes()
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(log))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "audit-agora/audit.log"))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "audit-agora/agora.db"))
+    with pytest.raises(ValueError, match="KB_AGORA"):
+        load_config()
+    assert not (tmp_path / "audit-agora").exists()
+    assert log.read_bytes() == before and writer.verify()[0]
+    assert AuditLog(**args).verify()[0]
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "agora/audit.log"))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "agora/agora.db"))
+    assert load_config().agora_enabled
+    (tmp_path / "audit-unrelated").mkdir()
+    with pytest.raises(ValueError, match="KB_AUDIT_LOG_PATH"):
+        load_config()
+    assert log.read_bytes() == before
