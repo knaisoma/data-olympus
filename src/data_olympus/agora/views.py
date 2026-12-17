@@ -332,6 +332,10 @@ def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> s
     tally = agora.decisions.tally(t.id)
     rec, result = data.get("recommendation") or {}, data.get("decided") or {}
     body = f'<h2>{e(data["question"])}</h2><p>{e(data.get("context", ""))}</p><div class="options">'
+    if (not data["options"] and t.state in OPEN_STATES and actor.kind == "person"
+            and actor.name == agora.decisions.decider(t)):
+        body += form(csrf, "option_add", "Add first option",
+                     '<label>Option<input name="title" required></label>', thread_id=t.id)
     for option in data["options"]:
         oid = option["id"]
         body += f'<section><h2>{e(option["title"])}</h2><p>{e(option["description"])}</p>'
@@ -579,8 +583,8 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         if not off and not area:
             if writable:
                 body += roster(agora, actor, csrf)
-            body += (f'<h2>Desktop alerts</h2><button id="alerts" data-user="{e(actor.name)}" '
-                     'hidden>Enable alerts</button><p>Optional alerts on this browser while '
+            body += ('<h2>Desktop alerts</h2><button id="alerts" '
+                     'hidden>Enable alerts</button><p>Optional alerts in this tab while '
                      'Agora is open. Message text stays in Agora.</p>')
     elif view == "directory":
         body = directory(agora, actor, scope)
@@ -607,12 +611,14 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
                     + '<button>Show</button></form>')
     heading = (f'<div class="line"><h1>{title}</h1>{controls}</div>'
                if view != "thread" else '<a href="/agora/">← Catch-up board</a>')
-    toolbar = (f'<a id="inbox" data-session="{e(csrf)}" data-user="{e(actor.name)}" '
+    toolbar = (f'<a id="inbox" data-session="{e(csrf)}" '
                'href="/agora/#requests">Needs you</a>'
                f'<span id="status" role="status" data-after="{cursor}">Connecting</span>'
                '<button id="refresh" hidden>New activity · Refresh</button>')
+    marker = "" if off else hashlib.sha256(csrf.encode()).hexdigest()
     assets = (f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
-              f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>')
+              f'<script defer src="/agora/board.js" data-alerts="{marker}" '
+              f'integrity="{sri(JS)}"></script>')
     if view == "preferences":
         toolbar = "<span>Agora is off</span>" if off else ""
     user = f"{display_name} ({actor.name})" if display_name else actor.name

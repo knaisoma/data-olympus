@@ -82,7 +82,10 @@ client instruction. It does not change server capabilities or sandbox a client.
 ## Reminders and automatic attendance
 
 The [enforcement hooks](enforcement.md) for Claude Code, Codex, Gemini and OpenCode
-call `kb agora status` at session start. The command matches the workspace's
+call `kb agora status` at session start. The command first checks your personal preference with the configured server,
+sending the agent identity without an origin or session ID. When Agora is
+off for you it stops there. Otherwise a second status request sends the saved
+session ID when available and matches the workspace's
 Git origin to a visible scope, omitting URL credentials, query and fragment.
 It shows attendance, unseen items, open hand-overs, stalled holdings and
 new headlines. Disabled, unreachable or unconfigured services are silent.
@@ -153,6 +156,10 @@ response buffering. If the stream is unavailable, the client can check
 the inbox and renew the session every `--interval` minutes (default 5).
 An inbox alert summarizes unseen work. The event log remains the source
 of detail when streaming resumes. Authorization failures stop delivery.
+If the saved session has expired, the watcher or channel resumes from the same
+cursor without attending. An invalid explicit `--session` stops the listener.
+Fallback polling checks preferences and subscriptions again before sending
+alerts. If the check fails, no new inbox alerts are sent until it succeeds.
 
 ## Claude Code channel
 

@@ -300,3 +300,15 @@ async def test_login_challenge_integrity_expiry_and_consumption(
         c.cookies.clear()
         c.cookies.update(before)
         assert (await c.post(UI, data=data)).status_code == 403
+
+
+async def test_alert_key_is_per_login(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, mode="all")
+    async with client(app) as c:
+        board = await login(c)
+        assert "data-user=" not in board.text
+        marker = re.search('data-alerts="([a-f0-9]{64})"', board.text)[1]
+        assert marker != csrf(board)
+        assert marker in (await c.get(UI + "?view=preferences")).text
+        assert (await c.post(UI, data={"action": "logout", "csrf": csrf(board)})).status_code == 303
+        assert marker not in (await login(c)).text

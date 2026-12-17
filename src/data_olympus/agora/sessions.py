@@ -140,5 +140,6 @@ class SessionService:
             return []
         return [notice for notice in self.ctx.store.take_notices(session_id)
                 if (thread := self.ctx.store.get_thread(notice.thread_id)) is not None
+                and not (thread.state == "in_progress" and thread.holding_session == session_id)
                 and project_of(thread.scope) == project_of(session.scope)
                 and self.access.can_read_thread(actor, thread)]

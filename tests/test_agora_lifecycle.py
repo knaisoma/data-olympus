@@ -228,3 +228,34 @@ def test_phase_one_writes_emit_one_event_each(world):
         "thread_opened", "message", "vote", "vote_review", "option", "recommendation",
         "thread_state", "thread_state", "decision_timeout", "contact", "subscription",
         "subscription", "membership", "pin", "unpin"]
+
+
+@pytest.mark.parametrize("action", ["release", "done", "return"])
+def test_owner_ends_session_holding_once(world, action):
+    agent = world.ana_claude
+    session = start(world, agent)
+    thread = world.pool_handover()
+    respond = world.lifecycle.respond
+    respond(agent, thread.id, "claim", session=session.id)
+    respond(world.ana, thread.id, "approve_claim")
+    respond(world.ana, thread.id, action, outcome="Stop work")
+    if action == "release":
+        assert respond(world.carol, thread.id, "claim").holder == world.carol.name
+    world.sessions.heartbeat(agent, session.id)
+    [notice] = world.sessions.notices(session.id)
+    assert notice.thread_id == thread.id
+    assert notice.reason == ("released" if action == "release" else "ended")
+    assert not world.sessions.notices(session.id)
+
+
+def test_return_to_original_session_cancels_stale_notice(world):
+    agent = world.ana_claude
+    t = started(world, agent, with_session=True)
+    other = start(world, agent)
+    for dest in [other.id, t.holding_session]:
+        world.lifecycle.respond(world.ana, t.id, "move", to_session=dest)
+    resumed = world.sessions.start(agent, scope=t.scope, tool="codex", host="laptop",
+                                   resume=t.holding_session)
+    assert [h.thread.id for h in resumed.held] == [t.id]
+    assert not resumed.notices
+    assert world.sessions.notices(other.id)[0].reason == "moved"

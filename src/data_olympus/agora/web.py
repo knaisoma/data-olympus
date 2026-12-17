@@ -82,7 +82,7 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
         return action, {"thread_ids": [tid], "expected_version": int(data["version"])}, ROOT
     if action == "answer":
         return "reply", {"thread_id": tid, "body": data["body"], "answer": True}, target
-    fields = {"vote": ("option_id", "rationale"), "reply": ("body",),
+    fields = {"option_add": ("title",), "vote": ("option_id", "rationale"), "reply": ("body",),
               "decide": ("option_id", "rationale", "outcome"), "vote_review": ("agent", "revision")}
     args = {"thread_id": tid, **{k: data[k] for k in fields[action]}}
     if action == "vote_review":

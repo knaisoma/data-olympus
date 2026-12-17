@@ -261,7 +261,7 @@ class AgentSession:
 class SessionNotice:
     session_id: str
     thread_id: str
-    reason: Literal["taken_over", "moved"]
+    reason: Literal["taken_over", "moved", "released", "ended"]
     created_at: float
 
 

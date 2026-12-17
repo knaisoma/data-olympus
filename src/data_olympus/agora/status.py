@@ -27,7 +27,7 @@ def counts(agora: Agora, actor: Participant) -> dict[str, Any]:
     items, truncated = agora.threads.inbox_page(actor, limit=200)
     return {
         "items": sum(item.unseen for item in items),
-        "truncated": truncated or len(items) == 200,
+        "truncated": truncated,
         "stalled": sum(item.reason == "stalled_held" for item in items),
         "new_headlines": agora.highlights.count_since(actor, agora.decisions),
     }

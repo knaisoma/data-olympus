@@ -58,6 +58,12 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Agora now tells the previous session when its owner releases, returns or completes work. Watchers recover from expired saved sessions and recheck subscriptions during outages. Personal opt-out stops the status client before it sends workspace and session details. Inbox counts distinguish a complete page of 200 items from a partial result. The designated person can supply a missing first option after a decision times out (#492).
+
+* Browser alerts now remember consent with a per-login marker in tab session storage. Sign-out, personal opt-out and disabling alerts clear it. Opening Agora removes earlier participant-named local storage settings when accessible. See [retention and disposal](docs/agora.md#audit-access-and-retention) for shared devices (#492).
+
+* Startup rejects overlapping Agora database and audit paths, including links to the same file. [Recovery guidance](docs/operations.md#backing-up-and-restoring-agora) covers preserving the audit signing configuration (#492).
+
 * When authentication is required, Python callers who supply `auth_principals` must pass a list. A single token still works on its own. Errors for duplicate principal names identify the entry number and keep the name private. Startup verifies that the registry used by REST and MCP has a credential before starting the service (#367).
 * Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` when there is no `action_path` or the tool is not a known file-write tool (missing or unrecognized tool names keep the command net). A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
 * The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).

@@ -75,6 +75,10 @@ def origin() -> str:
     return f"{url.scheme}://{host}{url.path}"
 
 
+class ExpiredSession(OSError):
+    """The selected session is no longer available."""
+
+
 class Disabled(PermissionError):
     """The server explicitly disabled Agora for this caller."""
 
@@ -130,6 +134,9 @@ class Client:
             conn.request("POST" if post else "GET", path,
                          json.dumps(params) if post else None, headers)
             with conn.getresponse() as response:
+                if (response.status == 404 and fields.get("session")
+                        and route in ("events", "session_heartbeat")):
+                    raise ExpiredSession("session unavailable")
                 if stream and response.status in (400, 401, 403, 409, 422):
                     raise PermissionError("stream refused")
                 if response.status != 200 and not (
@@ -146,7 +153,14 @@ class Client:
             return result
 
     def status(self, session):
-        result = self.call("status", remote_url=self.remote, session=session)
+        # Check personal opt-out before sending any workspace or session information.
+        result = self._status()
+        if self.remote or session:
+            result = self._status(remote_url=self.remote, session=session)
+        return result
+
+    def _status(self, **fields):
+        result = self.call("status", **fields)
         if result.get("ok") is True and result.get("enabled") is False:
             raise Disabled("disabled")
         if result.get("ok") is not True or result.get("enabled") is not True:
@@ -179,7 +193,8 @@ class Client:
 
 def notice_summary(notices):
     # These are one-shot lease notices. Never include a title or a free-form reason.
-    ids = [n["thread_id"] for n in notices if n.get("reason") in ("moved", "taken_over")
+    ids = [n["thread_id"] for n in notices if n.get("reason") in (
+        "moved", "taken_over", "released", "ended")
            and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", n.get("thread_id", ""))]
     return " Stop work on transferred hand-overs " + ", ".join(ids) + "." if ids else ""
 
@@ -349,39 +364,48 @@ def wanted(event, subscriptions, args):
 def listen(client, args, send):
     policy = getattr(args, "policy", None)
     session = None if policy == "notify" else args.session or client.saved()
-    try:
+    def refresh():
         status = client.status(session)
+        if args.parent and (status.get("automatic") != policy or status.get("scope") != args.scope):
+            raise Disabled("attendance preference changed")
+        return status["cursor"], {s["scope"]: s for s in status["subscriptions"]}
+
+    try:
+        start, subscriptions = refresh()
     except FAILURES:
         return
-    cursor = status["cursor"] if args.after is None else args.after
+    cursor = start if args.after is None else args.after
     # Desktop watchers need untyped subscription changes even with --kinds.
     kinds = args.kinds if args.command == "channel" else None
-    filters = dict(scope=args.scope, session=session, kinds=kinds,
+    filters = dict(scope=args.scope, kinds=kinds,
                    needs_me="true" if args.needs_me else None)
     next_poll = 0
     previous = set()
     delay = 1
     while True:
-        if args.parent and (status.get("automatic") != policy or status.get("scope") != args.scope):
-            return
-        subscriptions = {s["scope"]: s for s in status["subscriptions"]}
         try:
-            with client.request("events", cursor=cursor, **filters) as response:
+            with client.request("events", cursor=cursor, session=session, **filters) as response:
                 for event in frames(response):
                     if event["seq"] <= cursor:
                         continue
                     if event["type"] in ("subscribe", "unsubscribe", "subscription"):
-                        status = client.status(session)
-                        subscriptions = {s["scope"]: s for s in status["subscriptions"]}
+                        _, subscriptions = refresh()
                     elif wanted(event, subscriptions, args):
                         send(message(event))
                     cursor = event["seq"]
+        except ExpiredSession:
+            if args.session:
+                return
+            # Keep the cursor and retry without attendance. Another process
+            # might already have replaced the saved session, so leave it alone.
+            session = None
         except PermissionError:
             return
         except FAILURES:
             if time.monotonic() >= next_poll:
                 next_poll = time.monotonic() + args.interval * 60
-                with contextlib.suppress(*FAILURES):
+                try:
+                    _, subscriptions = refresh()
                     if session:
                         beat = client.call("session_heartbeat", session=session)
                         if notices := notice_summary(beat.get("session_notices", [])):
@@ -397,12 +421,20 @@ def listen(client, args, send):
                             send(message(item))
                         current.add(key)
                     previous = current
+                except ExpiredSession:
+                    if args.session:
+                        return
+                    session = None
+                except PermissionError:
+                    return
+                except FAILURES:
+                    pass
         time.sleep(1)
         # Reconnect only while the same preference still applies. Never send
         # through a stale subscription after losing contact with the server.
-        while args.parent:
+        while True:
             try:
-                status = client.status(session)
+                _, subscriptions = refresh()
                 delay = 1
                 break
             except Disabled:

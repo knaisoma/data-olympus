@@ -144,3 +144,25 @@ def test_participant_diagnostic(monkeypatch, tmp_kb, enabled):
                             capture_output=True, text=True, timeout=30)
     assert result.returncode != 0 and setting in result.stderr
     assert name not in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize("other", ["KB_AUDIT_LOG_PATH", "KB_AGORA_STATE_PATH"])
+@pytest.mark.parametrize("alias", ["relative", "symlink", "hardlink"])
+def test_distinct_audit_paths(tmp_path, monkeypatch, alias, other):
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "private-path"
+    alternate = tmp_path / "alias"
+    if alias == "relative":
+        alternate = log.relative_to(tmp_path)
+    elif alias == "symlink":
+        alternate.symlink_to(log)
+    else:
+        log.touch()
+        alternate.hardlink_to(log)
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    monkeypatch.setenv(other, str(alternate))
+    with pytest.raises(ValueError, match=other) as exc:
+        load_config()
+    assert "private-path" not in str(exc.value)
+    monkeypatch.setenv("KB_AGORA_ENABLED", "off")
+    assert not load_config().agora_enabled

@@ -1149,3 +1149,109 @@ async def test_quiet_escalation(world):  # noqa: F811
     world.threads.mark_seen(world.ana, [t.id])
     assert not any(i.unseen for i in world.threads.inbox(world.ana) if i.thread_id == t.id)
     assert world.store.max_event_seq() == cursor + 1
+
+
+def test_browser_alert_lifetime():
+    import shutil
+    import subprocess
+
+    from data_olympus.agora.views import JS
+
+    if not shutil.which("node"):
+        pytest.skip("requires Node")
+    script = """
+    const assert = require("node:assert/strict");
+    const code = require("node:fs").readFileSync(0, "utf8");
+    const storage = () => Object.create({
+      getItem(k) { return this[k] ?? null; },
+      setItem(k, v) { this[k] = v; },
+      removeItem(k) { delete this[k]; }
+    });
+    const localStorage = storage(), sessionStorage = storage();
+    localStorage["olympus.alerts.alice"] = "yes";
+    localStorage.unrelated = "preserved";
+    function page(marker) {
+      let submit;
+      const button = {dataset: {user: "alice"}};
+      const document = {
+        currentScript: {dataset: {alerts: marker}},
+        querySelector: () => null,
+        getElementById: id => id === "alerts" ? button : null,
+        addEventListener(type, cb) { if (type === "submit") submit = cb; }
+      };
+      const Notification = {permission: "granted", requestPermission: async () => "granted"};
+      require("node:vm").runInNewContext(code, {document, Notification,
+        window: {Notification, isSecureContext: true}, localStorage, sessionStorage});
+      return {button, leave(action, mode) {
+        submit({target: {elements: {namedItem: k => ({value: ({action, mode})[k]})}}});
+      }};
+    }
+    (async () => {
+      const first = page("a");
+      assert.deepEqual(Object.keys(localStorage), ["unrelated"]);
+      await first.button.onclick();
+      assert.deepEqual({...sessionStorage}, {"olympus.alerts": "a"});
+      assert.equal(page("a").button.textContent, "Disable alerts");
+      assert.equal(page("b").button.textContent, "Enable alerts");
+      assert.deepEqual(Object.keys(sessionStorage), []);
+      for (const action of ["logout", "preferences", "disable", "off"]) {
+        const next = page("b");
+        await next.button.onclick();
+        if (action === "disable") await next.button.onclick();
+        else if (action === "off") page("");
+        else next.leave(action, "off");
+        assert.deepEqual(Object.keys(sessionStorage), []);
+      }
+      assert.deepEqual(Object.keys(localStorage), ["unrelated"]);
+    })().catch(err => {console.error(err); process.exitCode = 1;});
+    """
+    subprocess.run(["node", "-e", script], input=JS, check=True, timeout=10)
+
+
+def test_late_optionless_decision(world):  # noqa: F811
+    from data_olympus.agora.threads import DecisionInput, OptionInput
+    from data_olympus.agora.views import decision
+
+    th = world.threads.post(world.ana, scope="project:alpha", kind="decision",
+                            audience="everyone", title="Choose", decision=DecisionInput("Which?"))
+    world.clock.advance(604801)
+    view = world.threads.get(world.ana, th.id)
+    assert view.thread.state == "unresolved_advisory"
+    assert "option_add" in decision(world.agora, world.ana, view, "nonce")
+    assert "option_add" not in decision(world.agora, world.ben, view, "nonce")
+    op, fields, _ = _operation(dict(action="option_add", title="A", thread_id=th.id, agent="ben"))
+    assert op == "option_add" and fields == {"title": "A", "thread_id": th.id}
+    ds = world.decisions
+    with pytest.raises(AgoraError):
+        ds.add_option(world.ben, th.id, OptionInput("B"))
+    oid = ds.add_option(world.ana, th.id, OptionInput("A"))
+    with pytest.raises(AgoraError):
+        ds.add_option(world.ana, th.id, OptionInput("B"))
+    assert ds.decide(world.ana, th.id, oid, "Needed", outcome="Selected A").state == "decided"
+
+
+@pytest.mark.parametrize("more", [True, False])
+def test_exact_inbox_page(world, monkeypatch, more):  # noqa: F811
+    from types import SimpleNamespace
+
+    from data_olympus.agora.status import counts
+
+    items = [SimpleNamespace(unseen=False, reason="activity")] * 200
+    monkeypatch.setattr(world.threads, "inbox_page", lambda _actor, limit: (items[:limit], more))
+    summary = counts(world.agora, world.ana)
+    assert summary["items"] == 0 and summary["truncated"] is more
+
+
+def test_keyed_restore(tmp_path):
+    from data_olympus.audit_log import AuditLog
+
+    live, restored = tmp_path / "live", tmp_path / "restored"
+    key = "test-key-v1"
+    AuditLog(log_path=str(live), hmac_key=key).append({"action": "before"})
+    restored.write_bytes(live.read_bytes())
+    for wrong in ("", "test-key-v2"):
+        assert not AuditLog(log_path=str(restored), hmac_key=wrong).verify()[0]
+    writer = AuditLog(log_path=str(restored), hmac_key=key)
+    assert writer.verify()[0]
+    writer.append({"action": "after"})
+    assert writer.verify()[0]

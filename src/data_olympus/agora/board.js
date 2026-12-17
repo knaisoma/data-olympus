@@ -1,18 +1,44 @@
 // Agora 1.0. Keep draft replies intact when activity arrives.
 const inbox = document.getElementById("inbox");
 const alerts = document.getElementById("alerts");
-const alertKey = "olympus.alerts." + (alerts || inbox)?.dataset.user;
+const alertKey = "olympus.alerts";
+const alertSession = document.currentScript.dataset.alerts;
+
+function forgetAlerts() {
+  try {
+    sessionStorage.removeItem(alertKey);
+  } catch {
+    // Storage can be blocked by browser policy.
+  }
+}
+
+try {
+  // Retire the RC1 preference without carrying consent between sign-ins.
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(alertKey + ".")) localStorage.removeItem(key);
+  }
+} catch {
+  // Private browsing may block local storage.
+}
+
+document.addEventListener("submit", event => {
+  const field = name => event.target.elements.namedItem(name)?.value;
+  if (field("action") === "logout" ||
+      (field("action") === "preferences" && field("mode") === "off")) forgetAlerts();
+});
 
 function alertsEnabled() {
   try {
     return window.Notification && Notification.permission === "granted" &&
-      localStorage.getItem(alertKey) === "yes";
+      alertSession && sessionStorage.getItem(alertKey) === alertSession;
   } catch {
     return false;
   }
 }
 
-if (alerts && window.Notification && window.isSecureContext) {
+if (!alertsEnabled()) forgetAlerts();
+
+if (alertSession && alerts && window.Notification && window.isSecureContext) {
   alerts.hidden = false;
   const showSetting = () => {
     alerts.textContent = alertsEnabled() ? "Disable alerts" : "Enable alerts";
@@ -24,9 +50,9 @@ if (alerts && window.Notification && window.isSecureContext) {
   showSetting();
   alerts.onclick = async () => {
     try {
-      if (alertsEnabled()) localStorage.removeItem(alertKey);
+      if (alertsEnabled()) forgetAlerts();
       else if (await Notification.requestPermission() === "granted") {
-        localStorage.setItem(alertKey, "yes");
+        sessionStorage.setItem(alertKey, alertSession);
       }
       showSetting();
     } catch {
@@ -55,6 +81,7 @@ async function updateInbox() {
     const response = await fetch("/agora/notifications?scope=" + encodeURIComponent(scope),
                                  {cache: "no-store", redirect: "error"});
     if (response.status === 403) {
+      forgetAlerts();
       statusLabel.textContent = "Sign in again";
       return;
     }
@@ -62,6 +89,7 @@ async function updateInbox() {
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     const panel = page.getElementById("requests");
     if (!panel || panel.dataset.session !== inbox.dataset.session) {
+      forgetAlerts();
       statusLabel.textContent = "Session changed";
       return;
     }

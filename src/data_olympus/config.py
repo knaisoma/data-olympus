@@ -264,6 +264,26 @@ class Config:
             object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
+        if self.agora_enabled:
+            destinations = {
+                "KB_AUDIT_LOG_PATH": self.audit_log_path,
+                "KB_AGORA_AUDIT_LOG_PATH": self.agora_audit_log_path,
+                "KB_AGORA_STATE_PATH": self.agora_state_path,
+            }
+            seen: dict[Path | tuple[int, int], str] = {}
+            for name, value in destinations.items():
+                if not value:
+                    continue
+                path = Path(value).resolve()
+                key: Path | tuple[int, int] = path
+                try:
+                    info = path.stat()
+                    key = (info.st_dev, info.st_ino)
+                except FileNotFoundError:
+                    pass
+                if key in seen:
+                    raise ValueError(f"{name} and {seen[key]} must use separate files")
+                seen[key] = name
 
 
 # Agora participant names (principal names, self-declared agent identities and
