@@ -223,7 +223,7 @@ tiers below are honest about what each surface can and cannot block.
 | OpenCode | hard (with caveat) | `tool.execute.before` plugin throws to abort governed `edit`/`write`/`patch`/`multiedit`/`bash`. See caveats below. |
 | Copilot CLI | soft | Managed instructions block (advisory) plus MCP; compliance is observed via the audit log, not blocked. |
 | Copilot IDE | soft | Managed instructions block in `.github/copilot-instructions.md` (advisory + audit, not blocking). Repo-scoped. |
-| Antigravity | deferred (unsupported) | No documented local hook/instructions/MCP surface. See below. |
+| Antigravity | hard (with caveat) | PreToolUse hook blocks governed `write_file`/`edit_file`/`run_command` (JSON-stdout deny, exit 0). User/workspace hooks fail open on execution errors. See below. |
 
 ### Install commands
 
@@ -233,6 +233,7 @@ kb enforce install --agent gemini       # hard, ~/.gemini/settings.json
 kb enforce install --agent opencode     # hard, ~/.config/opencode/plugin/
 kb enforce install --agent copilot-cli  # soft, ~/.copilot/copilot-instructions.md
 kb enforce install --agent copilot-ide  # soft, .github/copilot-instructions.md (current repo)
+kb enforce install --agent antigravity  # hard, ~/.gemini/config/hooks.json (merges)
 
 kb enforce install --all                # install every supported provider at once
 kb enforce status                       # fans out across all agents, one line each
@@ -240,12 +241,12 @@ kb enforce status                       # fans out across all agents, one line e
 
 `kb enforce status` with no `--agent` reports the install state, tier, and
 version for every registered provider. `kb enforce install --all` installs
-every supported provider into its default target and skips the unsupported
-ones (Antigravity), printing a per-agent tier summary. The command returns a
-nonzero exit code if a supported provider fails. Other providers may already
-be installed. If OpenCode is unavailable or its version cannot be detected,
-set `KB_OPENCODE_MAJOR=1` or `2` to match your target installation and retry.
-Use `--agent` to install a single provider instead.
+every supported provider into its default target and skips any provider that
+is later registered as unsupported again, printing a per-agent tier summary.
+The command returns a nonzero exit code if a supported provider fails. Other
+providers may already be installed. If OpenCode is unavailable or its version
+cannot be detected, set `KB_OPENCODE_MAJOR=1` or `2` to match your target
+installation and retry. Use `--agent` to install a single provider instead.
 
 ### Codex trust note
 
@@ -288,12 +289,30 @@ CWD-dependent side effect, unlike the home-rooted providers (Claude, Codex,
 Gemini, OpenCode, Copilot CLI) whose targets live under `~`. Run `--all` from
 the repo whose Copilot IDE instructions you intend to manage.
 
-### Antigravity (deferred)
+### Antigravity (hard, with a fail-open caveat)
 
-Antigravity is unsupported. It exposes no documented local hook, instructions,
-or MCP surface, so there is nothing for the installer to wire. `kb enforce`
-reports it as unsupported and `--all` skips it. Revisit when Google publishes
-an extensibility API.
+Antigravity documents local hooks (`SessionStart`, `PreToolUse`, `PostToolUse`,
+`PreInvocation`, `PostInvocation`, `Stop`) configured in `.agents/hooks.json`
+per workspace or `~/.gemini/config/hooks.json` globally. The installer writes
+one managed entry into the global file. `PreToolUse` gates `write_file`,
+`edit_file`, and `run_command` (anchored matcher, like the other providers),
+and `PreInvocation` runs the prompt-hook consult that injects the governing
+rules as a system message. Two behaviours differ from the other hard tiers:
+
+- Deny is a JSON decision, not an exit code: a blocking hook must exit 0 and
+  print `{"decision": "deny", "reason": "..."}` on stdout. A non-zero exit, a
+  timeout, or invalid JSON is logged and IGNORED, so the deny rides the JSON
+  path and every managed handler carries an explicit `timeout`.
+- User/workspace hooks fail OPEN on execution errors. A crashing or
+  worktree-dangling dispatcher does not block the tool call, so the install
+  health checks in `kb enforce doctor` (managed entry present and current,
+  dispatcher executable, not worktree-bound) are the operator's only signal
+  that enforcement is live. Organization-required hooks configured by
+  enterprise administrators are fail-closed; a local install is not.
+
+The hooks.json namespace is shared with the operator's own and other products'
+hooks (the file maps hook NAMES to their events, not events to blocks).
+Install merges exactly one tagged entry and uninstall removes only it.
 
 ## Leaving a capped instruction file
 
@@ -324,6 +343,7 @@ To migrate:
 | Gemini | `BeforeAgent` prompt hook injects the governing rules | `BeforeTool` hook denies a governed edit until an explicit consult covers it (hard) |
 | OpenCode | No prompt hook; the agent relies on the pointer and its own `kb_consult` calls | `tool.execute.before` plugin aborts a governed edit until an explicit consult covers it (hard, with caveats) |
 | Copilot CLI, Copilot IDE | No prompt hook; a managed instructions block asks the agent to consult | Advisory only (soft): nothing blocks an edit, and compliance is observed through the audit log |
+| Antigravity | `PreInvocation` prompt hook injects the governing rules (only when a consult returns rules, so injected history does not repeat) | `PreToolUse` hook denies a governed edit until an explicit consult covers it (hard, but user/workspace hooks fail open on execution errors) |
 
 For the soft tier, the pointer in the instructions block is the delivery
 mechanism, so keep it clear and short there. Copilot teams get the corpus and
@@ -344,13 +364,16 @@ the consult habit in the instruction file as the backstop for this case.
 ### Why it exists
 
 Some agents cannot be hard-gated locally. Closed IDE apps such as
-Copilot-in-VS-Code and Antigravity expose no local hook, instructions, or MCP
+Copilot-in-VS-Code expose no local hook, instructions, or MCP
 surface that the installer can wire, so a PreToolUse-style deny is impossible
 for them. What every agent does share is git: every governed change eventually
 becomes a commit. Git is therefore the common chokepoint. The detection floor
 uses it not to block (the gating tiers above already do that where they can)
 but to detect governed changes that have no consultation on record and report
 them, so an un-hookable agent's work is at least observable after the fact.
+It is also the backstop for gated agents whose hooks fail open (Antigravity
+user/workspace hooks): a crashed dispatcher leaves no block, but the commit
+still lands in git.
 
 ### `kb enforce report` (alias `data-olympus report`)
 
