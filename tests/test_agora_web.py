@@ -300,3 +300,33 @@ async def test_login_challenge_integrity_expiry_and_consumption(
         c.cookies.clear()
         c.cookies.update(before)
         assert (await c.post(UI, data=data)).status_code == 403
+
+
+async def test_alert_key_is_per_login(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, mode="all")
+    async with client(app) as c:
+        board = await login(c)
+        assert "data-user=" not in board.text
+        marker = re.search('data-alerts="([a-f0-9]{64})"', board.text)[1]
+        assert marker != csrf(board)
+        assert marker in (await c.get(UI + "?view=preferences")).text
+        assert (await c.post(UI, data={"action": "logout", "csrf": csrf(board)})).status_code == 303
+        assert marker not in (await login(c)).text
+
+
+async def test_multiple_tabs_cannot_restore_revoked_alerts(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, mode="all")
+    async with client(app) as c, client(app) as other, client(app) as ben:
+        page = await login(c)
+        markers = []
+        for board in (page, await login(other), await login(ben, "t-ben")):
+            markers.append(re.search('data-alerts="([a-f0-9]{64})"', board.text)[1])
+        for mode in ("off", "manual"):
+            response = await c.post(UI, data=dict(action="preferences", mode=mode, csrf=csrf(page)))
+            assert response.status_code == 303
+        for session, old in zip((c, other), markers[:2], strict=True):
+            current = (await session.get(UI)).text
+            marker = re.search('data-alerts="([a-f0-9]{64})"', current)[1]
+            assert marker != old
+            assert marker in (await session.get(UI + "notifications")).text
+        assert markers[2] in (await ben.get(UI)).text

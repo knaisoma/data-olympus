@@ -45,6 +45,7 @@ def test_status_with_settings_is_single_agent(tmp_path):
 def test_install_all_skips_unsupported(tmp_path):
     import os
     env = {**os.environ, "KB_ENFORCE_HOME": str(tmp_path)}
+    env["KB_OPENCODE_MAJOR"] = "2"
     # cwd=tmp_path is load-bearing: copilot-ide's default target is the
     # repo-relative `.github/copilot-instructions.md`, which KB_ENFORCE_HOME
     # does NOT re-root. Without cwd the install --all would write into the real
@@ -59,6 +60,8 @@ def test_install_all_skips_unsupported(tmp_path):
 
     r = _run("install", "--all", env=env, cwd=str(tmp_path))
     assert r.returncode == 0
+    plugin = tmp_path / ".config/opencode/plugin/data-olympus-gate.ts"
+    assert "(opencode 2)" in plugin.read_text()
     assert "antigravity" in r.stdout  # mentioned as skipped/unsupported
     # claude settings written under the re-rooted home
     assert (tmp_path / ".claude" / "settings.json").exists()
@@ -67,3 +70,16 @@ def test_install_all_skips_unsupported(tmp_path):
 
     after = repo_copilot.read_bytes() if repo_copilot.exists() else None
     assert after == before, "install --all must not write into the real repository"
+
+
+def test_install_all_requires_known_opencode_version(tmp_path):
+    env = {"HOME": str(tmp_path), "KB_ENFORCE_HOME": str(tmp_path), "PATH": str(tmp_path)}
+    result = _run("install", "--all", env=env, cwd=str(tmp_path))
+    assert result.returncode != 0
+    assert "KB_OPENCODE_MAJOR" in result.stderr
+    plugin = tmp_path / ".config/opencode/plugin/data-olympus-gate.ts"
+    assert not plugin.exists()
+    env["KB_OPENCODE_MAJOR"] = "1"
+    retry = _run("install", "--all", env=env, cwd=str(tmp_path))
+    assert retry.returncode == 0, retry.stderr
+    assert "(opencode 1)" in plugin.read_text()

@@ -182,7 +182,7 @@ def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
 
 
 def notifications(agora: Agora, actor: Participant, csrf: str, scope: str = "",
-                  items: list[InboxItem] | None = None) -> str:
+                  items: list[InboxItem] | None = None, *, activity_id: str) -> str:
     if items is None:
         items = agora.threads.inbox(actor)
     # Invitations have their own window. Pending invitees cannot use the
@@ -207,12 +207,13 @@ def notifications(agora: Agora, actor: Participant, csrf: str, scope: str = "",
         if content:
             marker = hashlib.sha256(repr((key, reasons)).encode()).hexdigest()[:24]
             rows += f'<div data-request="{marker}">{content}</div>'
-    return (f'<div id="requests" data-scope="{e(scope)}" data-session="{e(csrf)}">'
+    return (f'<div id="requests" data-scope="{e(scope)}" data-session="{e(activity_id)}">'
             f'<h2>Needs you <b>{len(grouped)}</b></h2>'
             + extra + panel(rows, "No requests waiting.") + '</div>')
 
 
-def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope: str) -> str:
+def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope: str,
+          *, activity_id: str) -> str:
     group: Literal["scope", "topic", "action"] = "topic"
     if q.get("group") == "action":
         group = "action"
@@ -223,7 +224,7 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
         actor, threads=agora.threads, decisions=agora.decisions, scope=scope or None,
         topics=[topic] if topic else [], actions=[action] if action else [], group_by=group)
     needs = [i for i in feed.needs_you if not scope or i.scope == scope]
-    content = notifications(agora, actor, csrf, scope, needs)
+    content = notifications(agora, actor, csrf, scope, needs, activity_id=activity_id)
     if feed.needs_you_truncated:
         content += "<p>Limited inbox. Page through agora_inbox with offset for more requests.</p>"
     filters = (hidden(view="board", scope=scope) + "Group by "
@@ -332,6 +333,10 @@ def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> s
     tally = agora.decisions.tally(t.id)
     rec, result = data.get("recommendation") or {}, data.get("decided") or {}
     body = f'<h2>{e(data["question"])}</h2><p>{e(data.get("context", ""))}</p><div class="options">'
+    if (not data["options"] and t.state in OPEN_STATES and actor.kind == "person"
+            and actor.name == agora.decisions.decider(t)):
+        body += form(csrf, "option_add", "Add first option",
+                     '<label>Option<input name="title" required></label>', thread_id=t.id)
     for option in data["options"]:
         oid = option["id"]
         body += f'<section><h2>{e(option["title"])}</h2><p>{e(option["description"])}</p>'
@@ -546,7 +551,8 @@ def roster(agora: Agora, actor: Participant, csrf: str) -> str:
 
 
 def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
-           auth: bool, idx: Index | None, shell: Shell, display_name: str = "") -> str:
+           auth: bool, idx: Index | None, shell: Shell, display_name: str = "", *,
+           activity_id: str) -> str:
     agora.access.require_active(actor)
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
@@ -562,7 +568,8 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     scope = area or ("universal" if not scopes or "universal" in scopes else scopes[0])
     title = NAV.get(view, "Thread")
     if view == "board":
-        body = ("" if prefs else welcome(csrf)) + board(agora, actor, csrf, q, area)
+        body = ("" if prefs else welcome(csrf)) + board(
+            agora, actor, csrf, q, area, activity_id=activity_id)
     elif view == "preferences":
         projects = sorted(s for s in scopes if s.startswith("project:"))
         if area and area not in projects:
@@ -579,8 +586,8 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         if not off and not area:
             if writable:
                 body += roster(agora, actor, csrf)
-            body += (f'<h2>Desktop alerts</h2><button id="alerts" data-user="{e(actor.name)}" '
-                     'hidden>Enable alerts</button><p>Optional alerts on this browser while '
+            body += ('<h2>Desktop alerts</h2><button id="alerts" '
+                     'hidden>Enable alerts</button><p>Optional alerts in this tab while '
                      'Agora is open. Message text stays in Agora.</p>')
     elif view == "directory":
         body = directory(agora, actor, scope)
@@ -607,12 +614,14 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
                     + '<button>Show</button></form>')
     heading = (f'<div class="line"><h1>{title}</h1>{controls}</div>'
                if view != "thread" else '<a href="/agora/">← Catch-up board</a>')
-    toolbar = (f'<a id="inbox" data-session="{e(csrf)}" data-user="{e(actor.name)}" '
+    toolbar = (f'<a id="inbox" data-session="{e(activity_id)}" '
                'href="/agora/#requests">Needs you</a>'
                f'<span id="status" role="status" data-after="{cursor}">Connecting</span>'
                '<button id="refresh" hidden>New activity · Refresh</button>')
+    marker = "" if off else e(activity_id)
     assets = (f'<link rel="stylesheet" href="/agora/board.css" integrity="{sri(CSS)}">'
-              f'<script defer src="/agora/board.js" integrity="{sri(JS)}"></script>')
+              f'<script defer src="/agora/board.js" data-alerts="{marker}" '
+              f'integrity="{sri(JS)}"></script>')
     if view == "preferences":
         toolbar = "<span>Agora is off</span>" if off else ""
     user = f"{display_name} ({actor.name})" if display_name else actor.name

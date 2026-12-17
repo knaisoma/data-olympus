@@ -241,7 +241,11 @@ kb enforce status                       # fans out across all agents, one line e
 `kb enforce status` with no `--agent` reports the install state, tier, and
 version for every registered provider. `kb enforce install --all` installs
 every supported provider into its default target and skips the unsupported
-ones (Antigravity), printing a per-agent tier summary.
+ones (Antigravity), printing a per-agent tier summary. The command returns a
+nonzero exit code if a supported provider fails. Other providers may already
+be installed. If OpenCode is unavailable or its version cannot be detected,
+set `KB_OPENCODE_MAJOR=1` or `2` to match your target installation and retry.
+Use `--agent` to install a single provider instead.
 
 ### Codex trust note
 

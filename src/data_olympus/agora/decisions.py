@@ -210,10 +210,14 @@ class DecisionService:
     @audited
     def add_option(self, actor: Participant, thread_id: str, option: OptionInput) -> str:
         thread = self._load(actor, thread_id)
-        if thread.state != "open":
+        options = list(thread.payload.get("options") or [])
+        # A late decision still needs an option. Keep voting closed and allow
+        # only the designated person to supply the missing first choice.
+        late_first = (thread.state == "unresolved_advisory" and not options
+                      and actor.kind == "person" and actor.name == self.decider(thread))
+        if thread.state != "open" and not late_first:
             raise AgoraError("conflict", f"the decision is {thread.state}")
         self.access.require_direct_write(actor, thread)
-        options = list(thread.payload.get("options") or [])
         if len(options) >= MAX_OPTIONS:
             raise AgoraError("invalid", f"at most {MAX_OPTIONS} options")
         new = self._option(actor, option)

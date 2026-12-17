@@ -100,7 +100,24 @@ pod's PVCs and are **not** covered by the git remote. Back these up separately.
 
 Stop all writers before taking a storage snapshot. Capture the entire Agora
 directory including any SQLite sidecars, and the matching audit file if
-stored elsewhere. Record the version and paths. Keep the snapshot private
+stored elsewhere. Use separate files for the KB audit log, Agora audit log
+and Agora database. Reserve each log's rotated segments and the database's
+`-wal`, `-shm` and `-journal` paths. Avoid intersecting rotation patterns. For example, `audit` and `audit.log` in
+the same directory would both match `audit-20261217T121212000000.log`.
+Keep directories outside the rotation patterns too. For a log named `audit`,
+a sibling directory named `audit-agora` would match its segment search.
+Use a sibling named `agora` instead. Keep unrelated entries out of reserved
+names. Choose paths that stay distinct
+when case and Unicode normalization differ between filesystems. The startup
+check uses case folding and canonical Unicode decomposition even on
+case-sensitive systems. It does not create probe files. Keep directory
+ownership and links stable while the server is running.
+Python callers supplying a loaded configuration must use its KB audit path.
+Read-only replicas and servers with Agora disabled skip Agora storage checks.
+Record the version, paths and whether the audit chain
+uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in
+your secret manager for the full backup lifetime. Restore that exact version
+before checking a signed chain. For an unkeyed chain leave the key unset. Keep the snapshot private
 under the [retention policy](agora.md#audit-access-and-retention). Test a
 restore on a separate instance. For recovery, stop writers, preserve the
 current state separately and restore both files and their sidecars from

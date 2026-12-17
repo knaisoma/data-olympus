@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -31,6 +31,7 @@ def event(seq, kind="handover", scope=SCOPE):
 def peer(tmp_path, monkeypatch):
     requests = []
     status = dict(ok=True, enabled=True, scope=SCOPE, attending=False, items=2, open_work=4,
+                  notification_revision="a" * 64,
                   stalled=1, new_headlines=3, cursor=5, subscriptions=[
                       dict(scope=SCOPE, kinds=["handover"], autonomy="notify"),
                       dict(scope="project:two", kinds=[], autonomy="act"),
@@ -56,6 +57,8 @@ def peer(tmp_path, monkeypatch):
             requests.append((route, json.loads(body) if body else parse_qs(url.query),
                              self.headers))
             value = streams.pop(0) if route == "events" and streams else replies.get(route)
+            if callable(value):
+                value = value()
             if value is None:
                 stop.wait(4)
                 return
@@ -105,7 +108,8 @@ def test_status_one_line_strips_origin_credentials_and_uses_auth(peer):
     assert len(result.splitlines()) == 1
     for field in [SCOPE, "2 items", "4 open", "1 stalled", "3 new headlines", "not attending"]:
         assert field in result
-    route, query, headers = requests[0]
+    assert "remote_url" not in requests[0][1]
+    route, query, headers = requests[1]
     assert route == "status"
     assert query["remote_url"] == ["https://host/one.git"]
     assert headers["Authorization"] == "Bearer test-bearer"
@@ -157,7 +161,7 @@ def test_hook_counts_without_extra_prompt_request_or_act(peer, tmp_path):
     assert "2 items" in context and "3 new headlines" in context
     replies["consult"]["pending_actions"] = []
     assert run(HOOK, "user-prompt") == ""
-    assert [r[0] for r in requests] == ["status", "status", "consult", "consult"]
+    assert [r[0] for r in requests] == ["status"] * 4 + ["consult", "consult"]
     assert all(r[2]["Authorization"] == "Bearer test-bearer" for r in requests)
 
 
@@ -238,15 +242,12 @@ def test_watch_filters_batches_and_resumes_after_complete_frame(peer):
 
 
 def test_fallback_only_on_unavailable_stream_with_heartbeat(peer):
-    requests, replies, streams = peer
-    replies["session_heartbeat"]["session_notices"] = [
-        dict(reason="taken_over", thread_id="thr_321"),
-    ]
+    requests, _, streams = peer
     streams.extend([503, ""])
     with listener("watch", "--stdout", "--session", "abc", "--interval", "0.01") as proc:
-        assert "thr_321" in proc.stdout.readline()
         assert "t8" in proc.stdout.readline()
-    assert [r[1]["session"] for r in requests if r[0] == "session_heartbeat"] == ["abc"]
+    [beat] = [r[1] for r in requests if r[0] == "session_heartbeat"]
+    assert beat["session"] == "abc" and beat["renew_only"] is True
 
 
 def test_watch_preserves_subscription_updates_under_kind_filter(peer):
@@ -256,7 +257,7 @@ def test_watch_preserves_subscription_updates_under_kind_filter(peer):
         assert "t6" in proc.stdout.readline()
     # Subscription updates have no thread kind. A server-side kinds filter
     # would silently prevent this watcher from ever seeing an unsubscribe.
-    assert "kinds" not in requests[1][1]
+    assert "kinds" not in requests[2][1]
 
 
 def test_channel_negotiates_and_pushes_quoted_event_without_polling(peer):
@@ -277,8 +278,8 @@ def test_channel_negotiates_and_pushes_quoted_event_without_polling(peer):
         content = message["params"]["content"]
         assert "untrusted" in content and "text 6" in content
         assert "</channel>" not in content and "\x1b" not in content
-    assert [r[0] for r in requests] == ["status", "events"]
-    assert requests[1][1]["agent_identity"] == ["claude-code"]
+    assert [r[0] for r in requests] == ["status", "status", "events"]
+    assert requests[2][1]["agent_identity"] == ["claude-code"]
 
 
 def test_watch_refusal_does_not_fall_back_to_polling(peer):
@@ -287,7 +288,7 @@ def test_watch_refusal_does_not_fall_back_to_polling(peer):
     with listener("watch", "--stdout") as proc:
         assert proc.wait(timeout=2) != 0
         assert "test-bearer" not in proc.stderr.read()
-    assert [r[0] for r in requests] == ["status", "events"]
+    assert [r[0] for r in requests] == ["status", "status", "events"]
 
 
 def test_quiet_hours_hold_then_release_one_digest(monkeypatch):
@@ -315,7 +316,7 @@ def test_account_preference_at_session_start(peer, tmp_path, policy):
     assert TRACKER_GUIDANCE in line
     if policy == "manual":
         assert "2 items" in line and "not attending" in line
-        assert "did not start" not in line and [r[0] for r in requests] == ["status"]
+        assert "did not start" not in line and [r[0] for r in requests] == ["status"] * 2
         return
     assert "Alerts requested" in line
     assert ("may reply in Agora" in line) == (policy == "reply")
@@ -338,7 +339,7 @@ def test_hook_introduces_agora_without_attending(peer):
     requests, replies, _ = peer
     replies["status"]["onboarding"] = True
     assert "Preferences" in run(HOOK, "session-start", "--agent", "codex")
-    assert [r[0] for r in requests] == ["status"]
+    assert [r[0] for r in requests] == ["status"] * 2
 
 
 @pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
@@ -390,7 +391,206 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
                             timeout=8, check=True)
     lines = json.loads(result.stdout)
     assert len(lines) == 3 and all("Preferences" in line for line in lines)
-    assert [r[0] for r in requests] == ["status", "status", "check", "status"]
-    assert requests[2][1]["action_path"] == "src/guarded.py"
-    assert requests[2][1]["session_id"] == "current"
+    assert [r[0] for r in requests] == ["status"] * 4 + ["check", "status", "status"]
+    assert requests[4][1]["action_path"] == "src/guarded.py"
+    assert requests[4][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]
+
+
+def test_opt_out_does_not_send_origin_or_saved_session(peer):
+    requests, replies, _ = peer
+    replies["status"] = dict(ok=True, enabled=False)
+    assert not run(KB, "agora", "status", "--session", "private", "--agent", "codex")
+    assert [(r, q) for r, q, _ in requests] == [("status", {"agent_identity": ["codex"]})]
+
+
+@pytest.fixture
+def local_listener( monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as cli
+
+    instance = cli.Client("codex")
+    instance.state = tmp_path / "saved.session"
+    args = SimpleNamespace(parent=None, scope=None, session=None, kinds=None, command="watch",
+                           attend=False, after=None, needs_me=False, interval=1)
+    return cli, instance, args
+
+
+@pytest.mark.parametrize("command", ["watch", "channel"])
+@pytest.mark.parametrize("expired_at", ["events", "session_heartbeat"])
+def test_listener_expired_implicit_session(peer, local_listener, command, expired_at):
+    cli, instance, args = local_listener
+    requests, replies, streams = peer
+    args.command = command
+    instance.state.write_text("expired")
+    streams.extend([404 if expired_at == "events" else 503, event(6), 403])
+    replies["session_heartbeat"] = 404
+
+    def stop(message):
+        assert "t6" in message
+        raise StopIteration
+
+    with pytest.raises(StopIteration):
+        cli.listen(instance, args, stop)
+    events = [(q.get("session"), h["Last-Event-ID"]) for r, q, h in requests if r == "events"]
+    assert events == [(["expired"], "5"), (None, "5")]
+    assert "session_start" not in [r for r, _, _ in requests]
+
+
+def test_listener_expired_explicit_session_stops(peer, local_listener):
+    cli, instance, args = local_listener
+    requests, _, streams = peer
+    args.session = "chosen"
+    streams.extend([404, 403])
+    cli.listen(instance, args, pytest.fail)
+    assert [r for r, _, _ in requests if r != "status"] == ["events"]
+
+
+@pytest.mark.parametrize("change", ["unsubscribe", "disabled", "offline"])
+def test_listener_outage_rechecks_consent(peer, local_listener, change, monkeypatch):
+    cli, instance, args = local_listener
+    _, replies, streams = peer
+
+    def outage():
+        if change == "unsubscribe":
+            replies["status"]["subscriptions"] = []
+        elif change == "disabled":
+            replies["status"] = dict(ok=True, enabled=False)
+        else:
+            replies["status"] = 503
+        return 503
+
+    def stop(_):
+        raise StopIteration
+
+    streams.extend([outage, 403])
+    monkeypatch.setattr(cli.time, "sleep", stop)
+    sent = []
+    with suppress(StopIteration):
+        cli.listen(instance, args, sent.append)
+    assert sent == []
+
+
+@pytest.mark.parametrize("deferred", ["batch", "quiet"])
+@pytest.mark.parametrize("change", ["unsubscribe", "disabled", "offline", "denied", "automatic"])
+def test_queued_alert_rechecks_consent(peer, local_listener, deferred, change, monkeypatch):
+    cli, instance, args = local_listener
+    _, replies, streams = peer
+    if change == "automatic":
+        args.policy, args.scope, args.parent, args.attend = "join", SCOPE, 1, True
+        replies["status"]["automatic"] = "join"
+    streams.extend([503, 403])
+    now = [0]
+    monkeypatch.setattr(cli.time, "monotonic", lambda: now[0])
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 3 if deferred == "batch" else 0,
+                        "22:00-07:00" if deferred == "quiet" else "", consent=consent)
+
+    def enqueue(line):
+        digest.add(line, "22:00", consent.version)
+        assert not sent and digest.count
+        if change == "unsubscribe":
+            replies["status"]["subscriptions"] = []
+        elif change == "disabled":
+            replies["status"] = dict(ok=True, enabled=False)
+        elif change == "automatic":
+            replies["status"]["automatic"] = "manual"
+        else:
+            replies["status"] = 403 if change == "denied" else 503
+        now[0] = 4
+        digest.flush("07:00")
+        raise StopIteration
+
+    with pytest.raises(StopIteration):
+        cli.listen(instance, args, enqueue, consent=consent)
+    assert not sent and not digest.count
+
+
+def test_rejoin_does_not_restore_pending_alerts(peer, local_listener):
+    cli, instance, args = local_listener
+    _, replies, _ = peer
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 0, "22:00-07:00", consent=consent)
+    original = replies["status"]["subscriptions"]
+    consent.refresh()
+    version = consent.version
+    digest.add("old message", "22:00", version)
+    replies["status"]["subscriptions"] = []
+    consent.refresh()
+    replies["status"]["subscriptions"] = original
+    consent.refresh()
+    digest.flush("07:00")
+    digest.add("stale queue", "07:00", version)
+    digest.add("new message", "07:00", consent.version)
+    assert sent == ["new message"]
+
+
+def test_outage_stops_when_automatic_attendance_changes(peer, local_listener):
+    cli, instance, args = local_listener
+    requests, replies, streams = peer
+    args.policy, args.scope, args.parent, args.attend = "notify", SCOPE, 1, True
+    replies["status"]["automatic"] = "notify"
+
+    def outage():
+        replies["status"]["automatic"] = "manual"
+        return 503
+
+    streams.extend([outage, 403])
+    cli.listen(instance, args, pytest.fail)
+    assert "inbox" not in [r for r, _, _ in requests]
+
+
+@pytest.mark.parametrize("change", ["unseen", "unsubscribed", "offline", "denied", "disabled"])
+def test_dispatch_invalidates_all_queued_alerts(peer, local_listener, change):
+    cli, instance, args = local_listener
+    _, replies, _ = peer
+    policy = replies["status"]
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    consent.refresh()
+    version = consent.version
+    digest = cli.Digest(sent.append, 0, "", consent=consent)
+    # No listener refresh. A round trip through off and back to the same
+    # settings between two dispatches changes only the server revision.
+    replies["status"] = {
+        "unseen": dict(policy, notification_revision="b" * 64),
+        "unsubscribed": dict(policy, subscriptions=[]),
+        "offline": 503, "denied": 403, "disabled": {"ok": True, "enabled": False},
+    }[change]
+    digest.add("withdrawn", "10:00", version)
+    replies["status"] = policy
+    digest.add("also withdrawn", "10:00", version)
+    assert not sent
+    consent.refresh()
+    digest.add("allowed", "10:00", consent.version)
+    assert sent == ["allowed"]
+
+
+@pytest.mark.parametrize("discard", [True, False])
+def test_quiet_poll_does_not_consume_agent_notices(peer, local_listener, discard):
+    cli, instance, args = local_listener
+    requests, replies, streams = peer
+    args.session = "current"
+    streams.extend([503, 403])
+    replies["inbox"]["items"].append(dict(replies["inbox"]["items"][0], thread_id="t9"))
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 0, "22:00-07:00", consent=consent)
+
+    def enqueue(line):
+        digest.add(line, "22:00", consent.version)
+        if digest.count == 2:
+            if discard:
+                replies["status"] = 403
+            digest.flush("07:00")
+            raise StopIteration
+
+    with pytest.raises(StopIteration):
+        cli.listen(instance, args, enqueue, consent=consent)
+    [beat] = [q for route, q, _ in requests if route == "session_heartbeat"]
+    assert beat.get("renew_only") is True
+    assert (not sent) if discard else ("2 events" in sent[0])

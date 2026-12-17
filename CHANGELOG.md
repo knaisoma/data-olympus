@@ -58,6 +58,16 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* `kb enforce install --all` now reports failure when the OpenCode plugin cannot be installed because its version is unknown. Set `KB_OPENCODE_MAJOR=1` or `2` when installing for a system without the executable (#492).
+
+* Agora now tells the previous session when its owner releases, returns or completes work. Watchers recover from expired saved sessions and recheck subscriptions during outages and before delivering queued alerts. Personal opt-out stops the status client before it sends workspace and session details. Inbox counts distinguish a complete page of 200 items from a partial result. The designated person can supply a missing first option after a decision times out (#492).
+
+* Background watchers renew attendance without consuming the agent's stop notices. Delivered notices retain the session ID, thread ID, reason, time and delivery flag in private state. Restored holdings discard obsolete pending notices, including those left by earlier previews when the service restarts. A new per-participant revision lets watchers detect a withdrawal followed by re-enrollment between checks. Install matching client scripts and server together. See [retention and disposal](docs/agora.md#audit-access-and-retention) (#492).
+
+* Browser alerts now remember consent with a per-login marker in tab session storage. Sign-out, personal opt-out and disabling alerts clear it. Opening Agora removes earlier participant-named local storage settings when accessible. See [retention and disposal](docs/agora.md#audit-access-and-retention) for shared devices (#492).
+
+* Writable servers with Agora enabled reject overlapping Agora database and audit paths, including links to the same file, database sidecars and overlapping audit rotation patterns, including planned storage directories that would match a log segment. Choose paths that remain distinct after case folding and Unicode normalization, including on case-sensitive servers. [Recovery guidance](docs/operations.md#backing-up-and-restoring-agora) covers preserving the audit signing configuration (#492).
+
 * When authentication is required, Python callers who supply `auth_principals` must pass a list. A single token still works on its own. Errors for duplicate principal names identify the entry number and keep the name private. Startup verifies that the registry used by REST and MCP has a credential before starting the service (#367).
 * Gate: command patterns (`pip install`, `npm install` and the rest) now match `action_diff` when there is no `action_path` or the tool is not a known file-write tool (missing or unrecognized tool names keep the command net). A `Write` or `Edit` to an ungoverned file that quotes an install command is no longer classified governed. Bash commands and OpenCode `patch` still are, and so are writes to governed paths (#453).
 * The audit API (`GET /api/v1/audit` and `kb_audit`) now returns the authenticated `principal` of each event that has one. Events written before the log recorded it return `principal: null`, and the hash chain is unchanged (#535).

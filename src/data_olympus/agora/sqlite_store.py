@@ -10,6 +10,7 @@ folder and touches nothing else.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sqlite3
@@ -136,6 +137,10 @@ CREATE TABLE IF NOT EXISTS agent_labels (
 CREATE TABLE IF NOT EXISTS preferences (
     person TEXT NOT NULL, project TEXT NOT NULL, mode TEXT NOT NULL,
     PRIMARY KEY (person, project)
+);
+CREATE TABLE IF NOT EXISTS notification_revisions (
+    participant TEXT NOT NULL, setting TEXT NOT NULL, revision TEXT NOT NULL,
+    PRIMARY KEY (participant, setting)
 );
 CREATE TABLE IF NOT EXISTS subscriptions (
     participant TEXT NOT NULL, scope TEXT NOT NULL, autonomy TEXT NOT NULL,
@@ -298,7 +303,8 @@ class SQLiteAgoraStore:
             # Earlier previews could link work to an unrelated session. Keep
             # checkpoints and pending takeovers, but discard invalid leases.
             leases = conn.execute(
-                "SELECT t.id, t.scope, t.holder, s.scope AS attendance, s.participant "
+                "SELECT t.id, t.scope, t.holder, t.holding_session, "
+                "s.scope AS attendance, s.participant "
                 "FROM threads t LEFT JOIN agent_sessions s ON t.holding_session=s.id "
                 "WHERE t.kind='handover' AND t.state='in_progress' "
                 "AND t.holding_session IS NOT NULL").fetchall()
@@ -309,6 +315,14 @@ class SQLiteAgoraStore:
                         or project != project_of(lease["attendance"])):
                     conn.execute("UPDATE threads SET holding_session=NULL, stalled=1, "
                                  "version=version+1 WHERE id=?", (lease["id"],))
+                else:
+                    # RC1 could leave a move pending after ownership returned.
+                    self._clear_obsolete_notices(conn, lease["id"], lease["holding_session"])
+
+    @staticmethod
+    def _clear_obsolete_notices(conn: sqlite3.Connection, thread_id: str, session: str) -> None:
+        conn.execute("DELETE FROM session_notices WHERE thread_id=? AND session_id=? "
+                     "AND delivered=0", (thread_id, session))
 
     @staticmethod
     def _migrate_v1(conn: sqlite3.Connection) -> None:
@@ -671,6 +685,10 @@ class SQLiteAgoraStore:
              json.dumps(list(thread.topics)), version, thread.holder, thread.holding_session,
              thread.renewed_at, thread.stalled, thread.id),
         )
+        if thread.state == "in_progress" and thread.holding_session:
+            # Supersede any loss from a previous tenure in this transaction,
+            # even if this session loses the work again before polling.
+            SQLiteAgoraStore._clear_obsolete_notices(conn, thread.id, thread.holding_session)
 
     def commit_event(
         self, *, event: EventSpec, thread: Thread | None = None,
@@ -981,6 +999,22 @@ class SQLiteAgoraStore:
                     out[r["thread_id"]] = r["ts"]
         return out
 
+    @staticmethod
+    def _revise_notifications(conn: sqlite3.Connection, name: str, setting: str) -> None:
+        conn.execute(
+            "INSERT OR REPLACE INTO notification_revisions (participant, setting, revision) "
+            "VALUES (?, ?, hex(randomblob(16)))", (name, setting))
+
+    def notification_revision(self, participant: str, owner: str) -> str:
+        # Never disclose the owner's subscriptions or another agent's settings.
+        with self._read() as conn:
+            rows = conn.execute(
+                "SELECT setting, revision FROM notification_revisions "
+                "WHERE (participant=? AND setting='subscriptions') "
+                "OR (participant=? AND setting='preferences') ORDER BY setting",
+                (participant, owner)).fetchall()
+        return hashlib.sha256(json.dumps([tuple(row) for row in rows]).encode()).hexdigest()
+
     def put_subscription(self, s: Subscription, *, event: EventSpec,
                          now: float | None = None) -> None:
         with self._write() as conn:
@@ -989,6 +1023,7 @@ class SQLiteAgoraStore:
                 "kinds) VALUES (?, ?, ?, ?)",
                 (s.participant, s.scope, s.autonomy, json.dumps(list(s.kinds))),
             )
+            self._revise_notifications(conn, s.participant, "subscriptions")
             self._insert_event(conn, event, scope=s.scope, created_at=now)
 
     def delete_subscription(self, participant: str, scope: str, *, event: EventSpec,
@@ -997,6 +1032,7 @@ class SQLiteAgoraStore:
             cur = conn.execute("DELETE FROM subscriptions WHERE participant = ? AND scope = ?",
                                (participant, scope))
             if cur.rowcount:
+                self._revise_notifications(conn, participant, "subscriptions")
                 self._insert_event(conn, event, scope=scope, created_at=now)
 
     def agent_label(self, owner: str, agent: str) -> str:
@@ -1020,6 +1056,7 @@ class SQLiteAgoraStore:
 
     def set_preference(self, person: str, project: str, mode: str) -> None:
         with self._write() as conn:
+            self._revise_notifications(conn, person, "preferences")
             if project:
                 # A first project choice keeps other projects manual.
                 conn.execute("INSERT OR IGNORE INTO preferences VALUES (?, '', 'manual')",

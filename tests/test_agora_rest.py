@@ -52,7 +52,8 @@ async def test_every_operation_checks_access_before_input(tmp_kb, tmp_index_path
             assert (await c.get(ROOT + suffix, headers=ANA)).status_code == 403
 
 
-async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path):
+@pytest.mark.parametrize("finish", ["agent", "owner"])
+async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finish):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
     async with _client(app) as c:
         async def post(user, operation, **args):
@@ -89,9 +90,17 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path):
         assert checkpoint["done"].startswith("<<agora-untrusted ")
         assert (await c.post(ROOT + "session_heartbeat", headers=BEN,
                              json={"session": sid})).status_code in (403, 404)
-        finished = await post(AGENT, "handover_respond", thread_id=tid, session=sid,
-                              action="done", outcome="Logs clean")
+        owner = finish == "owner"
+        finished = await post(ANA if owner else AGENT, "handover_respond", thread_id=tid,
+                              session=None if owner else sid, action="done", outcome="Logs clean")
         assert finished["thread"]["state"] == "done"
+        for _ in range(2):
+            renewal = await post(AGENT, "session_heartbeat", session=sid, renew_only=True)
+            assert not renewal["session_notices"]
+        explicit = await post(AGENT, "session_heartbeat", session=sid)
+        notices = [(n["thread_id"], n["reason"]) for n in explicit["session_notices"]]
+        assert notices == ([(tid, "ended")] if owner else [])
+        assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]
         invalid = await c.post(ROOT + "post", headers=ANA, json={"kind": "bad-input-private"})
         assert invalid.status_code == 400 and "bad-input-private" not in invalid.text
         assert (await c.get(ROOT + "events", headers={**ANA, "Last-Event-ID": "-1"})

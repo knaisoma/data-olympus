@@ -4,10 +4,13 @@ from __future__ import annotations
 import logging
 import os
 import re
+import stat
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from data_olympus.audit_log import rotated_paths
 from data_olympus.tool_discovery import ToolDiscoveryMode, load_tool_discovery_mode
 
 _log = logging.getLogger("data_olympus.config")
@@ -264,6 +267,95 @@ class Config:
             object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
+        if self.agora_enabled and not self.read_only:
+            try:
+                _check_agora_storage(self)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError("Check KB_AUDIT_LOG_PATH, KB_AGORA_AUDIT_LOG_PATH "
+                                 "and KB_AGORA_STATE_PATH for inaccessible or invalid "
+                                 f"storage ({type(exc).__name__})") from None
+
+
+def _check_agora_storage(config: Config) -> None:
+    """Reserve each writer's files, including future rotation and SQLite sidecars."""
+    destinations = {
+        "KB_AUDIT_LOG_PATH": config.audit_log_path,
+        "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,
+        "KB_AGORA_STATE_PATH": config.agora_state_path,
+    }
+    owners: dict[Path | tuple[int, int], str] = {}
+    directories: dict[Path, str] = {}
+    rotations: list[tuple[str, Path, str, str]] = []
+
+    def portable_key(path: Path) -> Path:
+        # Files and even their parents may not exist yet. Use a conservative
+        # comparison on every platform so a backup can move between volumes.
+        # Only the comparison key changes. Open/stat use the original paths.
+        return Path(unicodedata.normalize("NFD", str(path).casefold()))
+
+    def reserve(name: str, file: Path) -> None:
+        for path in (file.parent.resolve() / file.name, file.resolve()):
+            key = portable_key(path)
+            for parent in key.parents:
+                directories[parent] = name
+            previous = owners.setdefault(key, name)
+            if previous != name:
+                raise ValueError(f"{name} and {previous} must use separate files")
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"{name} or a reserved file is a directory. "
+                                 "Check KB_AUDIT_LOG_PATH and KB_AGORA storage paths")
+            previous = owners.setdefault((info.st_dev, info.st_ino), name)
+            if previous != name:
+                raise ValueError(f"{name} and {previous} must use separate files")
+
+    for name, value in destinations.items():
+        if not value:
+            continue
+        file = Path(value)
+        # makedirs can create a component even when a later ".." removes
+        # it from the resolved destination. Reserve those ancestors too.
+        for ancestor in file.parents:
+            directories[portable_key(ancestor.resolve())] = name
+        reserve(name, file)
+        if name == "KB_AGORA_STATE_PATH":
+            for base in (file, file.resolve()):
+                for suffix in ("-wal", "-shm", "-journal"):
+                    reserve(name, Path(str(base) + suffix))
+        else:
+            for base in (file, file.resolve()):
+                rotation = portable_key(base.parent.resolve() / base.name)
+                stem, ext = os.path.splitext(rotation.name)
+                rotations.append((name, rotation.parent, stem + "-", ext))
+            # Existing segments can also be hard links to another destination.
+            for segment in rotated_paths(value):
+                reserve(name, Path(segment))
+
+    # A parent created at startup can itself occupy a reserved filename
+    # or be returned by an audit reader's segment glob on the next restart.
+    for path, creator in directories.items():
+        if path in owners:
+            raise ValueError(f"{creator} needs a directory reserved as a file by {owners[path]}")
+
+    for i, (name, directory, prefix, suffix) in enumerate(rotations):
+        # Each reader includes <stem>-*<suffix>. Two such patterns can
+        # intersect even before either writer has created a segment.
+        for other, parent, start, end in rotations[:i]:
+            if (other != name and parent == directory
+                    and (prefix.startswith(start) or start.startswith(prefix))
+                    and (suffix.endswith(end) or end.endswith(suffix))):
+                raise ValueError(f"{name} and {other} must use separate rotation paths")
+        for path, creator in directories.items():
+            if (path.parent == directory and path.name.startswith(prefix)
+                    and path.name.endswith(suffix)):
+                raise ValueError(f"{creator} directory overlaps rotated segments of {name}")
+        for location, owner in owners.items():
+            if (owner != name and isinstance(location, Path) and location.parent == directory
+                    and location.name.startswith(prefix) and location.name.endswith(suffix)):
+                raise ValueError(f"{owner} overlaps rotated segments of {name}")
 
 
 # Agora participant names (principal names, self-declared agent identities and

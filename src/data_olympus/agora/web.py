@@ -82,7 +82,7 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
         return action, {"thread_ids": [tid], "expected_version": int(data["version"])}, ROOT
     if action == "answer":
         return "reply", {"thread_id": tid, "body": data["body"], "answer": True}, target
-    fields = {"vote": ("option_id", "rationale"), "reply": ("body",),
+    fields = {"option_add": ("title",), "vote": ("option_id", "rationale"), "reply": ("body",),
               "decide": ("option_id", "rationale", "outcome"), "vote_review": ("agent", "revision")}
     args = {"thread_id": tid, **{k: data[k] for k in fields[action]}}
     if action == "vote_review":
@@ -167,6 +167,8 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             actor = participant(agora, principal, "")
             project = data.get("project", "")
             await _offload(save, agora, actor, project, data.get("mode", ""))
+            if data.get("mode") == "off":
+                sessions.reset_activity(principal)
             location = SETTINGS + "&" + urlencode({"scope": project, "saved": "1"})
             return RedirectResponse(location, status_code=303, headers=HEADERS)
         try:
@@ -204,7 +206,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 page = await _offload(views.render, agora, actor, session.csrf,
                                       dict(request.query_params), auth,
                                       idx if session.principal.has(CAP_READ) else None, shell,
-                                      session.display_name)
+                                      session.display_name, activity_id=session.activity_id)
             else:
                 page = views.login(session.csrf, request.query_params.get("view") == "preferences",
                                    bool(oidc_config), allow_token)
@@ -227,7 +229,8 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             if await _offload(disabled, agora, actor):
                 raise AgoraError("forbidden")
             content = await _offload(views.notifications, agora, actor, session.csrf,
-                                     request.query_params.get("scope", ""))
+                                     request.query_params.get("scope", ""),
+                                     activity_id=session.activity_id)
             return HTMLResponse(content, headers=HEADERS)
         except AgoraError:
             return Response(status_code=403, headers=HEADERS)

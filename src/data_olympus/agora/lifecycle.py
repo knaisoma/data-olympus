@@ -280,6 +280,10 @@ class HandoverService:
                     and not (action == "move" and session == to_session)):
                 raise AgoraError("conflict", "this session does not hold the hand-over")
             after = replace(after, stalled=False, renewed_at=now)
+            if (action in ("release", "return", "done") and thread.holding_session
+                    and thread.holding_session != session):
+                notices = (SessionNotice(thread.holding_session, thread.id,
+                                         "released" if action == "release" else "ended", now),)
             if action == "progress":
                 payload["last_progress_at"] = now
                 if checkpoint:

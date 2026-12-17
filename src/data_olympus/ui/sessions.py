@@ -4,7 +4,7 @@ from __future__ import annotations
 import hmac
 import secrets
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -22,6 +22,7 @@ class Session:
     csrf: str
     expires: float
     display_name: str = ""
+    activity_id: str = ""
 
 
 class Sessions:
@@ -56,6 +57,12 @@ class Sessions:
         self.active.pop(sid, None)
         return None
 
+    def reset_activity(self, principal: Principal) -> None:
+        """Invalidate old alert consent across tabs without changing login or expiry."""
+        for sid, session in self.active.items():
+            if session.principal and session.principal.name == principal.name:
+                self.active[sid] = replace(session, activity_id=secrets.token_hex(32))
+
     def discard(self, sid: str) -> None:
         self.active.pop(sid, None)
         if sid.startswith("login."):
@@ -74,7 +81,8 @@ class Sessions:
             session = Session(None, self._sign("csrf", sid), expires)
         else:
             ttl = min(lifetime, TTL)
-            session = Session(principal, secrets.token_urlsafe(32), monotonic() + ttl, display_name)
+            session = Session(principal, secrets.token_urlsafe(32), monotonic() + ttl,
+                              display_name, secrets.token_hex(32))
             if len(self.active) >= 2048:
                 self.active.popitem(last=False)
             self.active[sid] = session

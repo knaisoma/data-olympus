@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.preferences import automatic, choices, disabled
 from data_olympus.agora.render import render_subscription
@@ -27,7 +28,7 @@ def counts(agora: Agora, actor: Participant) -> dict[str, Any]:
     items, truncated = agora.threads.inbox_page(actor, limit=200)
     return {
         "items": sum(item.unseen for item in items),
-        "truncated": truncated or len(items) == 200,
+        "truncated": truncated,
         "stalled": sum(item.reason == "stalled_held" for item in items),
         "new_headlines": agora.highlights.count_since(actor, agora.decisions),
     }
@@ -57,10 +58,12 @@ def reminder(agora: Agora, principal: Principal, identity: str) -> dict[str, obj
 
 def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
            session: str | None) -> dict[str, Any]:
+    store = agora.ctx.store
+    owner = actor.owner or actor.name
+    revision = store.notification_revision(actor.name, owner)
     prefs = choices(agora, actor)
     if prefs.get("") == "off":
         return {"ok": True, "enabled": False}
-    store = agora.ctx.store
     cursor = store.max_event_seq()
     summary = counts(agora, actor)
     scopes = {s.id: s for s in agora.core.scopes(actor)}
@@ -84,9 +87,12 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         s.id == session for s in store.list_sessions(
             participant=actor.name, scope=scope, states=("active",))))
     offers = store.count_open_work(scope, agora.access.direct_for(actor)) if scope else 0
+    subscriptions = [render_subscription(sub) for sub in store.list_subscriptions(actor.name)
+                     if sub.scope in scopes]
+    if revision != store.notification_revision(actor.name, owner):
+        raise AgoraError("conflict", "Notification settings changed. Retry status.")
     return {"ok": True, "enabled": True, "scope": scope, "attending": attending,
+            "notification_revision": revision,
             "open_work": offers, "cursor": cursor, **summary,
             "onboarding": not prefs, "automatic": automatic(prefs, scope),
-            "subscriptions": [render_subscription(sub)
-                              for sub in store.list_subscriptions(actor.name)
-                              if sub.scope in scopes]}
+            "subscriptions": subscriptions}
