@@ -936,6 +936,7 @@ class SQLiteAgoraStore:
                 (v.thread_id, v.voter, v.voter_kind, v.option_id, v.rationale,
                  v.confidence, v.status, v.reviewed_by, v.updated_at),
             )
+            self._advance_activity(conn, v.thread_id, v.updated_at)
             self._insert_event(conn, event, scope=r["scope"], thread_id=v.thread_id,
                                created_at=v.updated_at)
             return True
@@ -1294,9 +1295,16 @@ class SQLiteAgoraStore:
                          [(seq, name) for name in set(spec.addressed)])
         return seq
 
+    @staticmethod
+    def _advance_activity(conn: sqlite3.Connection, thread_id: str, now: float) -> None:
+        """Bind acknowledgement to activity that has no message of its own."""
+        conn.execute(
+            "UPDATE threads SET updated_at=MAX(updated_at, ?), version=version+1 WHERE id=?",
+            (now, thread_id))
+
     def append_event(self, spec: EventSpec, *, thread_id: str, now: float | None = None,
                      expected_version: int | None = None) -> int:
-        """Append a status request without changing the thread version."""
+        """Append a status request and advance the reviewed thread version atomically."""
         now = time.time() if now is None else now
         with self._write() as conn:
             row = conn.execute(
@@ -1311,6 +1319,7 @@ class SQLiteAgoraStore:
                 last = self._last_event_at(conn, spec.type, thread_id, spec.actor)
                 if last is not None and now - last < 300:
                     raise AgoraError("rate_limited", "status already requested")
+                self._advance_activity(conn, thread_id, now)
             return self._insert_event(conn, spec, scope=row["scope"], thread_id=thread_id,
                                       created_at=now)
 

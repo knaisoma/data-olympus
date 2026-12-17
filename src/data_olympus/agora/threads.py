@@ -440,7 +440,7 @@ class ThreadService:
         # A reply can come from an earlier window or race another reply.
         # Only advance an already up-to-date marker past our own message.
         seen = self.ctx.store.seen_map(actor.name, [thread.id])
-        activity = self.handovers.pending_status(actor, thread) or thread.updated_at
+        activity = max(thread.updated_at, self.handovers.pending_status(actor, thread) or 0.0)
         if seen.get(thread.id, 0.0) >= activity:
             self.ctx.store.mark_seen(actor.name, thread.id, msg.created_at)
         self.ctx.record("thread.reply", actor, thread=thread.id, message=msg.id,

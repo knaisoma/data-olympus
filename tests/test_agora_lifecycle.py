@@ -117,7 +117,7 @@ def test_status_is_current_and_rate_limited(world):
     assert st.holder == "ana-claude" and st.session.state == "active"
     assert st.last_note.body == "half way"
     assert st.last_progress_at == after.payload["last_progress_at"]
-    assert world.store.get_thread(t.id).version == version
+    assert world.store.get_thread(t.id).version == st.thread.version == version + 1
     with pytest.raises(AgoraError, match="rate_limited"):
         world.lifecycle.status(world.ana, t.id)
     with pytest.raises(AgoraError, match="forbidden"):

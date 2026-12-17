@@ -994,3 +994,90 @@ async def test_generic_host(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
         assert (await c.post(ROOT + "session_end", headers=AGENT, json={"session": sid})).is_success
         assert store.get_session(sid).host == "local" and store.get_session(sid).state == "ended"
         assert not store.list_sessions(scope=scope)
+
+
+def test_owner_unread_status(world):  # noqa: F811
+    from tests.agora_world import started
+
+    t = started(world, world.ben_claude, with_session=True)
+    for participant in (world.ben, world.ben_claude):
+        world.threads.mark_seen(participant, [t.id])
+    old = world.store.get_thread(t.id)
+    world.lifecycle.status(world.ana, t.id)
+    world.threads.reply(world.ben, t.id, "about the earlier subject")
+    for participant in (world.ben, world.ben_claude):
+        assert any(i.reason == "status_requested" and i.unseen
+                   for i in world.threads.inbox(participant))
+    assert world.store.get_thread(t.id).version == old.version + 2
+
+
+@pytest.mark.asyncio
+async def test_stale_status_acknowledgement(tmp_kb, tmp_index_path, tmp_path):
+    import re
+
+    from tests.test_agora_web import UI, client, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    agora = app._dolympus_state.agora
+    person = agora.ctx.participant_for
+    ana, agent = person("ana"), person("ana-claude")
+    scope = "project:trial"
+    agora.core.scope_create(ana, scope)
+    session = agora.sessions.start(agent, scope=scope, tool="codex", host="local")
+    from data_olympus.agora.threads import HandoverInput
+
+    thread = agora.threads.post(ana, scope=scope, kind="handover", title="Review",
+                                handover=HandoverInput(summary="check"),
+                                audience="participant:ana-claude")
+    agora.handovers.respond(agent, thread.id, "accept", session=session.session.id)
+
+    def form(page):
+        html = next(f for f in re.findall(r"<form .*?</form>", page.text, re.S)
+                    if 'value="mark_seen"' in f)
+        return dict(re.findall('name="([^"]+)" value="([^"]*)"', html))
+
+    async with client(app) as c:
+        await login(c)
+        args = dict(view="thread", thread_id=thread.id)
+        prior = form(await c.get(UI, params=args))
+        agora.handovers.status(ana, thread.id)
+        assert (await c.post(UI, data=prior)).status_code == 409
+        fresh = await c.get(UI, params=args)
+        assert "Status requested" in fresh.text
+        assert (await c.post(UI, data=form(fresh))).status_code == 303
+        assert not any(i.unseen for i in agora.threads.inbox(ana) if i.thread_id == thread.id)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_vote_activity_on_acknowledged_decision(world, linked):  # noqa: F811
+    from data_olympus.agora.status import counts, reminder
+
+    t, _ = _decision(world.threads, world.ana)
+    voter = world.ana_claude if linked else world.ben
+    expected = "tentative_vote_to_review" if linked else "decision_to_decide"
+    world.highlights.mark_caught_up(world.ana, world.store.max_seq())
+    for option in t.payload["options"]:
+        world.threads.mark_seen(world.ana, [t.id])
+        old = world.store.get_thread(t.id)
+        world.decisions.vote(voter, t.id, option["id"], **(
+            {"confidence": 0.1, "rationale": "review"} if linked else {}))
+        assert any(i.reason == expected and i.unseen for i in world.threads.inbox(world.ana))
+        assert counts(world.agora, world.ana)["items"] >= 1
+        assert reminder(world.agora, world.ctx.principal_lookup("ana"), "")["count"] >= 1
+        with pytest.raises(AgoraError, match="conflict"):
+            world.threads.mark_seen(world.ana, [t.id], expected_version=old.version)
+
+
+def test_stale_transfer_preserves_holding(world):  # noqa: F811
+    from tests.agora_world import stalled_item
+
+    t = stalled_item(world, world.ben_claude)
+    destination = start(world, world.carol)
+    pending = world.lifecycle.takeover(world.carol, t.id, "request", session=destination.id)
+    world.clock.advance(14401)
+    with pytest.raises(AgoraError, match="conflict|forbidden"):
+        world.lifecycle.takeover(world.ana, t.id, "approve")
+    assert world.store.get_thread(t.id) == pending
+    assert not world.sessions.notices(t.holding_session)
+    world.sessions.heartbeat(world.carol, destination.id)
+    assert world.lifecycle.takeover(world.ana, t.id, "approve").holder == "carol"

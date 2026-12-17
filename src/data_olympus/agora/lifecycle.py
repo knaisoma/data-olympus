@@ -181,12 +181,10 @@ class HandoverService:
                     return None  # heartbeat committed before on_session_back ran
             if after.holding_session and after.holding_session != current.holding_session:
                 dest = self.store.get_session(after.holding_session)
-                if not dest or dest.participant != after.holder or dest.state == "ended":
+                if not dest or dest.participant != after.holder or dest.state != "active":
                     return None
                 self.access.require(project_of(dest.scope) == project_of(current.scope),
                                     "the session must attend this project")
-                if event.type == "handover_moved" and dest.state != "active":
-                    return None
             if after.holder and (current.holder != after.holder
                                  or event.type in ("takeover_approved", "handover_moved")):
                 self.access.require(self._available(after.holder, current),
@@ -483,6 +481,7 @@ class HandoverService:
                 if not self.store.append_event(event, thread_id=thread_id, now=self.ctx.clock(),
                                                expected_version=thread.version):
                     continue
+                thread = self.load(actor, thread_id)
                 self.ctx.record("handover.status", actor, thread=thread.id)
             return HandoverStatus(thread, thread.holder, holding, progress_at, last, thread.stalled)
         raise AgoraError("conflict", "the hand-over changed meanwhile")
@@ -506,16 +505,17 @@ class HandoverService:
             project is not None and self.access.is_project_owner(actor, project))
 
     def pending_status(self, actor: Participant, thread: Thread) -> float | None:
-        if thread.state != "in_progress" or actor.name != thread.holder:
+        if (thread.state != "in_progress" or not thread.holder
+                or not self.acts_for(actor, thread.holder)):
             return None
         request = self._latest(thread, "status_requested")
         since = thread.payload.get("last_progress_at") or thread.payload.get("started_at") or 0
-        if request and request.created_at > since and actor.name in request.addressed:
-            return max(thread.updated_at, request.created_at)
+        if request and request.created_at > since and thread.holder in request.addressed:
+            return request.created_at
         return None
 
     def inbox_reasons(self, actor: Participant, thread: Thread) -> list[tuple[str, float]]:
-        """Status requests have their own time because they do not bump the thread version."""
+        """Keep status requests actionable until progress, including later unread activity."""
         if (thread.state == "claim_pending"
                 and actor.name == self._owner(thread.payload["pending_claim"]["by"])):
             return [("claim_to_approve", thread.updated_at)]
@@ -529,7 +529,7 @@ class HandoverService:
                 reasons.append(("stalled_held", thread.updated_at))
             at = self.pending_status(actor, thread)
             if at is not None:
-                reasons.append(("status_requested", at))
+                reasons.append(("status_requested", max(at, thread.updated_at)))
         return reasons
 
     @audited

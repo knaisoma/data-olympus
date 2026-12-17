@@ -395,6 +395,8 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         content += decision(agora, actor, view, csrf)
     if t.kind == "handover":
         content += panel(progress(t))
+        if (request_at := agora.handovers.pending_status(actor, t)) is not None:
+            content += f"<p>Status requested · {stamp(request_at)}</p>"
     messages = ""
     for msg in view.messages:
         refs = ""
