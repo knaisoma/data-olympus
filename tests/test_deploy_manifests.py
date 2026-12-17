@@ -140,6 +140,12 @@ def test_image_tag_supports_readyz_and_rootless_flow() -> None:
         )
 
 
+RUNTIME_MINIMUMS = (
+    "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
+    "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
+)
+
+
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
     # Two stages, build then runtime, on the same digest-pinned Alpine base of
@@ -171,12 +177,8 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     joined = "\n".join(directives)
     assert "apk upgrade --no-cache" in runtime_directives
     packages = "apk add --no-cache git openssh-client ca-certificates tini"
-    minimums = (
-        "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
-        "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
-    )
-    install = runtime_directives.replace("\\\n", "")
-    assert packages + " " + " ".join(f'"{spec}"' for spec in minimums) in install
+    install = " ".join(runtime_directives.replace("\\\n", " ").split())
+    assert packages + " " + " ".join(f'"{spec}"' for spec in RUNTIME_MINIMUMS) in install
     assert "apk --print-arch" not in runtime_directives
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
@@ -185,8 +187,6 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     assert "&& sh /check-sqlite.sh" in runtime_directives
     smoke = (DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh").read_text()
     assert "run_once sh /check-sqlite.sh" in smoke
-    for spec in minimums:
-        assert f'"{spec}"' in smoke
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives
@@ -204,6 +204,35 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
         if stripped.startswith("#") or not stripped:
             continue
         assert "gosu" not in stripped, f"gosu referenced in directive: {line}"
+
+
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+@pytest.mark.parametrize("missing", RUNTIME_MINIMUMS)
+def test_runtime_smoke_rejects_missing_package(
+    tmp_path: Path, platform: str, missing: str,
+) -> None:
+    """Run the real smoke script with only the selected apk query failing."""
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+case "$*" in
+    "rm -f "*) exit 0 ;;
+    *"--entrypoint python image --version") echo "Python 3.15.3" ;;
+    *"--entrypoint python image -I -c "*) exit 0 ;;
+    *"--platform $RUNTIME_SMOKE_PLATFORM "*"--entrypoint apk image --no-network info -e "*)
+        for arg do last=$arg; done
+        test "$last" != "$MISSING" ;;
+    *) echo "unexpected docker arguments" >&2; exit 99 ;;
+esac
+""")
+    docker.chmod(0o755)
+    smoke = DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh"
+    result = subprocess.run(
+        ["/bin/sh", str(smoke), "image"], capture_output=True, text=True, timeout=10,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNTIME_SMOKE_PLATFORM": platform,
+             "MISSING": missing},
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == f"FAIL: missing required runtime package {missing}"
 
 
 @pytest.mark.parametrize(("inventory", "code", "allowed"), [
