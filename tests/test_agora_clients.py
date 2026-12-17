@@ -31,6 +31,7 @@ def event(seq, kind="handover", scope=SCOPE):
 def peer(tmp_path, monkeypatch):
     requests = []
     status = dict(ok=True, enabled=True, scope=SCOPE, attending=False, items=2, open_work=4,
+                  notification_revision="a" * 64,
                   stalled=1, new_headlines=3, cursor=5, subscriptions=[
                       dict(scope=SCOPE, kinds=["handover"], autonomy="notify"),
                       dict(scope="project:two", kinds=[], autonomy="act"),
@@ -241,15 +242,12 @@ def test_watch_filters_batches_and_resumes_after_complete_frame(peer):
 
 
 def test_fallback_only_on_unavailable_stream_with_heartbeat(peer):
-    requests, replies, streams = peer
-    replies["session_heartbeat"]["session_notices"] = [
-        dict(reason="taken_over", thread_id="thr_321"),
-    ]
+    requests, _, streams = peer
     streams.extend([503, ""])
     with listener("watch", "--stdout", "--session", "abc", "--interval", "0.01") as proc:
-        assert "thr_321" in proc.stdout.readline()
         assert "t8" in proc.stdout.readline()
-    assert [r[1]["session"] for r in requests if r[0] == "session_heartbeat"] == ["abc"]
+    [beat] = [r[1] for r in requests if r[0] == "session_heartbeat"]
+    assert beat["session"] == "abc" and beat["renew_only"] is True
 
 
 def test_watch_preserves_subscription_updates_under_kind_filter(peer):
@@ -544,3 +542,55 @@ def test_outage_stops_when_automatic_attendance_changes(peer, local_listener):
     streams.extend([outage, 403])
     cli.listen(instance, args, pytest.fail)
     assert "inbox" not in [r for r, _, _ in requests]
+
+
+@pytest.mark.parametrize("change", ["unseen", "unsubscribed", "offline", "denied", "disabled"])
+def test_dispatch_invalidates_all_queued_alerts(peer, local_listener, change):
+    cli, instance, args = local_listener
+    _, replies, _ = peer
+    policy = replies["status"]
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    consent.refresh()
+    version = consent.version
+    digest = cli.Digest(sent.append, 0, "", consent=consent)
+    # No listener refresh. A round trip through off and back to the same
+    # settings between two dispatches changes only the server revision.
+    replies["status"] = {
+        "unseen": dict(policy, notification_revision="b" * 64),
+        "unsubscribed": dict(policy, subscriptions=[]),
+        "offline": 503, "denied": 403, "disabled": {"ok": True, "enabled": False},
+    }[change]
+    digest.add("withdrawn", "10:00", version)
+    replies["status"] = policy
+    digest.add("also withdrawn", "10:00", version)
+    assert not sent
+    consent.refresh()
+    digest.add("allowed", "10:00", consent.version)
+    assert sent == ["allowed"]
+
+
+@pytest.mark.parametrize("discard", [True, False])
+def test_quiet_poll_does_not_consume_agent_notices(peer, local_listener, discard):
+    cli, instance, args = local_listener
+    requests, replies, streams = peer
+    args.session = "current"
+    streams.extend([503, 403])
+    replies["inbox"]["items"].append(dict(replies["inbox"]["items"][0], thread_id="t9"))
+    sent = []
+    consent = cli.WatchConsent(instance, args)
+    digest = cli.Digest(sent.append, 0, "22:00-07:00", consent=consent)
+
+    def enqueue(line):
+        digest.add(line, "22:00", consent.version)
+        if digest.count == 2:
+            if discard:
+                replies["status"] = 403
+            digest.flush("07:00")
+            raise StopIteration
+
+    with pytest.raises(StopIteration):
+        cli.listen(instance, args, enqueue, consent=consent)
+    [beat] = [q for route, q, _ in requests if route == "session_heartbeat"]
+    assert beat.get("renew_only") is True
+    assert (not sent) if discard else ("2 events" in sent[0])

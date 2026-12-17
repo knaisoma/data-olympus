@@ -612,6 +612,8 @@ def build_app(
         config = Config(**config_kwargs)  # type: ignore[arg-type]
     else:
         config = loaded_config
+        if audit_log_path is not None and audit_log_path != config.audit_log_path:
+            raise ValueError("KB_AUDIT_LOG_PATH conflicts with the supplied configuration")
         if auth_required and not config.auth_required:
             config = dataclasses.replace(config, auth_required=True)
     # Validate the same snapshot used for both transports, before starting
@@ -796,7 +798,7 @@ def build_app(
 
     if config.kb_remote_url and not config.read_only:
         audit_log = AuditLog(
-            log_path=audit_log_path or config.audit_log_path,
+            log_path=config.audit_log_path,
             hmac_key=config.audit_hmac_key,
             max_bytes=config.audit_max_bytes,
         )

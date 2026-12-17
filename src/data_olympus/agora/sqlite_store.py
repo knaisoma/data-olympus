@@ -10,6 +10,7 @@ folder and touches nothing else.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sqlite3
@@ -136,6 +137,10 @@ CREATE TABLE IF NOT EXISTS agent_labels (
 CREATE TABLE IF NOT EXISTS preferences (
     person TEXT NOT NULL, project TEXT NOT NULL, mode TEXT NOT NULL,
     PRIMARY KEY (person, project)
+);
+CREATE TABLE IF NOT EXISTS notification_revisions (
+    participant TEXT NOT NULL, setting TEXT NOT NULL, revision TEXT NOT NULL,
+    PRIMARY KEY (participant, setting)
 );
 CREATE TABLE IF NOT EXISTS subscriptions (
     participant TEXT NOT NULL, scope TEXT NOT NULL, autonomy TEXT NOT NULL,
@@ -986,6 +991,22 @@ class SQLiteAgoraStore:
                     out[r["thread_id"]] = r["ts"]
         return out
 
+    @staticmethod
+    def _revise_notifications(conn: sqlite3.Connection, name: str, setting: str) -> None:
+        conn.execute(
+            "INSERT OR REPLACE INTO notification_revisions (participant, setting, revision) "
+            "VALUES (?, ?, hex(randomblob(16)))", (name, setting))
+
+    def notification_revision(self, participant: str, owner: str) -> str:
+        # Never disclose the owner's subscriptions or another agent's settings.
+        with self._read() as conn:
+            rows = conn.execute(
+                "SELECT setting, revision FROM notification_revisions "
+                "WHERE (participant=? AND setting='subscriptions') "
+                "OR (participant=? AND setting='preferences') ORDER BY setting",
+                (participant, owner)).fetchall()
+        return hashlib.sha256(json.dumps([tuple(row) for row in rows]).encode()).hexdigest()
+
     def put_subscription(self, s: Subscription, *, event: EventSpec,
                          now: float | None = None) -> None:
         with self._write() as conn:
@@ -994,6 +1015,7 @@ class SQLiteAgoraStore:
                 "kinds) VALUES (?, ?, ?, ?)",
                 (s.participant, s.scope, s.autonomy, json.dumps(list(s.kinds))),
             )
+            self._revise_notifications(conn, s.participant, "subscriptions")
             self._insert_event(conn, event, scope=s.scope, created_at=now)
 
     def delete_subscription(self, participant: str, scope: str, *, event: EventSpec,
@@ -1002,6 +1024,7 @@ class SQLiteAgoraStore:
             cur = conn.execute("DELETE FROM subscriptions WHERE participant = ? AND scope = ?",
                                (participant, scope))
             if cur.rowcount:
+                self._revise_notifications(conn, participant, "subscriptions")
                 self._insert_event(conn, event, scope=scope, created_at=now)
 
     def agent_label(self, owner: str, agent: str) -> str:
@@ -1025,6 +1048,7 @@ class SQLiteAgoraStore:
 
     def set_preference(self, person: str, project: str, mode: str) -> None:
         with self._write() as conn:
+            self._revise_notifications(conn, person, "preferences")
             if project:
                 # A first project choice keeps other projects manual.
                 conn.execute("INSERT OR IGNORE INTO preferences VALUES (?, '', 'manual')",

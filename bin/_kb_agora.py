@@ -282,8 +282,14 @@ class WatchConsent:
     def __init__(self, client, args):
         self.client = client
         self.args = args
-        self.version = 0
+        self.lock = threading.Lock()
+        self._version = 0
         self.snapshot = None
+
+    @property
+    def version(self):
+        with self.lock:
+            return self._version
 
     def _read(self, session):
         status = self.client.status(session)
@@ -291,24 +297,27 @@ class WatchConsent:
                                  or status.get("scope") != self.args.scope):
             raise Disabled("attendance preference changed")
         subscriptions = {s["scope"]: s for s in status["subscriptions"]}
-        snapshot = (status.get("automatic"), status.get("scope"), subscriptions)
+        revision = status.get("notification_revision")
+        if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
+            raise Disabled("server does not support notification revisions")
+        snapshot = (status.get("automatic"), status.get("scope"), subscriptions, revision)
         return status["cursor"], snapshot
 
     def invalidate(self):
-        self.version += 1
-        self.snapshot = None
+        with self.lock:
+            self._version += 1
+            self.snapshot = None
 
     def refresh(self, session=None):
-        # Only the listener advances the version. A successful resubscription
-        # must never resurrect items queued before an observed withdrawal.
         try:
             cursor, snapshot = self._read(session)
         except FAILURES:
             self.invalidate()
             raise
-        if snapshot != self.snapshot:
-            self.invalidate()
-            self.snapshot = snapshot
+        with self.lock:
+            if snapshot != self.snapshot:
+                self._version += 1
+                self.snapshot = snapshot
         return cursor, snapshot[2]
 
     def current(self, version):
@@ -317,8 +326,17 @@ class WatchConsent:
         try:
             _, snapshot = self._read(None)
         except FAILURES:
-            return False
-        return self.snapshot == snapshot and self.version == version
+            snapshot = None
+        with self.lock:
+            if self._version != version:
+                return False
+            if snapshot is None or self.snapshot != snapshot:
+                # A failed dispatch invalidates the whole queue. A concurrent
+                # refresh may already have moved to a newer version.
+                self._version += 1
+                self.snapshot = None
+                return False
+            return True
 
 
 class Digest:
@@ -442,8 +460,11 @@ def listen(client, args, send, *, consent=None):
                     if event["type"] in ("subscribe", "unsubscribe", "subscription"):
                         consent.invalidate()
                         _, subscriptions = refresh()
-                    elif wanted(event, subscriptions, args):
-                        send(message(event))
+                    else:
+                        if consent.snapshot is None:
+                            _, subscriptions = refresh()
+                        if wanted(event, subscriptions, args):
+                            send(message(event))
                     cursor = event["seq"]
         except ExpiredSession:
             if args.session:
@@ -460,9 +481,9 @@ def listen(client, args, send, *, consent=None):
                 try:
                     _, subscriptions = refresh()
                     if session:
-                        beat = client.call("session_heartbeat", session=session)
-                        if notices := notice_summary(beat.get("session_notices", [])):
-                            send("Agora session update." + notices)
+                        # A background listener must never consume the working
+                        # agent's one-shot instructions, even if delivery fails.
+                        client.call("session_heartbeat", session=session, renew_only=True)
                     items = client.call("inbox")["items"]
                     current = set()
                     for item in items:

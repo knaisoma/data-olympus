@@ -638,8 +638,16 @@ async def test_busy_inbox_can_join(tmp_kb, tmp_index_path, tmp_path):
         for i in range(199):
             agora.ctx.store.create_thread(replace(question, id=f"th_test{i}"), None,
                                           event=EventSpec("thread_opened", "ben"))
-    agora.core.membership(ben, action="invite", participant="ana", project=scope)
+    ids = [question.id, *(f"th_test{i}" for i in range(199))]
+    with agora.ctx.store.audited():
+        assert agora.threads.mark_seen(ana, ids) == 200
     async with client(app) as c:
+        summary = (await c.get(ROOT + "status", headers=ANA)).json()
+        assert summary["items"] == 0 and not summary["truncated"]
+        data = (await c.post(ROOT + "inbox", headers=ANA, json={"limit": 200})).json()
+        assert len(data["items"]) == 200 and not data["truncated"]
+        agora.core.membership(ben, action="invite", participant="ana", project=scope)
+        assert (await c.get(ROOT + "status", headers=ANA)).json()["truncated"]
         page = await login(c)
         assert ">Join<" in page.text and "Select a project" in page.text
         assert ">Join<" in (await c.get(UI + "notifications")).text
@@ -1274,3 +1282,34 @@ def test_keyed_restore(tmp_path):
     assert writer.verify()[0]
     writer.append({"action": "after"})
     assert writer.verify()[0]
+
+
+@pytest.mark.asyncio
+async def test_notification_revision_across_unobserved_changes(tmp_kb, tmp_index_path, tmp_path):
+    from tests.test_agora_rest import AGENT, BEN
+    from tests.test_agora_web import UI, client, csrf, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with client(app) as c:
+        page = await login(c)
+
+        async def preference(mode):
+            r = await c.post(UI, data=dict(action="preferences", mode=mode, csrf=csrf(page)))
+            assert r.status_code == 303
+
+        async def revision(who=AGENT):
+            return (await c.get(ROOT + "status", headers=who)).json()["notification_revision"]
+
+        await preference("manual")
+        unrelated, original = await revision(BEN), await revision()
+        await preference("off")
+        await preference("manual")
+        assert original != await revision()
+        first = None
+        for op in ["subscribe", "unsubscribe", "subscribe"]:
+            result = await c.post(ROOT + op, headers=AGENT, json={"scope": "universal"})
+            assert result.status_code == 200
+            if op == "subscribe" and first is None:
+                first = await revision()
+        assert first and first != await revision()
+        assert unrelated == await revision(BEN)

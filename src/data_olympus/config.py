@@ -265,7 +265,7 @@ class Config:
             object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
-        if self.agora_enabled:
+        if self.agora_enabled and not self.read_only:
             _check_agora_storage(self)
 
 

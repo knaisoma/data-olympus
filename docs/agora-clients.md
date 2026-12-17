@@ -146,8 +146,13 @@ The foreground watcher prints each alert and uses macOS notifications or
 Linux `notify-send` when available. `--stdout` disables the desktop channel.
 `--batch` uses seconds. Quiet hours use local time and defer the digest
 until the end of the window. Before delivery, the watcher checks the current
-subscription and attendance policy. It discards queued alerts if consent changed
-or the server cannot confirm access. Check your inbox for missed work. `--needs-me` selects addressed events.
+subscription and attendance policy. The server changes `notification_revision`
+when you change a subscription or the linked person saves a preference.
+The watcher drops the queue on a changed revision or failed confirmation,
+even if the settings have since returned to their previous values. The check
+is made before dispatch. It cannot retract alerts already sent to the OS.
+Use matching server and client versions. Listeners stop on a server that
+cannot supply a revision. Check your inbox for missed work. `--needs-me` selects addressed events.
 
 Watch and channel clients read `GET /api/v1/agora/events` from the status
 cursor. Supply `--after N` to replay from a known event sequence.
@@ -156,6 +161,9 @@ server renews a supplied `--session` or saved session with stream
 heartbeats. Configure proxy idle timeouts above 25 seconds and disable
 response buffering. If the stream is unavailable, the client can check
 the inbox and renew the session every `--interval` minutes (default 5).
+This background renewal uses `renew_only=true`. It leaves one-time stop
+notices for the working agent's explicit heartbeat or next session call.
+Check `session_notices` even while a watcher or channel is running.
 An inbox alert summarizes unseen work. The event log remains the source
 of detail when streaming resumes. Authorization failures stop delivery.
 If the saved session has expired, the watcher or channel resumes from the same

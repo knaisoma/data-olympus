@@ -221,3 +221,32 @@ def test_signed_rotation_preserves_separate_chains(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="KB_AGORA_AUDIT_LOG_PATH"):
         load_config()
     assert all(log.verify()[0] for log in logs)
+
+
+def test_read_only_replica_ignores_unused_storage(tmp_path, monkeypatch):
+    from data_olympus.server import build_app_from_config
+
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    monkeypatch.setenv("KB_READ_ONLY", "on")
+    for setting in ("KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH", "KB_AUDIT_LOG_PATH"):
+        monkeypatch.setenv(setting, str(tmp_path / "unused"))
+    cfg = load_config()
+    assert cfg.read_only
+    assert build_app_from_config(cfg, bootstrap_now=False)._dolympus_state.agora is None
+    assert not (tmp_path / "unused").exists()
+
+
+def test_conflicting_loaded_log_override(tmp_path, monkeypatch):
+    from data_olympus.server import build_app
+
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "private"))
+    cfg = load_config()
+    with pytest.raises(ValueError, match="KB_AUDIT_LOG_PATH") as exc:
+        build_app(kb_main_path=tmp_path, kb_index_path=tmp_path / "index.db",
+                  sync_interval_sec=60, staleness_degraded_sec=600,
+                  audit_log_path=cfg.agora_audit_log_path, loaded_config=cfg)
+    assert "private" not in str(exc.value)
+    assert not (tmp_path / "private").exists()

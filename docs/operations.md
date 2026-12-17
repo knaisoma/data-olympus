@@ -103,6 +103,8 @@ directory including any SQLite sidecars, and the matching audit file if
 stored elsewhere. Use separate files for the KB audit log, Agora audit log
 and Agora database. Reserve each log's rotated segments and the database's
 `-wal`, `-shm` and `-journal` paths. Use dedicated directories to avoid collisions.
+Python callers supplying a loaded configuration must use its KB audit path.
+Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in
 your secret manager for the full backup lifetime. Restore that exact version

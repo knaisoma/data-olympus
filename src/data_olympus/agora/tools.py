@@ -674,12 +674,15 @@ def register_agora_tools(
 
     @app.tool(title="Agora Session Heartbeat", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
-    def agora_session_heartbeat(session: str, agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """Keep a session alive. Stop work on items listed in session_notices."""
+    def agora_session_heartbeat(session: str, agent_identity: AgentIdentity = "",
+                                renew_only: bool = False) -> dict[str, Any]:
+        """Keep a session alive. Stop work on items listed in session_notices.
+        Background listeners use renew_only to leave notices for the working agent."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             current = agora.sessions.heartbeat(actor, session)
             return {"session": render_session(current, nonce),
-                    "session_notices": [asdict(n) for n in agora.sessions.notices(session)]}
+                    "session_notices": [] if renew_only else [
+                        asdict(n) for n in agora.sessions.notices(session)]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora End Session", annotations=DESTRUCTIVE_WRITE_TOOL)
