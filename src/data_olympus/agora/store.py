@@ -88,6 +88,7 @@ class AgoraStore(Protocol):
         states: Collection[str] | None = None,
         audiences: Collection[tuple[str, str]] | None = None,
         originators: Collection[str] | None = None,
+        tentative_voter: str | None = None,
         updated_after: float | None = None, limit: int = 100,
         direct_for: Collection[str] | None = None,
         before: tuple[float, str] | None = None,

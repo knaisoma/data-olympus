@@ -83,13 +83,14 @@ def test_sweeper_survives_a_bad_row(world, monkeypatch, caplog):
 
     def broken(thread_id, decide):
         if thread_id == bad.id:
-            raise ValueError("broken row")
+            raise ValueError("private-participant-data")
         return real(thread_id, decide)
 
     monkeypatch.setattr(world.store, "update_thread_if", broken)
     world.clock.advance(259201)
     world.lifecycle.run_timers()
     assert world.store.get_thread(good.id).stalled and caplog.records
+    assert bad.id not in caplog.text and "private-participant-data" not in caplog.text
 
 
 def test_removed_holder_cannot_progress_and_item_stalls(world):

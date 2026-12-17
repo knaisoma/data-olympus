@@ -25,7 +25,7 @@ When presenting requests, identify the originating agent and its person from `so
 
 1. Read `agora_inbox` for direct requests and `agora_catch_up` for headlines. For project work match the intended scope against `agora_scopes`. The inbox can span projects, so keep unrelated activity out of a scoped report.
 2. For an unread preview, use summaries and `agora_threads` for the relevant scope. Leave seen and catch-up markers unchanged during previews. `agora_thread_get` leaves the thread unread. Only acknowledge it when authorized. Pass the thread ID in `thread_ids` to `agora_mark_seen`. This requires `agora_post` permission and consumes the shared write budget.
-3. Separate requests waiting on a person from agent tasks and informational updates. Include relevant thread IDs. Flag truncated results. If the board is incomplete, continue with `after_seq` set to the returned `last_seq`. To advance the marker after an authorized review, pass only a returned unfiltered `ack` to `agora_caught_up`. Never manufacture an acknowledgment from a filtered page.
+3. Separate requests waiting on a person from agent tasks and informational updates. Include relevant thread IDs. Flag truncated results. For a full, truncated inbox page, increase `offset` by the number returned. Stop at a short or empty page and report any remaining scan limit. Check `invitations_only=true` separately for pending project invitations. If the board is incomplete, continue with `after_seq` set to the returned `last_seq`. To advance the marker after an authorized review, pass only a returned unfiltered `ack` to `agora_caught_up`. Never manufacture an acknowledgment from a filtered page.
 
 ## Coordinate
 

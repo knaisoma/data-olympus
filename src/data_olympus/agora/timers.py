@@ -21,5 +21,5 @@ async def agora_timer_loop(agora: Agora, *, interval_sec: float = 60.0) -> None:
         try:
             await asyncio.to_thread(run_timers, agora)
         except Exception:
-            logger.exception("Agora timer sweep failed")
+            logger.error("Agora timer sweep failed")
         await asyncio.sleep(interval_sec)

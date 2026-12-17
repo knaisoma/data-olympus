@@ -559,12 +559,28 @@ class ThreadService:
     def inbox(self, actor: Participant, *, limit: int = 50) -> builtins.list[InboxItem]:
         return self.inbox_page(actor, limit=limit)[0]
 
-    def inbox_page(self, actor: Participant, *,
-                   limit: int = 50) -> tuple[builtins.list[InboxItem], bool]:
-        """The inbox and whether an action query hit its scan bound (then the
-        oldest outstanding items may be missing, and the caller is told so)."""
+    def invitations(self, actor: Participant) -> builtins.list[InboxItem]:
+        """Invitations need no subscription or existing project membership."""
         self.access.require_active(actor)
+        items = [InboxItem("membership_invite", None, None, m.project,
+                           f"invitation to {m.project}", m.state, m.updated_at, True,
+                           actor.name, subject=m.project, author=m.invited_by,
+                           source=self.ctx.source(m.invited_by or ""))
+                 for m in self.ctx.store.list_memberships(participant=actor.name)
+                 if m.state == "invited"]
+        return sorted(items, key=lambda i: (-i.updated_at, i.subject or ""))
+
+    def inbox_page(self, actor: Participant, *, limit: int = 50, offset: int = 0,
+                   invitations_only: bool = False) -> tuple[builtins.list[InboxItem], bool]:
+        """Report both page overflow and scan bounds. Offsets refer to a live view."""
+        self.access.require_active(actor)
+        if offset < 0:
+            raise AgoraError("invalid", "offset must be non-negative")
         limit = max(1, min(int(limit), 200))
+        end = offset + limit
+        if invitations_only:
+            invites = self.invitations(actor)
+            return invites[offset:end], len(invites) > end
         self.handovers.run_timers()
         names = [actor.name]
         if actor.kind == "person":
@@ -588,8 +604,10 @@ class ThreadService:
                  if i.reason in _ACTION_REASONS and i.thread_id is not None}
         items = [i for i in found.values()
                  if i.reason != "activity" or (i.thread_id, i.for_participant) not in acted]
-        items.sort(key=lambda i: (INBOX_PRIORITY.index(i.reason), -i.updated_at))
-        return items[:limit], truncated
+        items.extend(self.invitations(actor))
+        items.sort(key=lambda i: (INBOX_PRIORITY.index(i.reason), -i.updated_at,
+                                  i.thread_id or i.subject or "", i.for_participant))
+        return items[offset:end], truncated or len(items) > end
 
     def _inbox_for(self, actor: Participant, who: Participant,
                    person: str | None) -> tuple[builtins.list[InboxItem], bool]:
@@ -611,7 +629,7 @@ class ThreadService:
         if skills:
             addressed_queries.append({"audiences": {("capability", s) for s in skills}})
         # Action items: only kinds and states that can still need someone, read
-        # page by page until exhausted (no cap), before the newest-first
+        # page by page up to the action scan limit, before the newest-first
         # activity window, so routine traffic cannot hide outstanding work.
         action_queries: builtins.list[dict[str, Any]] = [
             {**q, "kinds": _ACTIONABLE_KINDS, "states": _ACTIONABLE_STATES}
@@ -619,6 +637,10 @@ class ThreadService:
         action_queries.append({"originators": {name}, "kinds": {"decision"},
                                "states": _DECISION_OPEN_STATES})
         action_queries.append({"kinds": {"handover"}, "states": {"claim_pending", "in_progress"}})
+        if person is not None and who.owner == person:
+            # Reviewing one's agent is actionable even on an unfollowed stack.
+            action_queries.append({"tentative_voter": name, "kinds": {"decision"},
+                                   "states": {"open"}})
         activity_queries: builtins.list[dict[str, Any]] = [
             *addressed_queries, {"originators": {name}}]
         if followed:
@@ -647,7 +669,12 @@ class ThreadService:
                 cursor = (page[-1].updated_at, page[-1].id)
         for q in activity_queries:
             query = {"scopes": readable, **q}
-            for t in store.list_threads(limit=_FETCH, direct_for=direct_for, **query):
+            # A row just beyond the activity window may already be included
+            # as an action. Probe one more before signalling possible omissions.
+            recent = store.list_threads(limit=_FETCH + 2, direct_for=direct_for, **query)
+            if len(recent) > _FETCH + 1 or any(t.id not in threads for t in recent[_FETCH:]):
+                truncated = True
+            for t in recent[:_FETCH]:
                 threads.setdefault(t.id, t)
         if self.decisions is not None:
             threads = {tid: self.decisions.apply_timeout(t) for tid, t in threads.items()}
@@ -712,11 +739,4 @@ class ThreadService:
                                  f"contact request from {c.sender}", c.state,
                                  c.updated_at, True, name, subject=c.sender,
                                  author=c.sender, source=self.ctx.source(c.sender)))
-        for m in store.list_memberships(participant=name):
-            if m.state == "invited":
-                out.append(InboxItem("membership_invite", None, None, m.project,
-                                     f"invitation to {m.project}", m.state,
-                                     m.updated_at, True, name, subject=m.project,
-                                     author=m.invited_by,
-                                     source=self.ctx.source(m.invited_by or "")))
         return out, truncated

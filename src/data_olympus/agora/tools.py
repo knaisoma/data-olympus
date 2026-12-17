@@ -169,7 +169,8 @@ def register_agora_tools(
     @app.tool(title="Agora Inbox", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_inbox(limit: int = 50, session: str | None = None,
-                    agent_identity: AgentIdentity = "") -> dict[str, Any]:
+                    agent_identity: AgentIdentity = "", offset: int = 0,
+                    invitations_only: bool = False) -> dict[str, Any]:
         """Use Agora for coordination. Follow the project's tracker and communication
         rules. Check existing tickets and intended behavior before suggesting a bug.
         Answer routine questions without creating parallel tasks.
@@ -182,11 +183,14 @@ def register_agora_tools(
         activity. For a person it also lists items addressed to their agents.
         new_headlines counts catch-up headlines since your last catch-up; call
         agora_catch_up to read them. Open an item with agora_thread_get; clear
-        activity with agora_mark_seen. truncated is true when the backlog was
-        only partly scanned (the oldest outstanding items may be missing).
+        activity with agora_mark_seen. Use invitations_only for just project
+        invitations. When truncated, advance offset by the number returned
+        (up to 200). Stop on a short or empty page even if truncated, which
+        can also indicate a bounded scan. Refresh from zero after changes.
         Never waits. For workflow guidance read skill://agora-coordinate/SKILL.md."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
-            items, truncated = threads.inbox_page(actor, limit=limit)
+            items, truncated = threads.inbox_page(
+                actor, limit=limit, offset=offset, invitations_only=invitations_only)
             welcome = {} if choices(agora, actor) else {"onboarding": WELCOME}
             return {**welcome, "items": render_inbox(items, nonce), "truncated": truncated,
                     "new_headlines": highlights.count_since(actor, decisions)}
@@ -310,8 +314,8 @@ def register_agora_tools(
         false, call again with after_seq=last_seq. Follow a headline with
         agora_thread_get(thread_id, around=message_id). An unfiltered view from
         your marker returns ack: pass it to agora_caught_up to move the marker.
-        needs_you_truncated is true when the inbox scan behind needs_you hit its
-        bound; call agora_inbox and work through it."""
+        needs_you_truncated indicates an inbox page or scan limit. Page
+        through agora_inbox and check invitations_only separately."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             cu = highlights.catch_up(
                 actor, threads=threads, decisions=decisions, after_seq=after_seq,

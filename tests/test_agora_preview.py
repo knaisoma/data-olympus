@@ -583,3 +583,124 @@ def test_revoked_originator_can_withdraw_without_text(world):  # noqa: F811
         with pytest.raises(AgoraError, match="contact"):
             world.decisions.withdraw(world.ana, item.id, "new text")
         assert world.decisions.withdraw(world.ana, item.id).state == "withdrawn"
+
+
+@pytest.mark.asyncio
+async def test_unfollowed_stack_vote_review(tmp_kb, tmp_index_path, tmp_path):
+    from data_olympus.agora.threads import DecisionInput, OptionInput
+    from tests.test_agora_web import UI, client, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    agora = app._dolympus_state.agora
+    person = agora.ctx.participant_for
+    scope = "stack:python"
+    if not agora.access.exists(scope):
+        from dataclasses import replace
+        agora.core.scope_create(replace(person("ben"), admin=True), scope)
+    thread = agora.threads.post(person("ben"), scope=scope, audience="everyone",
+                                kind="decision", title="Review me",
+                                decision=DecisionInput(question="Choose",
+                                options=[OptionInput("A"), OptionInput("B")]))
+    vote = agora.decisions.vote(person("ana-claude"), thread.id,
+                                thread.payload["options"][0]["id"], confidence=0.1,
+                                rationale="pending")
+    assert vote.status == "tentative"
+    assert not agora.ctx.store.list_subscriptions("ana")
+    async with client(app) as c:
+        page = await login(c)
+        assert "Review tentative vote" in page.text
+        assert "Review tentative vote" in (await c.get(UI + "notifications")).text
+        data = (await c.post(ROOT + "inbox", headers=ANA, json={})).json()
+        assert any(i["reason"] == "tentative_vote_to_review" and i["thread_id"] == thread.id
+                   for i in data["items"])
+        agora.decisions.review_vote(person("ana"), thread.id, agent="ana-claude", action="drop")
+        assert "Review tentative vote" not in (await c.get(UI + "notifications")).text
+
+
+@pytest.mark.asyncio
+async def test_busy_inbox_can_join(tmp_kb, tmp_index_path, tmp_path):
+    from dataclasses import replace
+
+    from data_olympus.agora.models import EventSpec
+    from tests.test_agora_web import UI, client, csrf, login
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    agora = app._dolympus_state.agora
+    ana, ben = map(agora.ctx.participant_for, ("ana", "ben"))
+    scope = "project:trial"
+    agora.core.scope_create(ben, scope)
+    agora.core.contact(ben, action="request", other="ana")
+    agora.core.contact(ana, action="accept", other="ben")
+    question = agora.threads.post(ben, scope="universal", audience="participant:ana",
+                                   kind="question", title="Question", body="Q")
+    with agora.ctx.store.audited():
+        for i in range(199):
+            agora.ctx.store.create_thread(replace(question, id=f"th_test{i}"), None,
+                                          event=EventSpec("thread_opened", "ben"))
+    agora.core.membership(ben, action="invite", participant="ana", project=scope)
+    async with client(app) as c:
+        page = await login(c)
+        assert ">Join<" in page.text and "Select a project" in page.text
+        assert ">Join<" in (await c.get(UI + "notifications")).text
+        data = (await c.post(ROOT + "inbox", headers=ANA, json={"limit": 200})).json()
+        assert len(data["items"]) == 200 and data["truncated"]
+        assert (await c.post(ROOT + "catch_up", headers=ANA, json={})).json()["needs_you_truncated"]
+        for query in ({"offset": 200}, {"invitations_only": True}):
+            last = (await c.post(ROOT + "inbox", headers=ANA, json=query)).json()
+            assert not last["truncated"] and last["items"][0]["subject"] == scope
+        res = await c.post(UI, data=dict(csrf=csrf(page), action="membership",
+                                         change="accept", project=scope, participant="ana"))
+        assert res.status_code == 303
+        assert ">Join<" not in (await c.get(UI + "notifications")).text
+        assert (await c.get(UI, params={"scope": scope})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_audit_and_state_retention(tmp_kb, tmp_index_path, tmp_path, caplog):
+    import logging
+
+    from tests.test_agora_web import UI, client, csrf, login
+
+    caplog.set_level(logging.INFO)
+    principal = {**PRINCIPALS[0], "name": "retention-person"}
+    name = principal["name"]
+    scope = "project:retention"
+    body = "Retention test private discussion"
+    label = "private-client-label"
+
+    def server(enabled):
+        return _app(tmp_kb, tmp_index_path, tmp_path, principals=[principal], agora_enabled=enabled)
+
+    app = server(True)
+    async with client(app) as c:
+        page = await login(c)
+        assert (await c.post(ROOT + "scope_create", headers=ANA, json={"scope": scope})).is_success
+        res = await c.post(ROOT + "post", headers=ANA, json={
+            "scope": scope, "audience": "everyone", "kind": "discussion", "title": "Plan",
+            "body": body, "agent_identity": label})
+        tid = res.json()["thread"]["id"]
+        for project, mode in ((scope, "notify"), ("", "off")):
+            form = dict(csrf=csrf(page), action="preferences", mode=mode, project=project)
+            assert (await c.post(UI, data=form)).status_code == 303
+        assert (await c.post(ROOT + "inbox", headers=ANA, json={})).status_code == 403
+    audit = tmp_path / "agora" / "audit.log"
+    before = audit.read_bytes()
+    assert name.encode() in before and tid.encode() in before
+    assert body.encode() not in before and label.encode() not in before
+    async with client(server(False)) as c:
+        assert (await c.get(UI)).status_code == 404
+    ctx = server(True)._dolympus_state.agora.ctx
+    assert ctx.store.get_membership(scope, name).state == "active"
+    assert ctx.store.preferences(name) == {scope: "notify", "": "off"}
+    assert ctx.store.list_messages(tid)[0].body == body
+    assert audit.read_bytes() == before and ctx.audit.verify()[0]
+    assert all(value not in caplog.text for value in (name, scope, tid, body, label, "t-ana"))
+
+
+def test_tracker_guidance_parity(monkeypatch):
+    from data_olympus.agora.discovery import TRACKER_GUIDANCE
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    import _kb_agora
+
+    assert _kb_agora.TRACKER_GUIDANCE == TRACKER_GUIDANCE

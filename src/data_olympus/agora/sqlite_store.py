@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS votes (
     status TEXT NOT NULL, reviewed_by TEXT, updated_at REAL NOT NULL,
     PRIMARY KEY (thread_id, voter)
 );
+CREATE INDEX IF NOT EXISTS votes_pending ON votes(voter, thread_id) WHERE status = 'tentative';
 CREATE TABLE IF NOT EXISTS seen (
     participant TEXT NOT NULL, thread_id TEXT NOT NULL, ts REAL NOT NULL,
     PRIMARY KEY (participant, thread_id)
@@ -794,6 +795,7 @@ class SQLiteAgoraStore:
         states: Collection[str] | None = None,
         audiences: Collection[tuple[str, str]] | None = None,
         originators: Collection[str] | None = None,
+        tentative_voter: str | None = None,
         updated_after: float | None = None, limit: int = 100,
         direct_for: Collection[str] | None = None,
         before: tuple[float, str] | None = None,
@@ -811,6 +813,10 @@ class SQLiteAgoraStore:
                 if not values:
                     return []
                 where.append(_in(column, values, params))
+        if tentative_voter is not None:
+            where.append("id IN (SELECT thread_id FROM votes WHERE voter = ? "
+                         "AND status = 'tentative')")
+            params.append(tentative_voter)
         if audiences is not None:
             if not audiences:
                 return []

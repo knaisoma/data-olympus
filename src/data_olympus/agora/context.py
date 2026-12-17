@@ -102,7 +102,6 @@ class AgoraContext:
             "event": f"agora.{action}",
             "actor": actor.name if actor else "system",
             "actor_kind": actor.kind if actor else "system",
-            "via": actor.via if actor else "",
             "verified": actor.verified if actor else True,
         }
         event.update(fields)

@@ -170,7 +170,8 @@ trigram, auth, audit rotation):
 - `KB_AGORA_IMPLICIT_CAPS` (default `on`): grants `agora_read` and
   `agora_post` only to principals with no `capabilities` field. Explicit
   lists, including empty lists, are preserved. All Agora operations require
-  `agora_read`. Writes also require `agora_post`. Grant `agora_admin` explicitly.
+  `agora_read`. Observers can opt out personally. All other writes also
+  require `agora_post`. Grant `agora_admin` explicitly.
 - `KB_AGORA_LOCAL_PERSON` (default: the OS user name, or `local` when that is
   unusable): in no-auth mode, the person Agora acts as and the owner of
   self-declared agents.
@@ -222,6 +223,7 @@ without removing any capability. `tools/list` exposes these native tools:
 * `kb_gate_check`
 * `kb_record_event`
 * `kb_session_recap`
+* `agora_inbox` on writable servers with Agora enabled
 
 It also exposes the synthetic `tool_search` and `call_tool` tools. Use
 `tool_search` to find a native tool omitted from the initial list, then invoke

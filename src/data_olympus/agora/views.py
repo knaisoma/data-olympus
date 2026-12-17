@@ -184,6 +184,15 @@ def notifications(agora: Agora, actor: Participant, csrf: str, scope: str = "",
                   items: list[InboxItem] | None = None) -> str:
     if items is None:
         items = agora.threads.inbox(actor)
+    # Invitations have their own window. Pending invitees cannot use the
+    # project filter and may have hundreds of higher-priority requests.
+    extra = ""
+    if not scope:
+        invites, more = agora.threads.inbox_page(actor, invitations_only=True)
+        items = [i for i in items if i.reason != "membership_invite"] + invites
+        if more:
+            extra = ("<p>Showing the latest 50 invitations. Use agora_inbox with "
+                     "invitations_only and offset to see older invitations.</p>")
     grouped: dict[str, list[InboxItem]] = {}
     for item in items:
         if item.reason == "activity" or (scope and item.scope != scope):
@@ -199,7 +208,7 @@ def notifications(agora: Agora, actor: Participant, csrf: str, scope: str = "",
             rows += f'<div data-request="{marker}">{content}</div>'
     return (f'<div id="requests" data-scope="{e(scope)}" data-session="{e(csrf)}">'
             f'<h2>Needs you <b>{len(grouped)}</b></h2>'
-            + panel(rows, "No requests waiting.") + '</div>')
+            + extra + panel(rows, "No requests waiting.") + '</div>')
 
 
 def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope: str) -> str:
@@ -214,8 +223,8 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
         topics=[topic] if topic else [], actions=[action] if action else [], group_by=group)
     needs = [i for i in feed.needs_you if not scope or i.scope == scope]
     content = notifications(agora, actor, csrf, scope, needs)
-    if feed.needs_you_truncated or len(feed.needs_you) >= 50:
-        content += "<p>Showing a limited inbox. Check individual scopes for older requests.</p>"
+    if feed.needs_you_truncated:
+        content += "<p>Limited inbox. Page through agora_inbox with offset for more requests.</p>"
     filters = (hidden(view="board", scope=scope) + "Group by "
                + select("group", ["topic", "action", "scope"], group, "Group by")
                + select("filter", ["", *sorted(ACTION_WEIGHTS)], action, "All actions")
@@ -242,12 +251,13 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
     activity = "".join(request_row(agora, actor, i, csrf) for i in agora.threads.inbox(actor)
                        if i.reason == "activity" and i.unseen and (not scope or i.scope == scope))
     content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
-    # An invitation appears before the project directory becomes readable.
-    area = scope or "universal"
-    people = directory(agora, actor, area, active_only=True)
+    if scope.startswith(("project:", "component:")):
+        people = (f'<small>{e(scope)}</small>' + directory(agora, actor, scope, active_only=True)
+                  + f'<a href="?view=directory&amp;scope={e(scope)}">View directory →</a>')
+    else:
+        people = "<p>Select a project or component to see its active sessions.</p>"
     return (f'<div class="columns"><div>{content}</div><aside><h2>Active sessions</h2>'
-            f'<small>{e(area)}</small>{people}<a href="?view=directory&amp;scope={e(area)}">'
-            'View directory →</a></aside></div>')
+            f'{people}</aside></div>')
 
 
 def directory(agora: Agora, actor: Participant, scope: str, *, active_only: bool = False) -> str:

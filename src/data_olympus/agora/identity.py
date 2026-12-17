@@ -26,7 +26,7 @@ def resolve_participant(
 ) -> Participant:
     identity = (agent_identity or "").strip()
     if identity:
-        # The label is stored with messages and in the audit log: never a
+        # The label is stored with messages: never a
         # secret, and never echoed back when it looks like one.
         scan = scan_postimage_for_secrets(postimage=identity)
         if not scan.ok:

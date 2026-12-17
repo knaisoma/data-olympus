@@ -364,8 +364,16 @@
           "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
           "type": "string"
         },
+        "invitations_only": {
+          "default": false,
+          "type": "boolean"
+        },
         "limit": {
           "default": 50,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
           "type": "integer"
         },
         "session": {
@@ -2513,8 +2521,16 @@
           "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
           "type": "string"
         },
+        "invitations_only": {
+          "default": false,
+          "type": "boolean"
+        },
         "limit": {
           "default": 50,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
           "type": "integer"
         },
         "session": {

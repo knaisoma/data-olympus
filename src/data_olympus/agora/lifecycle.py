@@ -408,7 +408,7 @@ class HandoverService:
             except OSError:
                 raise
             except Exception:
-                logger.exception("Could not apply %s to thread %s", action, thread_id)
+                logger.error("Could not apply Agora timer action %s", action)
         return count
 
     def run_timers(self) -> TimerReport:
