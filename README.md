@@ -16,6 +16,38 @@ It governs *decisions*, not code. When an agent is about to make a choice (a lib
 
 **Status: pre-1.0 beta. Stable releases are distributed through PyPI and GHCR.**
 
+## Works with
+
+data-olympus registers as an MCP server with coding agents, and installs its
+enforcement gate on each agent's own hook or instructions surface. The strength
+of the gate depends on what that surface can block, so the tiers below repeat the
+words of the per-agent table in
+[docs/enforcement.md](docs/enforcement.md#per-agent-providers), which stays the
+authoritative list.
+
+| Agent | Enforcement tier | Register with |
+|---|---|---|
+| Claude Code | hard | [quickstart](docs/quickstart.md#3-connect-coding-agents), [manual steps](docs/adoption.md#manual-per-agent-registration) |
+| Codex | hard | [quickstart](docs/quickstart.md#3-connect-coding-agents), [manual steps](docs/adoption.md#manual-per-agent-registration) |
+| Gemini | hard | [quickstart](docs/quickstart.md#3-connect-coding-agents), [manual steps](docs/adoption.md#manual-per-agent-registration) |
+| OpenCode | hard (with caveat) | [quickstart](docs/quickstart.md#3-connect-coding-agents), [manual steps](docs/adoption.md#manual-per-agent-registration) |
+| Copilot CLI | soft | [enforcement install commands](docs/enforcement.md#install-commands) |
+| Copilot IDE | soft | [enforcement install commands](docs/enforcement.md#install-commands) |
+| Antigravity | hard (with caveat) | [manual steps](docs/adoption.md#manual-per-agent-registration) |
+
+The guided setup (`data-olympus setup`) detects Claude Code, Codex, Gemini, and
+OpenCode on the machine and writes each one's MCP registration; see
+[docs/adoption.md](docs/adoption.md#7-wire-an-agent) for the full wiring guide.
+The two Copilot variants have no MCP registration in that guide: they are wired
+through the managed instructions block described in
+[docs/enforcement.md](docs/enforcement.md#per-agent-providers). Antigravity
+shares Gemini's MCP registration path (`~/.gemini/settings.json`) and its gate
+is the hook entry that `kb enforce install --agent antigravity` writes into
+`~/.gemini/config/hooks.json`. The caveat: user and workspace hooks there fail
+open on execution errors, so `kb enforce doctor` is the operator's signal that
+enforcement is live (see
+[docs/enforcement.md](docs/enforcement.md#antigravity-hard-with-a-fail-open-caveat)).
+
 ## Why
 
 - **Portable, no lock-in.** The entire KB is a directory of markdown files in git. No database, no proprietary schema, no vendor.
