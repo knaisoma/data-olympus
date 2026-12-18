@@ -179,6 +179,44 @@ def test_hook_partial_reminders_are_labelled_even_with_zero_visible_items(peer):
     assert "partial" in run(KB, "agora", "status").lower()
 
 
+@pytest.mark.parametrize(("agent", "dialect"), [
+    ("claude-code", "claude"), ("codex", "claude"), ("gemini", "gemini"),
+])
+def test_shell_interrupted_after_confirmation(peer, tmp_path, agent, dialect):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    replies["session_heartbeat"]["acknowledged"] = True
+    # Interrupt the installed CLI after the peer confirms the batch but
+    # before the process can exit normally. The parent still has stdout.
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    marker = '            if ack.get("acknowledged") is not True:'
+    assert cli.count(marker) == 1
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, '            if ack.get("acknowledged") is True:\n'
+                '                os.kill(os.getpid(), signal.SIGTERM)\n' + marker))
+    output = run(hook, "session-start", "--agent", agent, "--dialect", dialect)
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    if dialect == "gemini":
+        output = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "Stop work on these hand-overs thr_123." in output and "Pause work" in output
+
+
+@pytest.mark.parametrize("line", ["unrelated", "Agora is on for project:one\\ninvalid"])
+def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    kb = tmp_path / "kb"
+    kb.write_text(f"#!/bin/sh\nprintf '{line}'\nexit 1\n")
+    kb.chmod(0o700)
+    assert not run(hook, "session-start", "--agent", "codex")
+
+
 def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     requests, replies, streams = peer
     streams.append("")

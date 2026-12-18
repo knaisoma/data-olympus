@@ -373,3 +373,18 @@ def test_unavailable_held_work_pauses_without_disclosing_thread(world, monkeypat
         monkeypatch.setattr(world.ctx, "principal_lookup", lookup)
         restored = wire_agora(world.ctx).sessions.start(actor, **args)
         assert not restored.pause_required and restored.held[0].thread.id == thread.id
+
+
+def test_foreground_notice_batch_pauses_until_caught_up(world):
+    from data_olympus.agora.models import SessionNotice
+    from tests.agora_world import start
+
+    sid = start(world, world.ben_claude).id
+    ids = [world.pool_handover().id for _ in range(101)]
+    for tid in ids:
+        world.store.add_notice(SessionNotice(sid, tid, "released", world.clock()))
+    first, pause = world.sessions.deliver(sid)
+    assert pause and [n.thread_id for n in first] == ids[:100]
+    remaining, pause = world.sessions.deliver(sid)
+    assert not pause and [n.thread_id for n in remaining] == ids[100:]
+    assert world.sessions.deliver(sid) == ([], False)

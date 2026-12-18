@@ -1359,7 +1359,7 @@ class SQLiteAgoraStore:
                 if visible is not None and not visible(notice):
                     withheld = True
                     continue
-                if not consume and len(batch) == 100:
+                if len(batch) == 100:
                     more = True
                     break
                 notices.append(notice)

@@ -156,7 +156,12 @@ with the project owner before continuing. End the affected session after
 reconciling its work, then start a fresh session. Changing owners does
 not authorize the new owner to inspect the pending private notice. The server withholds private
 details and keeps the instruction pending for authorized retrieval.
-Update the server and hook together.
+Update the server and hook together. If a hook is interrupted after the
+status line is available, check the instructions and pause before continuing.
+Foreground calls deliver at most 100 visible notices at once. If a call
+reports a pause, use compact resume to check the remaining notices.
+Reconcile all work before ending a session. An ended session cannot
+resume. Stop all its work even if some notices were unavailable.
 
 ## Desktop notifications
 

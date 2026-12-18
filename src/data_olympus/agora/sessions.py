@@ -164,9 +164,9 @@ class SessionService:
         actor = self.ctx.participant_for(session.participant)
         if actor is None:
             return [], True
-        batch, _, _, withheld = self.ctx.store.notice_batch(
+        batch, _, more, withheld = self.ctx.store.notice_batch(
             session.id, consume=True, visible=lambda n: self._visible(actor, session, n))
-        return batch, withheld or self._blocked_handover(actor, session)
+        return batch, more or withheld or self._blocked_handover(actor, session)
 
     def _visible(self, actor: Participant, session: AgentSession, notice: SessionNotice) -> bool:
         thread = self.ctx.store.get_thread(notice.thread_id)
