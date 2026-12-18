@@ -235,7 +235,7 @@ Two cohorts of products were heavily marketed through late 2025 and early 2026 i
 
 **Where that is a deliberate decision:** data-olympus positions semantic recall as complementary RAG's job; these products are essentially that layer.
 
-**Where they are complementary:** run a memory layer for evolving, semantic, episodic recall and data-olympus for the stable, governed engineering rules that must not drift. Different category, largely complementary.
+**Where they are complementary:** run a memory layer for evolving, semantic, episodic recall and data-olympus for the stable, governed engineering rules that must not drift. Different category, largely complementary. For how the two coexist in one agent setup (separate server, rule-over-memory precedence, pointer-not-copy notes), see [`docs/session-memory.md`](session-memory.md).
 
 ### Spec-driven coding tools (AWS Kiro, GitHub Spec Kit, Tessl)
 

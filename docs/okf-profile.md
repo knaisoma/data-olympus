@@ -440,6 +440,8 @@ enforcement-timing change with **no** version bump (see section 2 above).
   model, runtime envelope), 9 (conformance), 10 (versioning), and 11
   (relationship to other formats).
 - [`docs/comparison.md`](comparison.md) for the full competitive landscape.
+- [`docs/session-memory.md`](session-memory.md) for how the governed store
+  sits beside a session-memory store at runtime (precedence, not products).
 - [`docs/enforcement.md`](enforcement.md) for the `kb_consult` gate this
   document's section 3 summarizes.
 - [`docs/operations.md`](operations.md) for the maintenance ledger's operator-
