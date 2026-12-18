@@ -150,6 +150,10 @@ After displaying the instructions, pass the returned `notice_receipt` as
 `renew_only=true`. If `acknowledged` is false, fetch the pending batch again.
 Interrupted delivery or a changed batch can repeat a notice. If `more_notices` is true, pause all work and repeat the resume
 and confirmation until caught up. Always check ownership before resuming.
+If `pause_required` is true, stop work. If there are no more pages, an
+instruction could not be shown with your current access. Verify ownership
+with the project owner before continuing. The server withholds private
+details and keeps the instruction pending for authorized retrieval.
 Update the server and hook together.
 
 ## Desktop notifications

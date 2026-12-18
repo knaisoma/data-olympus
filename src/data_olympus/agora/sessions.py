@@ -39,6 +39,7 @@ class SessionStart:
     notices: list[SessionNotice]
     notice_receipt: str | None
     more_notices: bool
+    pause_required: bool
 
 
 class SessionService:
@@ -86,8 +87,9 @@ class SessionService:
                                    cast("Autonomy", autonomy or "notify"), "active", now, now)
             self.ctx.store.create_session(session, limit=MAX_SESSIONS_PER_PARTICIPANT)
             self.ctx.record("session.start", actor, session=session.id, scope=scope)
-        batch, receipt, more = self.ctx.store.notice_batch(session.id)
-        return SessionStart(session, held, self._visible(actor, session, batch), receipt, more)
+        batch, receipt, more, withheld = self.ctx.store.notice_batch(
+            session.id, visible=lambda n: self._visible(actor, session, n))
+        return SessionStart(session, held, batch, receipt, more, more or withheld)
 
     def _owned(self, actor: Participant, session_id: str) -> AgentSession:
         s = self.ctx.store.get_session(session_id)
@@ -135,20 +137,31 @@ class SessionService:
                 self.ctx.record("session.expire", None, session=s.id, scope=s.scope)
         return changes
 
+    @audited
+    def acknowledge(self, actor: Participant, session_id: str, receipt: str) -> bool:
+        session = self._owned(actor, session_id)
+        _, expected, _, _ = self.ctx.store.notice_batch(
+            session.id, ack=receipt, visible=lambda n: self._visible(actor, session, n))
+        return expected == receipt
+
     def notices(self, session_id: str) -> list[SessionNotice]:
+        return self.deliver(session_id)[0]
+
+    @audited
+    def deliver(self, session_id: str) -> tuple[list[SessionNotice], bool]:
         session = self.ctx.store.get_session(session_id)
         if session is None:
-            return []
+            return [], False
         actor = self.ctx.participant_for(session.participant)
         if actor is None:
-            return []
-        return self._visible(actor, session, self.ctx.store.take_notices(session_id))
+            return [], True
+        batch, _, _, withheld = self.ctx.store.notice_batch(
+            session.id, consume=True, visible=lambda n: self._visible(actor, session, n))
+        return batch, withheld
 
-    def _visible(self, actor: Participant, session: AgentSession,
-                 notices: list[SessionNotice]) -> list[SessionNotice]:
-        session_id = session.id
-        return [notice for notice in notices
-                if (thread := self.ctx.store.get_thread(notice.thread_id)) is not None
-                and not (thread.state == "in_progress" and thread.holding_session == session_id)
+    def _visible(self, actor: Participant, session: AgentSession, notice: SessionNotice) -> bool:
+        thread = self.ctx.store.get_thread(notice.thread_id)
+        return (thread is not None
+                and not (thread.state == "in_progress" and thread.holding_session == session.id)
                 and project_of(thread.scope) == project_of(session.scope)
-                and self.access.can_read_thread(actor, thread)]
+                and self.access.can_read_thread(actor, thread))

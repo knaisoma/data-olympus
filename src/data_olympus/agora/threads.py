@@ -343,6 +343,10 @@ class ThreadService:
             if self.decisions is None or decision is None:
                 raise AgoraError("invalid", "a decision request needs its question")
             payload, timeout_at = self.decisions.build_payload(actor, decision, now)
+            if decision.approver is None:
+                decider = self.ctx.participant_for(actor.accountable)
+                if decider is None or not self.access.can_read_scope(decider, record):
+                    raise AgoraError("forbidden", "The default decider is unavailable.")
             if decision.approver is not None:
                 target = self.ctx.participant_for(audience_value)
                 if (audience_type != "participant" or audience_value != decision.approver

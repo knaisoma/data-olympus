@@ -130,7 +130,10 @@ def test_restarting_after_owner_changes_keeps_history_read_only(world):
     assert not any(i.thread_id == t.id for i in changed.core.audit_for(world.carol))
     world.reassign_owner("ben-claude", "ben")
     restored = wire_agora(world.ctx)
-    assert restored.threads.get(world.ben, t.id).thread.state == "archived"
+    archived = restored.threads.get(world.ben, t.id).thread
+    assert archived.state == "archived" and archived.payload["_prior_state"] == "offered"
+    assert sum(e["event"] == "agora.thread.archive" and e.get("thread") == t.id
+               for e in world.ctx.audit.iter_filtered()) == 1
     with pytest.raises(AgoraError, match="new thread"):
         restored.threads.reply(world.ben, t.id, "continue")
     assert restored.threads.reply(world.ben, world.handover("ben-claude").id, "new conversation")
@@ -141,10 +144,10 @@ def test_notice_receipt_only_confirms_first_page(world):
 
     for number in range(101):
         world.store.add_notice(SessionNotice("session", f"t{number}", "ended", world.clock()))
-    batch, receipt, more = world.store.notice_batch("session")
+    batch, receipt, more, _ = world.store.notice_batch("session")
     assert len(batch) == 100 and more and receipt
     world.store.notice_batch("session", ack=receipt)
-    [last], newer, more = world.store.notice_batch("session")
+    [last], newer, more, _ = world.store.notice_batch("session")
     assert not more and newer != receipt and last.thread_id == "t100"
     world.store.notice_batch("session", ack=receipt)
     assert world.store.take_notices("session") == [last]
@@ -181,3 +184,74 @@ def test_local_legacy_direct_cannot_infer_recipient(tmp_path):
     assert not service.access.can_read_thread(target, original)
     with pytest.raises(AgoraError, match="new thread"):
         service.threads.reply(sender, original.id, "continue")
+
+
+def test_confirming_visible_batch_preserves_hidden_notice(world):
+    from tests.agora_world import start
+
+    agent = world.ben_claude
+    sid = start(world, agent).id
+    t = world.handover(agent.name)
+    world.lifecycle.respond(agent, t.id, "accept", session=sid)
+    world.lifecycle.respond(world.ben, t.id, "done", outcome="Done")
+    public = world.pool_handover()
+    world.lifecycle.respond(agent, public.id, "claim", session=sid)
+    world.lifecycle.respond(world.ben, public.id, "approve_claim")
+    world.lifecycle.respond(world.ben, public.id, "release", outcome="Stop")
+    args = dict(scope=SCOPE, host="local", tool="codex", resume=sid)
+    full = world.sessions.start(agent, **args)
+    assert {n.thread_id for n in full.notices} == {t.id, public.id}
+    world.reassign_owner(agent.name, "carol")
+    moved = world.ctx.participant_for(agent.name)
+    batch = world.sessions.start(moved, **args, compact=True)
+    assert [n.thread_id for n in batch.notices] == [public.id]
+    assert batch.pause_required
+    assert batch.notice_receipt and batch.notice_receipt != full.notice_receipt
+    assert not world.sessions.acknowledge(moved, sid, full.notice_receipt)
+    assert world.sessions.acknowledge(moved, sid, batch.notice_receipt)
+    hidden = world.sessions.start(moved, **args, compact=True)
+    assert hidden.notice_receipt is None and not hidden.notices and hidden.pause_required
+    assert world.sessions.deliver(sid) == ([], True)
+    world.reassign_owner(agent.name, "ben")
+    assert [n.thread_id for n in world.sessions.start(agent, **args).notices] == [t.id]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_read_only_direct_cannot_unpin(world, legacy):
+    from dataclasses import replace
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.models import EventSpec, ThreadWrite
+
+    t = world.handover("ben-claude")
+    msg = world.threads.reply(world.ana, t.id, "Remember")
+    pin = world.highlights.pin(world.ana, message_id=msg.id, headline="A reminder")
+    if legacy:
+        data = {k: v for k, v in t.payload.items() if k != "_recipient"}
+        world.store.update_thread_if(t.id, lambda fresh: ThreadWrite(
+            replace(fresh, payload=data), None, None, EventSpec("thread_state", "system")))
+    else:
+        world.reassign_owner("ben-claude", "carol")
+    reopened = wire_agora(world.ctx)
+    with pytest.raises(AgoraError, match="new thread"):
+        reopened.highlights.unpin(world.ana, pin.id)
+    assert world.store.get_highlight(pin.id).pinned_by == "ana"
+
+
+def test_admin_originator_must_honor_contact_revocation(world):
+    t = world.handover("ben", by=world.admin)
+    world.core.contact(world.ben, action="revoke", other="admin")
+    with pytest.raises(AgoraError, match="contact_required"):
+        world.threads.reply(world.admin, t.id, "continue")
+
+
+def test_admin_agent_cannot_assign_decision_to_owner_outside_project(world):
+    from dataclasses import replace
+
+    scope = "project:private"
+    world.core.scope_create(world.ben, scope)
+    admin_agent = replace(world.ana_claude, admin=True)
+    with pytest.raises(AgoraError, match="available"):
+        world.threads.post(admin_agent, scope=scope, kind="decision",
+                           audience="everyone", title="Choose",
+                           decision=DecisionInput(question="Choose?"))

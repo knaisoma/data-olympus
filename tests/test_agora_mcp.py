@@ -35,7 +35,7 @@ def _app(tmp_kb: Path, tmp_index_path: Path, state: Path, *, agora_enabled: bool
     cfg = dataclasses.replace(
         load_config(),
         kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="",
-        agora_enabled=agora_enabled,
+        agora_enabled=agora_enabled, ledger_path=str(state / "ledger.json"),
         agora_state_path=str(state / "agora" / "agora.db"),
         agora_audit_log_path=str(state / "agora" / "audit.log"),
         tool_discovery_mode=mode,  # type: ignore[arg-type]

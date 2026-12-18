@@ -177,8 +177,10 @@ class Access:
         if not reader:
             return False
         for snapshot in (thread.source, thread.payload.get("_recipient")):
-            if snapshot and (snapshot == reader.source or
-                             (reader.kind == "person" and reader.name == snapshot["person"])):
+            if not isinstance(snapshot, dict):
+                continue
+            if (snapshot == reader.source
+                    or (reader.kind == "person" and reader.name == snapshot.get("person"))):
                 return True
         return False
 
@@ -247,7 +249,7 @@ class Access:
         recipient's side (the addressee or its owner) can always answer.
         Withdrawal and takeover recovery without new text stay available."""
         self.require_current_parties(thread)
-        if thread.audience_type != "participant" or actor.admin:
+        if thread.audience_type != "participant":
             return
         recipient = thread.audience_value
         rec = self.ctx.known(recipient)

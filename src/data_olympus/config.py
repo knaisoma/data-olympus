@@ -873,10 +873,10 @@ def load_config() -> Config:
     # no values).
     try:
         auth_principals = parse_principals_env(os.getenv("KB_AUTH_PRINCIPALS", ""))
-    except ValueError:
+    except ValueError as exc:
         if not auth_required:
             raise
-        raise ValueError("KB_AUTH_REQUIRED is set but KB_AUTH_PRINCIPALS is invalid") from None
+        raise ValueError(f"KB_AUTH_REQUIRED is set but {exc}") from None
     if auth_required:
         check_auth_required(auth_token, auth_principals)
     consult_ttl_sec = int(os.getenv("KB_CONSULT_TTL_SEC", "300"))

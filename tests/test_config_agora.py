@@ -402,3 +402,17 @@ def test_loaded_config_protects_actual_storage(tmp_path, monkeypatch, override):
                   ledger_path=cfg.agora_audit_log_path if override == "ledger" else None,
                   sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
     assert not list(tmp_path.iterdir())
+
+
+def test_supplied_ledger_used_when_override_omitted(tmp_path, monkeypatch):
+    from data_olympus.server import build_app
+
+    ledger = tmp_path / "ledger.json"
+    monkeypatch.setenv("KB_LEDGER_PATH", str(ledger))
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    cfg = load_config()
+    app = build_app(kb_main_path=tmp_path, kb_index_path=cfg.kb_index_path,
+                    sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
+    app._dolympus_state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
+    assert ledger.is_file()

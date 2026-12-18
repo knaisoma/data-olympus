@@ -112,7 +112,11 @@ when case and Unicode normalization differ between filesystems. The startup
 check uses case folding and canonical Unicode decomposition even on
 case-sensitive systems. It does not create probe files. Keep directory
 ownership and links stable while the server is running.
+Reserve the KB index, its SQLite sidecars and temporary rebuild namespace
+and the consultation ledger separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
+With writable Agora enabled, use the configured index and ledger paths too.
+Omitting the ledger argument uses the configured ledger in this case.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in

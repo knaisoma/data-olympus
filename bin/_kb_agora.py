@@ -110,7 +110,7 @@ class Client:
             self.headers["Authorization"] = f"Bearer {bearer}"
         self.receipt = None
         self.resumed = None
-        self.more_notices = False
+        self.pause_required = False
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])
         self.state = CONFIG / "sessions" / (hashlib.sha256(key.encode()).hexdigest() + ".session")
@@ -193,7 +193,7 @@ class Client:
         os.replace(f.name, self.state)
         self.receipt = result.get("notice_receipt")
         self.resumed = result["session"]["id"]
-        self.more_notices = result.get("more_notices", False)
+        self.pause_required = result.get("pause_required") or result.get("more_notices")
         return result.get("notices", [])
 
 
@@ -281,12 +281,14 @@ def show_status(args):
               f"{int(status['stalled'])} stalled, {int(status['new_headlines'])} new headlines."
               f"{note}{notice_summary(status.get('notices', []))}"
               + (" Pause all work and check session notices before continuing."
-                 if client.more_notices else ""), flush=True)
+                 if client.pause_required else ""), flush=True)
         # A timeout, truncated response or failed output must leave instructions
         # pending. Never consume a newer notice while confirming this batch.
         if client.receipt:
-            client.call("session_heartbeat", session=client.resumed, renew_only=True,
-                        ack_notices=client.receipt)
+            ack = client.call("session_heartbeat", session=client.resumed, renew_only=True,
+                              ack_notices=client.receipt)
+            if ack.get("acknowledged") is not True:
+                print("Pause work and retrieve the changed session notices.", flush=True)
 
 
 class WatchConsent:

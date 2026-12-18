@@ -45,7 +45,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-* Direct Agora conversations stay with their original participants and owners. Reassignment requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
+* Direct Agora conversations stay with their original participants and owners. A confirmed transfer archives the conversation, ends its active lease and requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
 * Writable Agora servers reject storage conflicts with the KB index, its rebuild files and SQLite sidecars, and the consultation ledger before opening the database.
 
 * Write audit events now accept only registered scanner rule names and literal boolean override flags. For custom rules the audit log records only the generated rule ID, such as `custom_1`. Captures rejected by the credential scanner use a fixed audit reason. The response still identifies the matching rule. When resolving a proposal, omit `override_secret_scan` or pass a boolean. REST, MCP and Python reject strings, numbers and null for this option.
@@ -63,7 +63,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-* A compact session resume keeps stop notices pending until the client confirms delivery. Update hooks with the server and [review local attendance retention](docs/agora-clients.md#removing-local-attendance-records).
+* Session resumes keep stop notices pending until confirmation. Older hooks can repeat notices. Stop work on `pause_required` and check ownership before continuing. Update hooks with the server and [review local attendance retention](docs/agora-clients.md#removing-local-attendance-records).
 * Browser inboxes refresh when access is removed and can alert on requests that arrive as the board connects. Decisions check the default decider's availability and overdue requests leave open listings.
 
 * `kb enforce install --all` now reports failure when the OpenCode plugin cannot be installed because its version is unknown. Set `KB_OPENCODE_MAJOR=1` or `2` when installing for a system without the executable (#492).

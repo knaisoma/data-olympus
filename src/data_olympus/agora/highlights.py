@@ -260,6 +260,11 @@ class HighlightService:
             else None
         if h is None or not self.visible(actor, h):
             raise AgoraError("not_found", "no such headline")
+        if h.thread_id:
+            thread = self.ctx.store.get_thread(h.thread_id)
+            if thread is None:
+                raise AgoraError("not_found", "no such thread")
+            self.access.require_current_parties(thread)
         if h.pinned_by is None:
             raise AgoraError("conflict", "the headline is not pinned")
         from data_olympus.agora.access import project_of

@@ -1341,31 +1341,38 @@ class SQLiteAgoraStore:
 
     def notice_batch(
         self, session_id: str, *, ack: str | None = None,
-    ) -> tuple[list[SessionNotice], str | None, bool]:
+        visible: Callable[[SessionNotice], bool] | None = None, consume: bool = False,
+    ) -> tuple[list[SessionNotice], str | None, bool, bool]:
         """Resume is a peek. Acknowledge only the same ordered batch atomically."""
         with self._write() as conn:
             rows = conn.execute(
                 "SELECT rowid, thread_id, reason, created_at FROM session_notices "
-                "WHERE session_id=? AND delivered=0 ORDER BY rowid LIMIT 101",
-                (session_id,)).fetchall()
-            if not rows:
-                return [], None, False
-            batch = [tuple(row) for row in rows[:100]]
+                "WHERE session_id=? AND delivered=0 ORDER BY rowid", (session_id,))
+            batch: list[tuple[Any, ...]] = []
+            notices = []
+            more = withheld = False
+            for row in rows:
+                notice = SessionNotice(session_id, row["thread_id"], row["reason"],
+                                       row["created_at"])
+                if visible is not None and not visible(notice):
+                    withheld = True
+                    continue
+                if not consume and len(batch) == 100:
+                    more = True
+                    break
+                notices.append(notice)
+                batch.append(tuple(row))
+            if not batch:
+                return [], None, False, withheld
             receipt = hashlib.sha256(json.dumps([session_id, batch]).encode()).hexdigest()
-            if ack == receipt:
+            if consume or ack == receipt:
                 conn.executemany("UPDATE session_notices SET delivered=1 "
                                  "WHERE session_id=? AND rowid=?",
                                  [(session_id, row[0]) for row in batch])
-            notices = [SessionNotice(session_id, tid, reason, at) for _, tid, reason, at in batch]
-            return notices, receipt, len(rows) > len(batch)
+            return notices, receipt, more, withheld
 
     def take_notices(self, session_id: str) -> list[SessionNotice]:
-        with self._write() as conn:
-            rows = conn.execute(
-                "UPDATE session_notices SET delivered=1 WHERE session_id=? AND delivered=0 "
-                "RETURNING thread_id, reason, created_at", (session_id,))
-            return [SessionNotice(session_id, r["thread_id"], r["reason"], r["created_at"])
-                    for r in rows]
+        return self.notice_batch(session_id, consume=True)[0]
 
     # --- ordered, durable event log --------------------------------------
     @staticmethod

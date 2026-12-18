@@ -160,7 +160,10 @@ def register_agora_tools(
                 agora.sessions.require(actor, session)
             fields = fn(actor, new_nonce())
             if session is not None:
-                fields["session_notices"] = [asdict(n) for n in agora.sessions.notices(session)]
+                notices, pause = agora.sessions.deliver(session)
+                fields["session_notices"] = [asdict(n) for n in notices]
+                if pause:
+                    fields["pause_required"] = True
             return envelope(**fields)
         except AgoraError as e:
             return error(e.code, e.message)
@@ -673,6 +676,7 @@ def register_agora_tools(
                 thread = render_thread(item.thread, nonce)
                 held.append({"thread": thread, "checkpoint": thread["payload"].get("checkpoint")})
             return {"session": render_session(start.session, nonce), "held": held,
+                    "pause_required": start.pause_required,
                     "notice_receipt": start.notice_receipt, "more_notices": start.more_notices,
                     "notices": [asdict(n) for n in start.notices]}
         return run(agent_identity, None, True, fn)
@@ -689,12 +693,12 @@ def register_agora_tools(
                 raise AgoraError("invalid", "Use renew_only to acknowledge a resume batch.")
             current = agora.sessions.heartbeat(actor, session)
             if ack_notices is not None:
-                _, receipt, _ = agora.ctx.store.notice_batch(current.id, ack=ack_notices)
+                accepted = agora.sessions.acknowledge(actor, current.id, ack_notices)
                 return {"session": render_session(current, nonce), "session_notices": [],
-                        "acknowledged": receipt == ack_notices}
-            return {"session": render_session(current, nonce),
-                    "session_notices": [] if renew_only else [
-                        asdict(n) for n in agora.sessions.notices(session)]}
+                        "acknowledged": accepted}
+            notices, pause = ([], False) if renew_only else agora.sessions.deliver(session)
+            return {"session": render_session(current, nonce), "pause_required": pause,
+                    "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora End Session", annotations=DESTRUCTIVE_WRITE_TOOL)
@@ -703,8 +707,9 @@ def register_agora_tools(
         """End your session permanently. Held work stalls until moved or taken over."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             ended = agora.sessions.end(actor, session)
-            return {"session": render_session(ended, nonce),
-                    "session_notices": [asdict(n) for n in agora.sessions.notices(session)]}
+            notices, pause = agora.sessions.deliver(session)
+            return {"session": render_session(ended, nonce), "pause_required": pause,
+                    "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora Request Status", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)

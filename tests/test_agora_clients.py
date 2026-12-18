@@ -186,9 +186,12 @@ def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     config.parent.mkdir(parents=True)
     config.write_text('auto_attend = "notify"\nscopes = ["project:one"]')
     assert ", attending." in run(HOOK, "session-start", "--agent", "codex")
+    replies["session_start"]["pause_required"] = True
     replies["session_start"]["notice_receipt"] = "b" * 64
     replies["session_start"]["notices"] = [dict(reason="moved", thread_id="thr_123")]
-    assert "thr_123" in run(HOOK, "session-start", "--agent", "codex")
+    replies["session_heartbeat"]["acknowledged"] = False
+    output = run(HOOK, "session-start", "--agent", "codex")
+    assert "thr_123" in output and "Pause work" in output and "Pause all work" in output
     sessions = [r[1] for r in requests if r[0] == "session_start"]
     assert sessions[0].get("resume") is None
     assert sessions[1]["resume"] == "test-id"
