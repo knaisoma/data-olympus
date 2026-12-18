@@ -159,19 +159,21 @@ class Thread:
         return self.payload.get("_source")
 
     def party_source(self, name: str, *, opening: bool = False) -> dict[str, str | None] | None:
-        """A public originator can act again under a different owner.
+        """Only direct threads with both snapshots bind later actions.
 
-        Only direct threads enforce the original parties for later writes.
+        Earlier previews allowed reassigned agents to write after a transfer.
+        The opening snapshot alone cannot establish who owned later activity.
         """
-        if name == self.originator and (opening or self.audience_type == "participant"):
+        if opening and name == self.originator:
             return self.source
-        if self.audience_type == "participant" and name == self.audience_value:
-            return self.payload.get("_recipient")
+        recipient: dict[str, str | None] | None = self.payload.get("_recipient")
+        if self.audience_type != "participant" or not self.source or not recipient:
+            return None
+        if name == self.originator:
+            return self.source
+        if name == self.audience_value:
+            return recipient
         return None
-
-    def message_source(self, message: Message) -> dict[str, str | None] | None:
-        return self.party_source(message.author,
-                                 opening=message.id == self.payload.get("_opening_message"))
 
     @property
     def waiting_for(self) -> str | None:

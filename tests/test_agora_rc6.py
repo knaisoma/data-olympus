@@ -166,6 +166,56 @@ def test_missing_identity_is_read_only_without_permanent_archive(world, monkeypa
         changed.threads.reply(world.ben, t.id, "continue")
 
 
+def test_pre_upgrade_direct_activity_does_not_inherit_opening_owner(world, tmp_path):
+    import json
+    from dataclasses import replace
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.models import EventSpec, ThreadWrite
+    from data_olympus.agora.render import render_highlight
+    from data_olympus.agora.rest import _frame
+    from data_olympus.agora.sqlite_store import SQLiteAgoraStore
+    from data_olympus.agora.views import board, thread
+
+    agent = world.ana_claude
+    world.core.contact(agent, action="request", other="ben")
+    world.core.contact(world.ben, action="accept", other=agent.name)
+    t = world.threads.post(agent, scope=SCOPE, kind="question",
+                           audience="participant:ben", title="Question", body="First")
+    # Earlier previews recorded only the opener. Their store could receive
+    # more messages and a close from the same agent under a different owner.
+    world.reassign_owner(agent.name, "carol")
+    other = world.ctx.participant_for(agent.name)
+    reply = world.threads._message(other, t.id, "After transfer")
+    assert world.store.add_message(reply, event=EventSpec("message", other.name))
+    close = world.threads._message(other, t.id, "Resolved")
+    h = world.highlights.make(other, t, "closed", "Resolved", message_id=close.id)
+    world.store.update_thread_if(t.id, lambda current: ThreadWrite(
+        replace(current, state="closed", payload={"_source": agent.source}), close, h,
+        EventSpec("thread_state", other.name)))
+
+    world.ctx.store = SQLiteAgoraStore(str(tmp_path / "agora" / "agora.db"))
+    changed = wire_agora(world.ctx)
+    events = [e for e in changed.events.list_for(world.ana)
+              if e.thread_id == t.id and e.actor == agent.name]
+    frames = [json.loads(_frame(changed, world.ana, e, set()).split(b"data: ")[1])
+              for e in events]
+    assert len(frames) == 3
+    assert frames[0]["sender"] == agent.source and frames[0]["sender_basis"] == "recorded"
+    for later in frames[1:]:
+        assert later["source"] == agent.source
+        assert later["sender"] == other.source and later["sender_basis"] == "current_directory"
+    item = render_highlight(changed.ctx.store.get_highlight(h.id), "test", changed.ctx)
+    assert item["sender"] == other.source and item["sender_basis"] == "current_directory"
+    page = thread(changed, world.ana, "test", {"thread_id": t.id}, None)
+    assert "<strong>ana-claude · owned by ana</strong>" in page
+    assert page.count("<strong>ana-claude · currently owned by carol</strong>") == 2
+    feed = board(changed, world.ana, "test", {}, SCOPE, activity_id="browser")
+    assert "ana-claude · currently owned by carol" in feed
+    with pytest.raises(AgoraError):
+        changed.threads.get(world.carol, t.id)
+
+
 def test_public_thread_reassignment_separates_request_from_later_actions(world):
     import json
 

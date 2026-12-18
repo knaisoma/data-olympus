@@ -691,6 +691,15 @@ class SQLiteAgoraStore:
             return [(tid, sender, target, json.loads(src) if src else None,
                      json.loads(dst) if dst else None) for tid, sender, target, src, dst in rows]
 
+    def opening_message_id(self, thread_id: str) -> str | None:
+        """Use the durable opening event, never timestamps or page position."""
+        with self._read() as conn:
+            rows = conn.execute(
+                "SELECT message_id FROM events WHERE thread_id=? AND type='thread_opened' LIMIT 2",
+                (thread_id,),
+            ).fetchall()
+        return rows[0]["message_id"] if len(rows) == 1 else None
+
     def get_thread(self, id: str) -> Thread | None:
         with self._read() as conn:
             r = conn.execute("SELECT * FROM threads WHERE id = ?", (id,)).fetchone()

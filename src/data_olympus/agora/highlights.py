@@ -13,7 +13,7 @@ headline's thread before any limit applies.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from data_olympus.agora.context import audited
@@ -159,15 +159,10 @@ class HighlightService:
         body, on an event message carrying the title."""
         action = {"decision": "decision_opened", "handover": "handover_offered"}.get(
             thread.kind)
-        anchor = first
-        if not anchor and action:
-            anchor = self._event_message(actor, thread.id, thread.title)
-        if anchor:
-            thread = replace(thread, payload={**thread.payload, "_opening_message": anchor.id})
         if action is None:
-            self.ctx.store.create_thread(thread, anchor, event=event)
+            self.ctx.store.create_thread(thread, first, event=event)
             return thread
-        assert anchor is not None
+        anchor = first or self._event_message(actor, thread.id, thread.title)
         highlight = self.make(actor, thread, action, thread.title, message_id=anchor.id)
         self.ctx.store.create_thread(thread, anchor, highlight=highlight, event=event)
         return thread

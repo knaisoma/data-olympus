@@ -409,7 +409,9 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         if (request_at := agora.handovers.pending_status(actor, t)) is not None:
             content += f"<p>Status requested · {stamp(request_at)}</p>"
     messages = ""
+    opening_id = agora.ctx.store.opening_message_id(t.id)
     for msg in view.messages:
+        source = t.party_source(msg.author, opening=msg.id == opening_id)
         refs = ""
         for ref in msg.refs:
             doc = idx.get(ref.removeprefix("kb:")) if idx and ref == q.get("doc") else None
@@ -424,7 +426,7 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
             else:
                 refs += e(ref)
         messages += (f'<article id="m-{e(msg.id)}"><div>'
-                     f'<strong>{byline(agora, msg.author, t.message_source(msg))}</strong> '
+                     f'<strong>{byline(agora, msg.author, source)}</strong> '
                      f'{stamp(msg.created_at)}<pre>{e(msg.body)}</pre>{refs}</div></article>')
     navigation = []
     if view.older:
