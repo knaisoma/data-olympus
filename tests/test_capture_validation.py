@@ -324,6 +324,22 @@ def test_audit_never_persists_custom_registry_text(
     assert log.verify() == (True, -1)
 
 
+def test_audit_rejects_transposed_custom_rule_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("data_olympus.write_gate._configured_extra_patterns", [
+        ("custom_2", object()), ("custom_1", object()),
+    ])
+    path = tmp_path / "audit.log"
+    log = AuditLog(log_path=str(path))
+    for label in ("custom_1", "custom_2"):
+        _emit_audit(log, event_type="test", status="rejected_secret_detected",
+                    matching_pattern=label)
+    events = [json.loads(row) for row in path.read_text().splitlines()]
+    assert [event["matching_pattern"] for event in events] == [None, None]
+    assert log.verify() == (True, -1)
+
+
 def test_audit_keeps_event_if_custom_rule_lookup_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
