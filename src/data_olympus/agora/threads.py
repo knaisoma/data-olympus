@@ -141,6 +141,13 @@ class InboxItem:
     # request; whoever sent an invite), so it can be quoted with an author.
     author: str | None = None
     source: dict[str, str | None] | None = None
+    source_recorded: bool = False
+
+    @property
+    def source_basis(self) -> str | None:
+        if self.source is None:
+            return None
+        return "recorded" if self.source_recorded else "current_directory"
 
 
 @dataclass(frozen=True, slots=True)
@@ -729,7 +736,8 @@ class ThreadService:
             updated = t.updated_at if at is None else at
             return InboxItem(reason, t.id, t.kind, t.scope, t.title, t.state, updated,
                              updated > seen.get(t.id, 0.0), for_participant or name,
-                             author=t.originator, source=t.source or self.ctx.source(t.originator))
+                             author=t.originator, source=t.source or self.ctx.source(t.originator),
+                             source_recorded=t.source is not None)
 
         action_ids: set[str] = set()
         for t in visible:

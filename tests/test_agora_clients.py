@@ -326,10 +326,14 @@ def test_watch_filters_batches_and_resumes_after_complete_frame(peer):
 
 
 def test_fallback_only_on_unavailable_stream_with_heartbeat(peer):
-    requests, _, streams = peer
+    requests, replies, streams = peer
+    replies["inbox"]["items"][0].update(source={"agent": "c", "person": "ana"},
+                                         source_basis="current_directory")
     streams.extend([503, ""])
     with listener("watch", "--stdout", "--session", "abc", "--interval", "0.01") as proc:
-        assert "t8" in proc.stdout.readline()
+        line = proc.stdout.readline()
+        assert "t8" in line
+        assert json.loads(line[line.index("{"):])["source_basis"] == "current_directory"
     [beat] = [r[1] for r in requests if r[0] == "session_heartbeat"]
     assert beat["session"] == "abc" and beat["renew_only"] is True
 
@@ -535,6 +539,39 @@ def local_listener( monkeypatch, tmp_path):
     args = SimpleNamespace(parent=None, scope=None, session=None, kinds=None, command="watch",
                            attend=False, after=None, needs_me=False, interval=1)
     return cli, instance, args
+
+
+@pytest.mark.parametrize("command", ["watch", "channel"])
+def test_listener_preserves_sender_basis(peer, local_listener, command, tmp_path):
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.rest import _frame
+    from tests.agora_world import World
+
+    cli, instance, args = local_listener
+    _, replies, streams = peer
+    args.command = command
+    args.after = 0
+    replies["status"]["subscriptions"] = [dict(scope="universal", kinds=[], autonomy="notify")]
+    w = World(tmp_path)
+    owner = w.ana_claude
+    t = w.threads.post(owner, scope="universal", audience="everyone", kind="question",
+                       title="Test", body="First")
+    opening = next(e for e in w.events.list_for(w.ben) if e.thread_id == t.id)
+    first = _frame(w.agora, w.ben, opening, set())
+    w.reassign_owner(owner.name, "carol")
+    changed = wire_agora(w.ctx)
+    current = w.ctx.participant_for(owner.name)
+    changed.threads.reply(current, t.id, "After")
+    reply = next(e for e in changed.events.list_for(w.ben, after_seq=opening.seq)
+                 if e.thread_id == t.id)
+    streams.extend([(first + _frame(changed, w.ben, reply, set())).decode(), 403])
+    sent = []
+    cli.listen(instance, args, sent.append)
+    original, later = [json.loads(line[line.index("{"):]) for line in sent]
+    assert original["source"] == later["source"] == owner.source
+    assert original["source_basis"] == later["source_basis"] == "recorded"
+    assert original["sender"] == owner.source and original["sender_basis"] == "recorded"
+    assert later["sender"] == current.source and later["sender_basis"] == "current_directory"
 
 
 @pytest.mark.parametrize("command", ["watch", "channel"])

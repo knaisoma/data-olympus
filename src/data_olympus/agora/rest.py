@@ -102,7 +102,9 @@ def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> b
     payload = envelope(seq=event.seq, type=event.type, scope=event.scope,
                        thread_id=event.thread_id, kind=thread.kind if thread else None,
                        title=title, source=thread.source if thread else sender, sender=sender,
-                       sender_basis=basis if sender else None)
+                       sender_basis=basis if sender else None,
+                       source_basis=("recorded" if thread.source else None) if thread
+                       else ("current_directory" if sender else None))
     return f"id: {event.seq}\ndata: {json.dumps(payload)}\n\n".encode()
 
 

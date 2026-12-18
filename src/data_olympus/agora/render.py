@@ -194,7 +194,7 @@ def render_inbox(items: list[InboxItem], nonce: str) -> list[dict[str, Any]]:
                     nonce=nonce),
         "state": i.state, "updated_at": i.updated_at, "unseen": i.unseen,
         "for_participant": i.for_participant, "subject": i.subject,
-        "source": i.source,
+        "source": i.source, "source_basis": i.source_basis,
     } for i in items]
 
 
@@ -222,6 +222,8 @@ def render_highlight(h: Highlight, nonce: str, ctx: AgoraContext | None = None) 
     return {"id": h.id, "seq": h.seq, "scope": h.scope, "thread_id": h.thread_id,
             "source": thread.source if thread else sender, "sender": sender,
             "sender_basis": ("recorded" if recorded else "current_directory") if sender else None,
+            "source_basis": ("recorded" if thread.source else None) if thread
+            else ("current_directory" if sender else None),
             "message_id": h.message_id, "action": h.action, "actor": h.actor,
             "headline": _q(h.headline, author=h.actor, scope=h.scope, nonce=nonce),
             "topics": list(h.topics), "weight": h.weight, "pinned_by": h.pinned_by,

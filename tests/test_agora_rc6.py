@@ -203,6 +203,29 @@ def test_public_thread_reassignment_separates_request_from_later_actions(world):
     assert "ana-claude · currently owned by carol" in feed
 
 
+def test_inbox_reports_basis_for_current_and_recorded_owners(world):
+    from data_olympus.agora.render import render_inbox
+    from data_olympus.agora.views import request_row
+
+    world.core.contact(world.ana_claude, action="request", other="ben")
+    world.threads.post(world.ana_claude, scope=SCOPE, audience="everyone",
+                       kind="question", title="Question", body="Hello")
+    world.reassign_owner("ana-claude", "carol")
+    items = world.threads.inbox(world.ben)
+    request = next(i for i in items if i.reason == "contact_request")
+    activity = next(i for i in items if i.reason == "activity")
+    assert "currently owned by carol" in request_row(world.agora, world.ben, request, "test")
+    assert "owned by ana" in request_row(world.agora, world.ben, activity, "test")
+    contact, public = render_inbox([request, activity], "test")
+    assert contact["source"]["person"] == "carol" and contact["source_basis"] == "current_directory"
+    assert public["source"]["person"] == "ana" and public["source_basis"] == "recorded"
+    scope = "project:trial"
+    world.core.scope_create(world.ana, scope)
+    world.core.membership(world.ana, action="invite", participant="ben", project=scope)
+    [invite] = render_inbox(world.threads.invitations(world.ben), "test")
+    assert invite["source_basis"] == "current_directory"
+
+
 def test_browser_byline_uses_original_recipient(world):
     from data_olympus.agora.views import board, thread
     from tests.agora_world import start

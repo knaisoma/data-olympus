@@ -173,7 +173,8 @@ def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
         actions = form(csrf, "contact", "Accept", other=item.subject,
                        recipient=item.for_participant)
     labels = [REASONS.get(r, r.replace("_", " ").capitalize()) for r in reasons or [reason]]
-    detail = f'{e(" · ".join(labels))} · {byline(agora, author, item.source)}'
+    recorded = item.source if item.source_recorded else None
+    detail = f'{e(" · ".join(labels))} · {byline(agora, author, recorded)}'
     if item.for_participant != actor.name:
         detail += f" for {e(item.for_participant)}"
     if item.scope:
