@@ -1223,12 +1223,14 @@ class SQLiteAgoraStore:
                 "AND state='offered'" + (f" AND {direct}" if direct else ""), params
             ).fetchone()[0])
 
-    def list_held(self, session_id: str, *, stalled_only: bool = False) -> list[Thread]:
+    def list_held(self, session_id: str, *, stalled_only: bool = False,
+                  direct_only: bool = False) -> list[Thread]:
         with self._read() as conn:
             return [self._thread(r) for r in conn.execute(
                 "SELECT * FROM threads WHERE kind='handover' AND state='in_progress' "
-                "AND holding_session=? AND (?=0 OR stalled=1) ORDER BY updated_at DESC, id",
-                (session_id, stalled_only))]
+                "AND holding_session=? AND (?=0 OR stalled=1) "
+                "AND (?=0 OR audience_type='participant') ORDER BY updated_at DESC, id",
+                (session_id, stalled_only, direct_only))]
 
     def list_due_escalations(self, now: float) -> list[str]:
         with self._read() as conn:

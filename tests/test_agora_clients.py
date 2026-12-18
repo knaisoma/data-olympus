@@ -415,6 +415,23 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     assert len(lines) == 3
     assert all("thr_123" in line and "Pause work" in line for line in lines)
 
+    # Simulate termination while waiting for confirmation after the CLI has
+    # already flushed a valid notice. Run both installed adapters.
+    killed = tmp_path / "interrupted-status"
+    killed.write_text("#!/bin/sh\nprintf 'Agora is on for project:one. "
+                      "Stop work on these hand-overs thr_123.'\nkill -TERM $$\n")
+    killed.chmod(0o700)
+    for major in (1, 2):
+        plugin = tmp_path / f"plugin{major}" / "data-olympus-gate.ts"
+        source = plugin.read_text()
+        assert KB in source
+        plugin.write_text(source.replace(KB, str(killed)))
+    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                            timeout=8, check=True)
+    lines = json.loads(result.stdout)
+    assert len(lines) == 3 and all("thr_123" in line and "Pause work" in line for line in lines)
+
+
 
 def test_opt_out_does_not_send_origin_or_saved_session(peer):
     requests, replies, _ = peer

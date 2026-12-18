@@ -194,6 +194,10 @@ def test_agent_originated_direct_decision_reaches_owner(
 ) -> None:
     core.contact(ana_claude, action="request", other="ben")
     core.contact(ben, action="accept", other="ana-claude")
+    with pytest.raises(AgoraError, match="contact_required"):
+        _decision(ts, ana_claude, audience="participant:ben", recommend=True)
+    core.contact(ana, action="request", other="ben")
+    core.contact(ben, action="accept", other="ana")
     th, _ = _decision(ts, ana_claude, audience="participant:ben", recommend=True)
     assert th.id in [i.thread_id for i in ts.inbox(ana)
                      if i.reason == "decision_to_decide"]

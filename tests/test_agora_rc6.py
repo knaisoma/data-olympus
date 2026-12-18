@@ -336,3 +336,40 @@ def test_archive_stops_only_active_lease_and_keeps_recipient_attribution(world, 
     assert render_highlight(h, "nonce", world.ctx)["sender"] == agent.source
     assert changed.sessions.deliver(sid) == ([], finish is None)
     assert len(world.store.notice_batch(sid)[0]) == (1 if finish is None else 0)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_unavailable_held_work_pauses_without_disclosing_thread(world, monkeypatch, legacy):
+    from dataclasses import replace
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.models import EventSpec, ThreadWrite
+    from tests.agora_world import start
+
+    actor = world.ben_claude
+    sid = start(world, actor).id
+    thread = world.handover(actor.name, by=world.ana_claude)
+    world.lifecycle.respond(actor, thread.id, "accept", session=sid)
+    args = dict(scope=SCOPE, tool="codex", host="laptop", resume=sid)
+    before = wire_agora(world.ctx).sessions.start(actor, **args)
+    assert not before.pause_required and before.held[0].thread.id == thread.id
+    lookup = world.ctx.principal_lookup
+    if legacy:
+        def drop_snapshot(t):
+            data = {k: v for k, v in t.payload.items() if k != "_recipient"}
+            return ThreadWrite(replace(t, payload=data), None, None,
+                               EventSpec("thread_state", "system"))
+
+        world.store.update_thread_if(thread.id, drop_snapshot)
+    else:
+        monkeypatch.setattr(world.ctx, "principal_lookup",
+                            lambda who: None if who == "ana-claude" else lookup(who))
+    sessions = wire_agora(world.ctx).sessions
+    for compact in (True, False):
+        batch = sessions.start(actor, compact=compact, **args)
+        assert not batch.held and not batch.notices and batch.pause_required
+        assert sessions.deliver(sid) == ([], True)
+    if not legacy:
+        monkeypatch.setattr(world.ctx, "principal_lookup", lookup)
+        restored = wire_agora(world.ctx).sessions.start(actor, **args)
+        assert not restored.pause_required and restored.held[0].thread.id == thread.id

@@ -110,6 +110,8 @@ At the end of the retention period, the authorized operator stops writers, disab
 
 ## Upgrading
 
+**Complete or return active direct handovers before upgrading.** An older conversation or a missing participant can leave a session holding read-only work. The session reports a pause without exposing the private thread. Stop work and verify ownership before resuming. If the original participant cannot return, end the session and arrange any new work in a new thread.
+
 **Before changing an agent owner**, review its private conversations, settle outstanding requests and stop its sessions. Review accepted contacts and revoke any that should not carry forward. Rotate the agent credential when handing it to another person. Never reuse a person ID for a different person. Content already seen, exported or backed up cannot be recalled.
 
 Direct conversations record both participants and their owners at creation. Only those original parties with current access to the scope may read history. An administrator role alone grants no access. A reassigned agent and its new owner do not inherit the old conversation. If the owner was also an original participant, that person retains their own access. Start a new thread with the new participants. Do not copy private text without consent.

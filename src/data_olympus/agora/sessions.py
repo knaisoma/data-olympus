@@ -89,7 +89,16 @@ class SessionService:
             self.ctx.record("session.start", actor, session=session.id, scope=scope)
         batch, receipt, more, withheld = self.ctx.store.notice_batch(
             session.id, visible=lambda n: self._visible(actor, session, n))
-        return SessionStart(session, held, batch, receipt, more, more or withheld)
+        pause = more or withheld or (resume is not None and self._blocked_handover(actor, session))
+        return SessionStart(session, held, batch, receipt, more, pause)
+
+    def _blocked_handover(self, actor: Participant, session: AgentSession) -> bool:
+        # A missing identity or legacy snapshot freezes the direct thread
+        # without an archive event. Pause even compact clients without
+        # revealing the thread ID or permanently ending a recoverable lease.
+        return any(not self.access.current_parties(t)
+                   or not self.access.can_read_thread(actor, t)
+                   for t in self.ctx.store.list_held(session.id, direct_only=True))
 
     def _owned(self, actor: Participant, session_id: str) -> AgentSession:
         s = self.ctx.store.get_session(session_id)
@@ -157,7 +166,7 @@ class SessionService:
             return [], True
         batch, _, _, withheld = self.ctx.store.notice_batch(
             session.id, consume=True, visible=lambda n: self._visible(actor, session, n))
-        return batch, withheld
+        return batch, withheld or self._blocked_handover(actor, session)
 
     def _visible(self, actor: Participant, session: AgentSession, notice: SessionNotice) -> bool:
         thread = self.ctx.store.get_thread(notice.thread_id)
