@@ -109,6 +109,42 @@ def test_rc_build_concurrency_and_permissions() -> None:
     assert build["permissions"] == {"contents": "read"}
 
 
+def test_rc6_requires_manual_publication() -> None:
+    """The build may finish only with automatic publication suspended."""
+    import subprocess
+
+    steps = _load("rc-build.yml")["jobs"]["build"]["steps"]
+    guard = next(step for step in steps if step.get("name") == "Require the RC6 publication pause")
+    assert steps[-2] == guard
+    assert steps[-1]["uses"].startswith("actions/upload-artifact@")
+    assert sum("upload-artifact" in step.get("uses", "") for step in steps) == 1
+    assert set(guard) == {"name", "env", "run"}
+    assert guard["env"] == {
+        "PIPELINE": "${{ vars.SDLC_PIPELINE }}",
+        "CHANNEL": "${{ vars.SDLC_RC_CHANNEL }}",
+        "BEFORE": "${{ github.event.before }}",
+    }
+    env = {
+        "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/new",
+        "GITHUB_RUN_ATTEMPT": "1", "PIPELINE": "disabled", "CHANNEL": "",
+        "BEFORE": "93a6c809ad38b12a6512ff822777e352cb0be9d6", "RC_VERSION": "0.13.0-rc.6",
+    }
+
+    def allowed(**changes: str) -> bool:
+        return subprocess.run(["/bin/bash", "-c", guard["run"]], env=env | changes).returncode == 0
+
+    assert allowed()
+    assert not allowed(PIPELINE="enabled")
+    assert not allowed(PIPELINE="")
+    assert not allowed(CHANNEL="enabled")
+    assert not allowed(GITHUB_RUN_ATTEMPT="2")
+    assert not allowed(BEFORE="a" * 40)
+    assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
+    assert not allowed(RC_VERSION="")
+    assert allowed(RC_VERSION="0.13.0-rc.7", PIPELINE="enabled", BEFORE="a" * 40)
+    assert allowed(GITHUB_EVENT_NAME="workflow_dispatch", PIPELINE="enabled", BEFORE="")
+
+
 def test_retired_old_path_workflows_stay_absent() -> None:
     """The old release path is retired; its publishers must not come back."""
     for name in (

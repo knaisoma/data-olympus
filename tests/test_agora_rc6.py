@@ -166,6 +166,22 @@ def test_missing_identity_is_read_only_without_permanent_archive(world, monkeypa
         changed.threads.reply(world.ben, t.id, "continue")
 
 
+def test_browser_byline_uses_original_recipient(world):
+    from data_olympus.agora.views import board, thread
+    from tests.agora_world import start
+
+    t = world.handover("ben-claude")
+    world.threads.reply(world.ben_claude, t.id, "received")
+    sid = start(world, world.ben_claude).id
+    world.lifecycle.respond(world.ben_claude, t.id, "accept", session=sid)
+    world.reassign_owner("ben-claude", "carol")
+    page = thread(world.agora, world.ana, "csrf", {"thread_id": t.id}, None)
+    assert "<strong>ben-claude · owned by ben</strong>" in page
+    feed = board(world.agora, world.ana, "csrf", {}, SCOPE, activity_id="browser")
+    assert "ben-claude · owned by ben" in feed
+    assert "ben-claude · currently owned by carol" not in feed
+
+
 def test_local_legacy_direct_cannot_infer_recipient(tmp_path):
     from dataclasses import replace
 
