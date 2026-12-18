@@ -285,7 +285,11 @@ def _check_agora_storage(config: Config) -> None:
         "KB_INDEX_PATH": str(config.kb_index_path),
         "KB_LEDGER_PATH": config.ledger_path,
     }
-    owners: dict[Path | tuple[int, int], str] = {}
+    # A writer can reserve several independent files. Rechecking an alias of
+    # the same role is fine, sharing storage between different roles is not.
+    # Strings identify the primary file ("") and SQLite suffixes. Paths
+    # identify individual members of a rotation or temporary namespace.
+    owners: dict[Path | tuple[int, int], tuple[str, str | Path]] = {}
     directories: dict[Path, str] = {}
     rotations: list[tuple[str, Path, str, str]] = []
 
@@ -295,14 +299,19 @@ def _check_agora_storage(config: Config) -> None:
         # Only the comparison key changes. Open/stat use the original paths.
         return Path(unicodedata.normalize("NFD", str(path).casefold()))
 
-    def reserve(name: str, file: Path) -> None:
+    def reserve(name: str, file: Path, role: str | Path = "") -> None:
+        def claim(key: Path | tuple[int, int]) -> None:
+            previous = owners.setdefault(key, (name, role))
+            if previous != (name, role):
+                if previous[0] == name:
+                    raise ValueError(f"{name} and its auxiliary files must use separate files")
+                raise ValueError(f"{name} and {previous[0]} must use separate files")
+
         for path in (file.parent.resolve() / file.name, file.resolve()):
             key = portable_key(path)
             for parent in key.parents:
                 directories[parent] = name
-            previous = owners.setdefault(key, name)
-            if previous != name:
-                raise ValueError(f"{name} and {previous} must use separate files")
+            claim(key)
             try:
                 info = path.stat()
             except FileNotFoundError:
@@ -310,9 +319,7 @@ def _check_agora_storage(config: Config) -> None:
             if stat.S_ISDIR(info.st_mode):
                 raise ValueError(f"{name} or a reserved file is a directory. "
                                  "Check KB_AUDIT_LOG_PATH and KB_AGORA storage paths")
-            previous = owners.setdefault((info.st_dev, info.st_ino), name)
-            if previous != name:
-                raise ValueError(f"{name} and {previous} must use separate files")
+            claim((info.st_dev, info.st_ino))
 
     for name, value in destinations.items():
         if not value:
@@ -326,7 +333,7 @@ def _check_agora_storage(config: Config) -> None:
         if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH"):
             for base in (file, file.resolve()):
                 for suffix in ("-wal", "-shm", "-journal"):
-                    reserve(name, Path(str(base) + suffix))
+                    reserve(name, Path(str(base) + suffix), suffix)
             if name == "KB_INDEX_PATH":
                 # Index rebuilds unlink and replace <index>.tmp.<pid>.<commit>.db.
                 # Reserve that namespace, including SQLite's temporary sidecars.
@@ -336,7 +343,7 @@ def _check_agora_storage(config: Config) -> None:
                 if file.parent.is_dir():
                     for sibling in file.parent.iterdir():
                         if portable_key(sibling).name.startswith(key.name):
-                            reserve(name, sibling)
+                            reserve(name, sibling, sibling)
         elif name == "KB_LEDGER_PATH":
             # ConsultationLedger uses mkstemp beside the destination.
             directory = portable_key(file.parent.resolve())
@@ -344,7 +351,7 @@ def _check_agora_storage(config: Config) -> None:
             if file.parent.is_dir():
                 for sibling in file.parent.iterdir():
                     if portable_key(sibling).match(".ledger-*.tmp"):
-                        reserve(name, sibling)
+                        reserve(name, sibling, sibling)
         elif name in ("KB_AUDIT_LOG_PATH", "KB_AGORA_AUDIT_LOG_PATH"):
             for base in (file, file.resolve()):
                 rotation = portable_key(base.parent.resolve() / base.name)
@@ -352,13 +359,13 @@ def _check_agora_storage(config: Config) -> None:
                 rotations.append((name, rotation.parent, stem + "-", ext))
             # Existing segments can also be hard links to another destination.
             for segment in rotated_paths(value):
-                reserve(name, Path(segment))
+                reserve(name, Path(segment), Path(segment))
 
     # A parent created at startup can itself occupy a reserved filename
     # or be returned by an audit reader's segment glob on the next restart.
     for path, creator in directories.items():
         if path in owners:
-            raise ValueError(f"{creator} needs a directory reserved as a file by {owners[path]}")
+            raise ValueError(f"{creator} needs a directory reserved as a file by {owners[path][0]}")
 
     for i, (name, directory, prefix, suffix) in enumerate(rotations):
         # Each reader includes <stem>-*<suffix>. Two such patterns can
@@ -372,8 +379,9 @@ def _check_agora_storage(config: Config) -> None:
             if (path.parent == directory and path.name.startswith(prefix)
                     and path.name.endswith(suffix)):
                 raise ValueError(f"{creator} directory overlaps rotated segments of {name}")
-        for location, owner in owners.items():
-            if (owner != name and isinstance(location, Path) and location.parent == directory
+        for location, (owner, role) in owners.items():
+            if ((owner != name or isinstance(role, str)) and isinstance(location, Path)
+                    and location.parent == directory
                     and location.name.startswith(prefix) and location.name.endswith(suffix)):
                 raise ValueError(f"{owner} overlaps rotated segments of {name}")
 

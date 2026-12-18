@@ -112,6 +112,10 @@ when case and Unicode normalization differ between filesystems. The startup
 check uses case folding and canonical Unicode decomposition even on
 case-sensitive systems. It does not create probe files. Keep directory
 ownership and links stable while the server is running.
+Keep each SQLite database separate from its journal, write-ahead log and
+shared-memory file. Each must have its own storage, including when using
+symbolic or hard links. Startup also checks existing audit segments, ledger
+temporary files and index rebuild files for aliases with their own writer.
 Reserve the KB index, its SQLite sidecars and temporary rebuild namespace
 and the consultation ledger with its temporary files (`.ledger-*.tmp`)
 separately from all Agora and audit files.

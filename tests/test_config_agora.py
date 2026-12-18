@@ -426,3 +426,71 @@ def test_ledger_temp_namespace_conflict(tmp_path, monkeypatch, audit):
     with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
         load_config()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("setting", ["KB_INDEX_PATH", "KB_AGORA_STATE_PATH"])
+@pytest.mark.parametrize("first,second", [
+    ("", "-wal"), ("", "-shm"), ("", "-journal"),
+    ("-wal", "-shm"), ("-wal", "-journal"), ("-shm", "-journal"),
+])
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_sqlite_file_alias_rejected_before_open(
+    tmp_path, monkeypatch, setting, first, second, link,
+):
+    primary = tmp_path / "store.db"
+    target = tmp_path / ("store.db" + first)
+    alias = tmp_path / ("store.db" + second)
+    target.write_bytes(b"existing state")
+    if link == "symlink":
+        alias.symlink_to(target)
+    else:
+        alias.hardlink_to(target)
+    monkeypatch.setenv(setting, str(primary))
+    with pytest.raises(ValueError, match=setting) as exc:
+        load_config()
+    assert str(tmp_path) not in str(exc.value)
+    assert set(tmp_path.iterdir()) == {target, alias}
+    assert alias.samefile(target) and target.read_bytes() == b"existing state"
+
+
+@pytest.mark.parametrize("setting", ["KB_INDEX_PATH", "KB_AGORA_STATE_PATH"])
+def test_sqlite_alias_checks_resolved_sidecars(tmp_path, monkeypatch, setting):
+    database = tmp_path / "store.db"
+    database.write_bytes(b"database")
+    link = tmp_path / "alias.db"
+    link.symlink_to(database)
+    monkeypatch.setenv(setting, str(link))
+    wal = tmp_path / "store.db-wal"
+    wal.write_bytes(b"log")
+    assert load_config().agora_enabled
+    (tmp_path / "store.db-shm").hardlink_to(wal)
+    with pytest.raises(ValueError, match=setting):
+        load_config()
+    assert database.read_bytes() == b"database" and wal.read_bytes() == b"log"
+
+
+@pytest.mark.parametrize("setting,primary,other", [
+    ("KB_INDEX_PATH", "index.db", "index.db.tmp.123.abc.db"),
+    ("KB_LEDGER_PATH", "ledger.json", ".ledger-123.tmp"),
+    ("KB_AUDIT_LOG_PATH", "audit.log", "audit-123.log"),
+    ("KB_AGORA_AUDIT_LOG_PATH", "agora.log", "agora-123.log"),
+])
+def test_same_writer_cannot_alias_its_auxiliary_files(
+    tmp_path, monkeypatch, setting, primary, other,
+):
+    target = tmp_path / primary
+    target.write_bytes(b"existing state")
+    (tmp_path / other).hardlink_to(target)
+    monkeypatch.setenv(setting, str(target))
+    with pytest.raises(ValueError, match=setting):
+        load_config()
+    assert target.read_bytes() == b"existing state"
+
+
+def test_dangling_sidecar_cannot_target_future_index_rebuild(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    future = tmp_path / "index.db.tmp.123.abc.db"
+    (tmp_path / "index.db-wal").symlink_to(future)
+    with pytest.raises(ValueError, match="KB_INDEX_PATH"):
+        load_config()
+    assert not future.exists()
