@@ -140,8 +140,29 @@ def test_image_tag_supports_readyz_and_rootless_flow() -> None:
         )
 
 
+RUNTIME_MINIMUMS = (
+    "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
+    "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
+)
+RC3_ARM_MINIMUMS = (
+    "sqlite-libs>=3.54.1-r0", "busybox>=1.37.0-r32",
+    "busybox-binsh>=1.37.0-r32", "ssl_client>=1.37.0-r32",
+)
+
+
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
+    _check_dockerfile((DOCKER_DIR / "Dockerfile").read_text())
+
+
+@pytest.mark.parametrize("end", ["apk upgrade --no-cache", '"ssl_client>=$busybox_min"'])
+def test_dockerfile_rejects_untrusted_apk(end: str) -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
+    assert text.count(end) == 1
+    with pytest.raises(AssertionError, match="unexpected apk command"):
+        _check_dockerfile(text.replace(end, end + " --allow-untrusted"))
+
+
+def _check_dockerfile(text: str) -> None:
     # Two stages, build then runtime, on the same digest-pinned Alpine base of
     # the 3.15 line on Alpine 3.24 (a full 64-hex index digest), so the venv's interpreter
     # symlink resolves identically in the runtime stage.
@@ -169,12 +190,24 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     directives = [line.strip() for line in text.splitlines()
                   if line.strip() and not line.strip().startswith("#")]
     joined = "\n".join(directives)
-    assert "apk upgrade --no-cache" in runtime_directives
-    packages = "apk add --no-cache git openssh-client ca-certificates tini"
-    assert f'{packages} "sqlite-libs>=$sqlite_min"' in runtime_directives
-    assert 'sqlite_min=3.54.1-r1' in runtime_directives
-    assert 'arch="$(apk --print-arch)"' in text
-    assert 'if [ "$arch" = aarch64 ]; then sqlite_min=3.54.1-r0; fi' in text
+    install = runtime_directives.replace("\\\n", " ")
+    # Check complete commands. A prefix match would allow extra arguments
+    # that disable signature verification or substitute the trusted keys.
+    commands = [" ".join(cmd.split()) for cmd in re.findall(r"\bapk\b[^;&|\n)]*", install)]
+    assert commands == [
+        "apk --print-arch",
+        "apk upgrade --no-cache",
+        'apk add --no-cache git openssh-client ca-certificates tini '
+        '"sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
+        '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"',
+    ], f"unexpected apk command: {commands}"
+    install = " ".join(install.split())
+    assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
+    assert 'arch="$(apk --print-arch)"' in install
+    assert '["project"]["version"]' in install
+    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc3" ]; then' in install
+    assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
+    assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -188,7 +221,6 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     # The CMD reaches the server only through the entrypoint's final exec.
     entrypoint = (DOCKER_DIR / "entrypoint.sh").read_text().rstrip().splitlines()
     assert entrypoint[-1] == 'exec "$@"'
-    assert joined.index("apk upgrade --no-cache") < joined.index("apk add --no-cache")
     assert "apt-get" not in joined
     assert "USER 65534:65534" in text          # runs non-root
     assert "KB_SSH_KEYSCAN_HOST" in text       # keyscan host configurable
@@ -199,6 +231,47 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
         if stripped.startswith("#") or not stripped:
             continue
         assert "gosu" not in stripped, f"gosu referenced in directive: {line}"
+
+
+@pytest.mark.parametrize(("platform", "version", "minimums"), [
+    ("linux/amd64", "0.13.0rc3", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc3", RC3_ARM_MINIMUMS),
+    ("linux/arm64", "0.13.0", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc4", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.0.0+unreleased", RUNTIME_MINIMUMS),
+])
+@pytest.mark.parametrize("index", range(4))
+def test_runtime_smoke_rejects_missing_package(
+    tmp_path: Path, platform: str, version: str, minimums: tuple[str, ...], index: int,
+) -> None:
+    """Run the real smoke script with only the selected apk query failing."""
+    missing = minimums[index]
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+case "$*" in
+    "rm -f "*) exit 0 ;;
+    *"--entrypoint python image --version") echo "Python 3.15.3" ;;
+    *"--entrypoint python image -I -c "*) exit 0 ;;
+    *"--entrypoint apk image --print-arch") echo "$ARCH" ;;
+    *"--entrypoint /app/.venv/bin/python image -I -c "*"importlib.metadata"*) echo "$DIST" ;;
+    *"--platform $RUNTIME_SMOKE_PLATFORM "*"--entrypoint apk image --no-network info -e "*)
+        for arg do last=$arg; done
+        test "$last" != "$MISSING" ;;
+    *) echo "unexpected docker arguments" >&2; exit 99 ;;
+esac
+""")
+    docker.chmod(0o755)
+    smoke = DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh"
+    result = subprocess.run(
+        ["/bin/sh", str(smoke), "image"], capture_output=True, text=True, timeout=10,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNTIME_SMOKE_PLATFORM": platform,
+             "MISSING": missing, "DIST": version,
+             "ARCH": "aarch64" if platform == "linux/arm64" else "x86_64"},
+    )
+    assert result.returncode == 1
+    assert "unexpected docker arguments" not in result.stderr
+    assert ("ARM64 RC3 preview only" in result.stderr) == (minimums == RC3_ARM_MINIMUMS)
+    assert result.stderr.splitlines()[-1] == f"FAIL: missing required runtime package {missing}"
 
 
 @pytest.mark.parametrize(("inventory", "code", "allowed"), [
