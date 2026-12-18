@@ -828,6 +828,9 @@ def register_routes(
                 return big
             if (bad := _missing_fields_response(body, ["decision"])) is not None:
                 return bad
+            override = body.get("override_secret_scan", False)
+            if not isinstance(override, bool):
+                return JSONResponse({"error": "invalid_override_secret_scan"}, status_code=400)
             assert state.worktrees is not None
             assert state.push_queue is not None
             assert state.pending is not None
@@ -846,7 +849,7 @@ def register_routes(
                     max_postimage_bytes=state.config.max_postimage_bytes,
                     serializer=state.write_serializer, idx=state.idx,
                     writing_rules=policy_from_config(state.config),
-                    override_secret_scan=bool(body.get("override_secret_scan", False)),
+                    override_secret_scan=override,
                     principal=principal.name,
                 )
             except PendingNotFoundError:

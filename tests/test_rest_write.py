@@ -201,6 +201,30 @@ async def test_resolve_missing_decision_returns_400(http_app) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["false", "true", 1, 0, None, [], {}])
+async def test_resolve_requires_boolean_override(http_app, value) -> None:
+    transport = httpx.ASGITransport(app=http_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/api/v1/resolve/some-id", json={
+            "decision": "approve", "override_secret_scan": value,
+        })
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "invalid_override_secret_scan"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [False, True])
+async def test_resolve_accepts_boolean_override(http_app, value: bool) -> None:
+    transport = httpx.ASGITransport(app=http_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/api/v1/resolve/unknown-id", json={
+            "decision": "approve", "override_secret_scan": value,
+        })
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "not_found"
+
+
+@pytest.mark.asyncio
 async def test_consult_missing_source_session_returns_400(http_app) -> None:
     transport = httpx.ASGITransport(app=http_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

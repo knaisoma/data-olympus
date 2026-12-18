@@ -231,7 +231,7 @@ EditedTextParam = Annotated[
 ]
 OverrideSecretScanParam = Annotated[
     bool,
-    Field(description="Operator override for false-positive secret-scan matches."),
+    Field(strict=True, description="Operator override for false-positive secret-scan matches."),
 ]
 SinceParam = Annotated[float | None, Field(description="Optional Unix timestamp lower bound.")]
 AgentParam = Annotated[str | None, Field(description="Optional agent_identity filter.")]

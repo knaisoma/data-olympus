@@ -265,6 +265,7 @@ def test_credential_shaped_value_is_rejected_as_a_secret(
 
     assert resp.status == "rejected_secret_detected", case
     assert resp.matching_pattern == "github_token"
+    assert resp.reason == "secret pattern 'github_token' detected in capture"
     assert GITHUB_TOKEN not in resp.model_dump_json()
     assert pen.size() == 0
     assert pq.size() == 0

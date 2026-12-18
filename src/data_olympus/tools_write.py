@@ -515,8 +515,7 @@ def _emit_audit(
     # is the caller's own claim and is recorded as a label only (issue #517).
     if principal:
         extra["principal"] = principal
-    # Keep the three audit states distinct. Non-booleans from dynamic callers
-    # must neither authorize an override nor be copied to the log.
+    # Preserve the three audit states without serializing caller-supplied values.
     override: bool | None = None
     if secret_scan_override is True:
         override = True
@@ -904,7 +903,7 @@ def _commit_in_worktree(
             path_scan = scan_postimage_for_secrets(postimage=target_path)
             if not path_scan.ok:
                 assert path_scan.match is not None
-                if secret_scan_override:
+                if secret_scan_override is True:
                     secret_override = path_scan.match
                 else:
                     raise _WriteRejected(ProposeResponse(
@@ -918,7 +917,7 @@ def _commit_in_worktree(
             secret_result = scan_postimage_for_secrets(postimage=postimage)
             if not secret_result.ok:
                 assert secret_result.match is not None
-                if secret_scan_override:
+                if secret_scan_override is True:
                     secret_override = secret_override or secret_result.match
                 else:
                     raise _WriteRejected(ProposeResponse(
@@ -2267,6 +2266,9 @@ def kb_resolve_pending_fn(
         ClaimFencedError,
         PendingAlreadyResolvedError,
     )
+
+    if not isinstance(override_secret_scan, bool):
+        raise ValueError("override_secret_scan must be a boolean")
 
     # Before ANY side effect and before the first audit emission: an
     # unencodable identity suppressed the audit event for a resolve, which is

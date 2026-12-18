@@ -576,6 +576,18 @@ def test_resolve_without_override_still_enforced_on_flagged_original(
     assert pen.size() == 1
 
 
+@pytest.mark.parametrize("value", ["false", "true", 1, 0, None, [], {}])
+def test_resolve_requires_boolean_override_before_claim(value) -> None:
+    pending = MagicMock()
+    with pytest.raises(ValueError, match="override_secret_scan must be a boolean"):
+        kb_resolve_pending_fn(
+            pending_id="example", decision="approve", edited_text=None,
+            worktrees=MagicMock(), push_queue=MagicMock(), pending=pending,
+            source_session="s", agent_identity="operator", override_secret_scan=value,
+        )
+    assert not pending.mock_calls
+
+
 def test_propose_memory_has_no_override_parameter() -> None:
     """Scenario 7's API-shape guarantee: the auto-commit path has no override
     knob at all, so an agent cannot self-authorize past the gate."""
