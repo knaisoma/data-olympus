@@ -21,7 +21,11 @@ item holds:
 Set `SDLC_PIPELINE=enabled` only while no `rc-build` run is in progress: the
 lock group is evaluated when a run is queued and the job gate when it starts,
 so a run admitted across the switch would execute outside the shared lock.
-Re-run any `rc-publish-stage` run that was skipped around activation.
+Re-run skipped `rc-publish-stage` runs only after checking the matching build and its publication authority.
+
+**One-use procedure for 0.13.0-rc.6.** This preview has an ARM64 inventory restriction. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
+
+Before the single publisher rerun, require independent approval of the source and the actual unpublished artifacts. Bind the decision to the exact build and skipped publisher run IDs, source, uploaded archive, index, both platform manifests, inventories, fresh scans and separate isolated test results. Confirm the public ARM64 warning before distribution. Reject additional blocking findings, known exploitation, changed inputs or ambiguous runs. Verify the warning on the public pull request. Record the one-use claim before enabling the pipeline and requesting the rerun. Check the release text and links immediately after publication. A failed or partial publication requires a new decision. This procedure grants no authority for stable promotion or deployment.
 
 - The PyPI Trusted Publisher for `data-olympus` MUST be owner `knaisoma`,
   repository `data-olympus`, workflow `rc-publish-stage.yml`, environment

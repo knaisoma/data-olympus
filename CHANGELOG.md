@@ -48,7 +48,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 * Direct Agora conversations stay with their original participants and owners. A confirmed transfer archives the conversation, ends its active lease and requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
-* Historical sender labels preserve the original person and agent. For direct decisions, the recipient must accept contact with the default human decider as well as the originating agent, subject to the same-owner rule.
+* Opening requests and direct conversations preserve recorded identities. Later public activity identifies the current owner and labels that information as current. For direct decisions, the recipient must accept contact with the default human decider as well as the originating agent, subject to the same-owner rule.
 * Writable Agora servers reject storage conflicts with the KB index, its rebuild files and SQLite sidecars, and the consultation ledger before opening the database.
 
 * Write audit events now accept only registered scanner rule names and literal boolean override flags. For custom rules the audit log records only the generated rule ID, such as `custom_1`. Captures rejected by the credential scanner use a fixed audit reason. The response still identifies the matching rule. When resolving a proposal, omit `override_secret_scan` or pass a boolean. REST, MCP and Python reject strings, numbers and null for this option.

@@ -158,13 +158,20 @@ class Thread:
         # Snapshot ownership when the request opens. Old rows have no snapshot.
         return self.payload.get("_source")
 
-    def party_source(self, name: str) -> dict[str, str | None] | None:
-        """Prefer the recorded attribution for either original participant."""
-        if name == self.originator:
+    def party_source(self, name: str, *, opening: bool = False) -> dict[str, str | None] | None:
+        """A public originator can act again under a different owner.
+
+        Only direct threads enforce the original parties for later writes.
+        """
+        if name == self.originator and (opening or self.audience_type == "participant"):
             return self.source
         if self.audience_type == "participant" and name == self.audience_value:
             return self.payload.get("_recipient")
         return None
+
+    def message_source(self, message: Message) -> dict[str, str | None] | None:
+        return self.party_source(message.author,
+                                 opening=message.id == self.payload.get("_opening_message"))
 
     @property
     def waiting_for(self) -> str | None:
@@ -242,6 +249,10 @@ class Highlight:
     weight: int
     pinned_by: str | None
     created_at: float
+
+    @property
+    def opens_thread(self) -> bool:
+        return self.action in ("decision_opened", "handover_offered")
 
 
 @dataclass(frozen=True, slots=True)

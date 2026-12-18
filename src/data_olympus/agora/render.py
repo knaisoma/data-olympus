@@ -217,11 +217,11 @@ def render_card(card: dict[str, Any], record: ParticipantRecord,
 
 def render_highlight(h: Highlight, nonce: str, ctx: AgoraContext | None = None) -> dict[str, Any]:
     thread = ctx.store.get_thread(h.thread_id) if ctx and h.thread_id else None
-    sender = ctx.source(h.actor) if ctx else None
-    if thread:
-        sender = thread.party_source(h.actor) or sender
+    recorded = thread.party_source(h.actor, opening=h.opens_thread) if thread else None
+    sender = recorded or (ctx.source(h.actor) if ctx else None)
     return {"id": h.id, "seq": h.seq, "scope": h.scope, "thread_id": h.thread_id,
             "source": thread.source if thread else sender, "sender": sender,
+            "sender_basis": ("recorded" if recorded else "current_directory") if sender else None,
             "message_id": h.message_id, "action": h.action, "actor": h.actor,
             "headline": _q(h.headline, author=h.actor, scope=h.scope, nonce=nonce),
             "topics": list(h.topics), "weight": h.weight, "pinned_by": h.pinned_by,

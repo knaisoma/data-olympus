@@ -242,7 +242,7 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
         for h in cluster.items:
             title = link(h.thread_id, h.headline, h.message_id) if h.thread_id else e(h.headline)
             opened = agora.ctx.store.get_thread(h.thread_id) if h.thread_id else None
-            source = opened.party_source(h.actor) if opened else None
+            source = opened.party_source(h.actor, opening=h.opens_thread) if opened else None
             detail = (f'{byline(agora, h.actor, source)} · '
                       f'{e(h.action.replace("_", " "))} · {e(h.scope)}')
             if opened:
@@ -423,7 +423,7 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
             else:
                 refs += e(ref)
         messages += (f'<article id="m-{e(msg.id)}"><div>'
-                     f'<strong>{byline(agora, msg.author, t.party_source(msg.author))}</strong> '
+                     f'<strong>{byline(agora, msg.author, t.message_source(msg))}</strong> '
                      f'{stamp(msg.created_at)}<pre>{e(msg.body)}</pre>{refs}</div></article>')
     navigation = []
     if view.older:

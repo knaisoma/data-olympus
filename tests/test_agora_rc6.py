@@ -166,6 +166,43 @@ def test_missing_identity_is_read_only_without_permanent_archive(world, monkeypa
         changed.threads.reply(world.ben, t.id, "continue")
 
 
+def test_public_thread_reassignment_separates_request_from_later_actions(world):
+    import json
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.render import render_highlight
+    from data_olympus.agora.rest import _frame
+    from data_olympus.agora.views import board, thread
+
+    original = world.ana_claude
+    t = world.threads.post(original, scope="universal", audience="everyone",
+                           kind="question", title="Question", body="Original")
+    world.threads.reply(original, t.id, "Before")
+    world.reassign_owner(original.name, "carol")
+    changed = wire_agora(world.ctx)
+    current = world.ctx.participant_for(original.name)
+    changed.threads.reply(current, t.id, "After")
+    changed.threads.set_state(current, t.id, "closed", "Resolved")
+    events = [e for e in changed.events.list_for(world.ben) if e.thread_id == t.id]
+    frames = [json.loads(_frame(changed, world.ben, e, set()).split(b"data: ")[1])
+              for e in events]
+    assert len(frames) == 4
+    assert all(f["source"] == original.source for f in frames)
+    assert frames[0]["sender"] == original.source
+    assert frames[-1]["sender"] == current.source
+    assert frames[0]["sender_basis"] == "recorded"
+    for f in frames[1:]:
+        assert f["sender"] == current.source and f["sender_basis"] == "current_directory"
+    h = render_highlight(world.store.get_highlight(events[-1].highlight_id), "nonce", world.ctx)
+    assert h["sender"] == current.source and h["sender_basis"] == "current_directory"
+    assert h["source"] == original.source
+    page = thread(changed, world.ben, "test", {"thread_id": t.id}, None)
+    assert "<strong>ana-claude · owned by ana</strong>" in page
+    assert page.count("<strong>ana-claude · currently owned by carol</strong>") == 3
+    feed = board(changed, world.ben, "test", {}, "universal", activity_id="browser")
+    assert "ana-claude · currently owned by carol" in feed
+
+
 def test_browser_byline_uses_original_recipient(world):
     from data_olympus.agora.views import board, thread
     from tests.agora_world import start
