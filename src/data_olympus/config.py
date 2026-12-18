@@ -333,6 +333,10 @@ def _check_agora_storage(config: Config) -> None:
         # it from the resolved destination. Reserve those ancestors too.
         for ancestor in file.parents:
             directories[portable_key(ancestor.resolve())] = name
+        # Enumerate siblings in the same directory as the reservation.
+        # Before makedirs, scanning "missing/.." literally can skip every
+        # existing file. Preserve the final component for rotation/rebuild.
+        file = file.parent.resolve() / file.name
         reserve(name, file)
         if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH"):
             for base in (file, file.resolve()):
@@ -342,7 +346,7 @@ def _check_agora_storage(config: Config) -> None:
                 # Index rebuilds unlink and replace <index>.tmp.<pid>.<commit>.db.
                 # Reserve that namespace, including SQLite's temporary sidecars.
                 prefix = file.name + ".tmp."
-                key = portable_key(file.parent.resolve() / prefix)
+                key = portable_key(file.parent / prefix)
                 rotations.append((name, key.parent, key.name, ""))
                 if file.parent.is_dir():
                     for sibling in file.parent.iterdir():
@@ -350,7 +354,7 @@ def _check_agora_storage(config: Config) -> None:
                             reserve(name, sibling, sibling)
         elif name == "KB_LEDGER_PATH":
             # ConsultationLedger uses mkstemp beside the destination.
-            directory = portable_key(file.parent.resolve())
+            directory = portable_key(file.parent)
             rotations.append((name, directory, ".ledger-", ".tmp"))
             if file.parent.is_dir():
                 for sibling in file.parent.iterdir():
@@ -362,7 +366,7 @@ def _check_agora_storage(config: Config) -> None:
                 stem, ext = os.path.splitext(rotation.name)
                 rotations.append((name, rotation.parent, stem + "-", ext))
             # Existing segments can also be hard links to another destination.
-            for segment in rotated_paths(value):
+            for segment in rotated_paths(str(file)):
                 reserve(name, Path(segment), Path(segment))
 
     # A parent created at startup can itself occupy a reserved filename

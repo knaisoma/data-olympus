@@ -648,3 +648,44 @@ def test_ledger_reserves_its_own_temporary_names(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
         load_config()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("setting,primary,auxiliary", [
+    ("KB_INDEX_PATH", "index.db", "index.db.tmp.123.abc.db"),
+    ("KB_LEDGER_PATH", "ledger.json", ".ledger-123.tmp"),
+    ("KB_AUDIT_LOG_PATH", "audit.log", "audit-123.log"),
+    ("KB_AGORA_AUDIT_LOG_PATH", "private.log", "private-123.log"),
+])
+@pytest.mark.parametrize("alias", ["symlink", "hardlink"])
+def test_auxiliary_files_in_effective_directory(
+    tmp_path, monkeypatch, setting, primary, auxiliary, alias,
+):
+    from data_olympus import server
+
+    directory = tmp_path / "actual"
+    (directory / "nested").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(directory / "nested", target_is_directory=True)
+    missing = directory / "missing"
+    target = tmp_path / "private.db"
+    target.write_bytes(b"existing state")
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(target))
+    path = tmp_path / "alias" / ".." / "missing" / ".." / primary
+    monkeypatch.setenv(setting, str(path))
+    cfg = load_config()
+    assert not missing.exists()
+    link = directory / auxiliary
+    if alias == "symlink":
+        link.symlink_to(target)
+    else:
+        link.hardlink_to(target)
+
+    def opened(*_args, **_kwargs):
+        pytest.fail("storage opened before checking existing auxiliary files")
+
+    monkeypatch.setattr(server, "Index", opened)
+    for check in (load_config, lambda: server.build_app_from_config(cfg, bootstrap_now=False)):
+        with pytest.raises(ValueError, match=setting) as exc:
+            check()
+        assert str(tmp_path) not in str(exc.value) and target.name not in str(exc.value)
+        assert not missing.exists() and not (directory / primary).exists()
+        assert link.samefile(target) and target.read_bytes() == b"existing state"
