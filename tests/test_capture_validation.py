@@ -304,6 +304,26 @@ def test_audit_persists_only_registered_scanner_metadata(tmp_path: Path, durable
     assert log.verify() == (True, -1)
 
 
+def test_audit_never_persists_custom_registry_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = "custom_" + GITHUB_TOKEN
+    monkeypatch.setattr("data_olympus.write_gate._configured_extra_patterns", [
+        (raw, object()), ("custom_2", object()),
+    ])
+    path = tmp_path / "audit.log"
+    log = AuditLog(log_path=str(path))
+    for label in (raw, "custom_1", "custom_2", "custom_02", "custom_3"):
+        _emit_audit(log, event_type="test", status="rejected_secret_detected",
+                    matching_pattern=label)
+    text = path.read_text()
+    assert GITHUB_TOKEN not in text
+    assert [json.loads(row)["matching_pattern"] for row in text.splitlines()] == [
+        None, None, "custom_2", None, None,
+    ]
+    assert log.verify() == (True, -1)
+
+
 def test_audit_keeps_event_if_custom_rule_lookup_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
