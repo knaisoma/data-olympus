@@ -24,8 +24,9 @@ from data_olympus.capture import project_capture, reattach_capture, validate_cap
 from data_olympus.git_ops import GitOps
 from data_olympus.pending import PendingQueue
 from data_olympus.push_queue import PushQueue
-from data_olympus.tools_write import _render_memory, kb_propose_memory_fn
+from data_olympus.tools_write import _emit_audit, _render_memory, kb_propose_memory_fn
 from data_olympus.worktrees import WorktreeRegistry
+from data_olympus.write_gate import configure_extra_secret_patterns
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -272,7 +273,34 @@ def test_credential_shaped_value_is_rejected_as_a_secret(
     events = [json.loads(line) for line in log.splitlines()]
     assert [e["status"] for e in events] == ["rejected_secret_detected"]
     assert events[0]["matching_pattern"] == "github_token"
+    assert events[0]["reason"] == "credential detected in capture"
     assert "capture" not in events[0]
+
+
+@pytest.mark.parametrize("durable", [False, True])
+def test_audit_persists_only_registered_scanner_metadata(tmp_path: Path, durable: bool) -> None:
+    path = tmp_path / "audit.log"
+    log = AuditLog(log_path=str(path))
+    if durable:
+        log.require_private_writes()
+    configure_extra_secret_patterns(["EXAMPLE-[0-9]{4}"])
+    rows: list[tuple[Any, Any]] = [
+        ("github_token", True), ("custom_1", False), (None, None),
+        (GITHUB_TOKEN, GITHUB_TOKEN), ("custom_2", 1), ("custom_1\n", 0),
+    ]
+    for label, override in rows:
+        _emit_audit(log, event_type="test", status="test", matching_pattern=label,
+                    secret_scan_override=override)
+    text = path.read_text()
+    assert GITHUB_TOKEN not in text
+    records = [json.loads(line) for line in text.splitlines()]
+    assert [r["matching_pattern"] for r in records] == [
+        "github_token", "custom_1", None, None, None, None,
+    ]
+    assert records[0]["secret_scan_override"] is True
+    assert records[1]["secret_scan_override"] is False
+    assert all(r["secret_scan_override"] is None for r in records[2:])
+    assert log.verify() == (True, -1)
 
 
 # review item 3: the secret scan skips non-string values safely --------------

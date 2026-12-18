@@ -1100,6 +1100,23 @@ def load_extra_secret_patterns(
     return compile_extra_secret_patterns(split_extra_secret_patterns(raw), strict=False)
 
 
+def audit_pattern_name(label: str | None) -> str | None:
+    """Return only a scanner-owned identifier, never the supplied text."""
+    if not isinstance(label, str):
+        return None
+    for name, _ in _BUILTIN_PATTERNS:
+        if label == name:
+            return name
+    if label.startswith("custom_"):
+        patterns = _configured_extra_patterns
+        if patterns is None:
+            patterns = load_extra_secret_patterns()
+        for name, _ in patterns:
+            if label == name:
+                return name
+    return None
+
+
 def _first_custom_match_start(pattern: Any, postimage: str) -> int | None:
     """Start index of ``pattern``'s first match in ``postimage``, or None.
 

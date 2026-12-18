@@ -47,6 +47,7 @@ from data_olympus.write_gate import (
     SNAPSHOT_DEPENDENT_CODES,
     SecretMatch,
     WriteSerializer,
+    audit_pattern_name,
     check_cas,
     reset_worktree,
     scan_postimage_for_secrets,
@@ -514,6 +515,13 @@ def _emit_audit(
     # is the caller's own claim and is recorded as a label only (issue #517).
     if principal:
         extra["principal"] = principal
+    # Keep the three audit states distinct. Non-booleans from dynamic callers
+    # must neither authorize an override nor be copied to the log.
+    override: bool | None = None
+    if secret_scan_override is True:
+        override = True
+    elif secret_scan_override is False:
+        override = False
     # audit emission is best-effort; don't fail the write
     with contextlib.suppress(Exception):
         audit_log.append({
@@ -529,8 +537,8 @@ def _emit_audit(
             "commit_sha": commit_sha,
             "reason": reason,
             "remote_addr": remote_addr,
-            "matching_pattern": matching_pattern,
-            "secret_scan_override": secret_scan_override,
+            "matching_pattern": audit_pattern_name(matching_pattern),
+            "secret_scan_override": override,
             "evidence": evidence,
             "demotion_reason": demotion_reason,
             "injection_suspect": injection_suspect,
@@ -1538,10 +1546,10 @@ def kb_propose_memory_fn(
     # Neither rejection carries a submitted value, and neither audit event
     # carries the envelope.
     if capture_check.secret_pattern is not None:
-        reason = f"secret pattern '{capture_check.secret_pattern}' detected in capture"
         _emit_audit(audit_log, **{**audit_base, "status": "rejected_secret_detected",
-                                   "reason": reason,
+                                   "reason": "credential detected in capture",
                                    "matching_pattern": capture_check.secret_pattern})
+        reason = f"secret pattern '{capture_check.secret_pattern}' detected in capture"
         return ProposeResponse(status="rejected_secret_detected", reason=reason,
                                matching_pattern=capture_check.secret_pattern,
                                target_path=target_path)
