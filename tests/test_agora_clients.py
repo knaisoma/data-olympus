@@ -236,6 +236,25 @@ def test_confirmation_deadline_failure_or_backlog_requires_pause(peer, reply):
         assert "More instructions are pending" in output
 
 
+@pytest.mark.parametrize(("agent", "dialect"), [
+    ("claude-code", "claude"), ("codex", "claude"), ("gemini", "gemini"),
+])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_shell_recovery_depends_on_confirmation(peer, agent, dialect, accepted):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    replies["session_heartbeat"]["acknowledged"] = accepted
+    output = run(HOOK, "session-start", "--agent", agent, "--dialect", dialect)
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    if dialect == "gemini":
+        output = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "thr_123" in output and "Pause work" in output
+    assert ("Retrieve the changed session notices." in output) == (not accepted)
+
+
 def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     requests, replies, streams = peer
     streams.append("")
@@ -249,6 +268,7 @@ def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     replies["session_heartbeat"]["acknowledged"] = False
     output = run(HOOK, "session-start", "--agent", "codex")
     assert "thr_123" in output and "Pause work" in output and "Pause all work" in output
+    assert "Retrieve the changed session notices." in output
     sessions = [r[1] for r in requests if r[0] == "session_start"]
     assert sessions[0].get("resume") is None
     assert sessions[1]["resume"] == "test-id"
@@ -465,12 +485,18 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     replies["status"].update(automatic="join", onboarding=False)
     replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
                                     notice_receipt="b" * 64)
-    replies["session_heartbeat"]["acknowledged"] = False
-    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
-                            timeout=8, check=True)
-    lines = json.loads(result.stdout)
-    assert len(lines) == 3
-    assert all("thr_123" in line and "Pause work" in line for line in lines)
+    for accepted in (False, True):
+        replies["session_heartbeat"]["acknowledged"] = accepted
+        prior = len(requests)
+        result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                timeout=8, check=True)
+        lines = json.loads(result.stdout)
+        assert len(lines) == 3
+        assert sum(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
+                   for op, args, _ in requests[prior:]) == 3
+        for line in lines:
+            assert "thr_123" in line and "Pause work" in line
+            assert ("Retrieve the changed session notices." in line) == (not accepted)
 
     # Simulate termination while waiting for confirmation after the CLI has
     # already flushed a valid notice. Run both installed adapters.

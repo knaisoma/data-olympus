@@ -696,7 +696,11 @@ def register_agora_tools(
                 result = agora.sessions.acknowledge(actor, current.id, ack_notices)
                 return {"session": render_session(current, nonce), "session_notices": [],
                         **asdict(result)}
-            notices, pause = ([], False) if renew_only else agora.sessions.deliver(session)
+            if renew_only:
+                # A background renewal checks no work or notices and must
+                # not report clearance to continue.
+                return {"session": render_session(current, nonce), "session_notices": []}
+            notices, pause = agora.sessions.deliver(session)
             return {"session": render_session(current, nonce), "pause_required": pause,
                     "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)

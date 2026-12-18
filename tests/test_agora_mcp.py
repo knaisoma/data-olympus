@@ -325,6 +325,9 @@ async def test_discovered_resume_and_acknowledgement(tmp_kb, tmp_index_path, tmp
                      action="accept", agent_identity="agent")
         await invoke("agora_handover_respond", thread_id=thread["id"], action="done",
                      outcome="Stop")
+        renewal = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",
+                               renew_only=True)
+        assert not renewal["session_notices"] and "pause_required" not in renewal
         result = await invoke("agora_session_start", **args, resume=sid, compact=True)
         assert not result["held"] and result["notices"][0]["thread_id"] == thread["id"]
         ack = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",

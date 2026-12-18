@@ -96,7 +96,7 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         assert finished["thread"]["state"] == "done"
         for _ in range(2):
             renewal = await post(AGENT, "session_heartbeat", session=sid, renew_only=True)
-            assert not renewal["session_notices"]
+            assert not renewal["session_notices"] and "pause_required" not in renewal
         explicit = await post(AGENT, "session_heartbeat", session=sid)
         notices = [(n["thread_id"], n["reason"]) for n in explicit["session_notices"]]
         assert notices == ([(tid, "ended")] if owner else [])
