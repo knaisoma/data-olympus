@@ -35,7 +35,7 @@ def _app(tmp_kb: Path, tmp_index_path: Path, state: Path, *, agora_enabled: bool
     cfg = dataclasses.replace(
         load_config(),
         kb_main_path=tmp_kb, kb_index_path=tmp_index_path, kb_remote_url="",
-        agora_enabled=agora_enabled,
+        agora_enabled=agora_enabled, ledger_path=str(state / "ledger.json"),
         agora_state_path=str(state / "agora" / "agora.db"),
         agora_audit_log_path=str(state / "agora" / "audit.log"),
         tool_discovery_mode=mode,  # type: ignore[arg-type]
@@ -293,3 +293,43 @@ async def test_profile_membership_and_contact_tools(tmp_kb: Path, tmp_index_path
                                                       "autonomy": "reply"})
         assert sub["ok"] and sub["subscription"]["autonomy"] == "reply"
         assert (await _call(client, "agora_unsubscribe", {"scope": "project:p1"}))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_discovered_resume_and_acknowledgement(tmp_kb, tmp_index_path, tmp_path):
+    import json
+
+    from tests.test_tool_catalog_snapshot import FIXTURE
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, mode="search")
+    catalog = json.loads(FIXTURE.read_text())["all"]
+    async with Client(app) as client:
+        for name in ("agora_session_start", "agora_session_heartbeat"):
+            found = await client.call_tool("tool_search", {"query": name})
+            tool = next(t for t in found.data if t["name"] == name)
+            assert tool["inputSchema"] == catalog[name]
+
+        async def invoke(name, **args):
+            result = await _call(client, "call_tool", {"name": name, "arguments": args})
+            assert result["ok"]
+            return result
+
+        scope = "project:trial"
+        await invoke("agora_scope_create", scope=scope)
+        args = dict(scope=scope, host="local", tool="codex", agent_identity="agent")
+        sid = (await invoke("agora_session_start", **args))["session"]["id"]
+        thread = (await invoke("agora_post", scope=scope, kind="handover",
+                               audience="participant:agent", title="Test",
+                               handover={"summary": "Check the build"}))["thread"]
+        await invoke("agora_handover_respond", thread_id=thread["id"], session=sid,
+                     action="accept", agent_identity="agent")
+        await invoke("agora_handover_respond", thread_id=thread["id"], action="done",
+                     outcome="Stop")
+        renewal = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",
+                               renew_only=True)
+        assert not renewal["session_notices"] and "pause_required" not in renewal
+        result = await invoke("agora_session_start", **args, resume=sid, compact=True)
+        assert not result["held"] and result["notices"][0]["thread_id"] == thread["id"]
+        ack = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",
+                           renew_only=True, ack_notices=result["notice_receipt"])
+        assert ack["acknowledged"] and not ack["more_notices"] and not ack["pause_required"]

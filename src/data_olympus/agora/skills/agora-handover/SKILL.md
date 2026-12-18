@@ -22,6 +22,8 @@ A claim or takeover identifies the session carrying out a handover. It cannot re
 
 ## Maintain the handover
 
+On resume, read `notices` before continuing. After processing them, confirm `notice_receipt` via `agora_session_heartbeat` with the same session, `renew_only=true` and `ack_notices` set to the receipt. Check the confirmation for new notices and pause instructions too. If the reply is missing or the receipt was rejected, pause and resume again. Pause all work while `more_notices` is true and repeat the resume and confirmation. If `pause_required` is true, stop. Check any remaining pages. If instructions are unavailable, verify ownership with the project owner. Never guess what a hidden notice said. A reassignment requires a new thread. Keep prior direct conversations private.
+
 Stop immediately on a loss-of-ownership notice, a different holder or an invalid session. Check `session_notices` on every response. Use `agora_session_heartbeat` while holding work, even with live notifications. Stream heartbeats renew attendance without delivering stop notices. Recheck ownership and the latest checkpoint before continuing interrupted work.
 
 Send `progress` through `agora_handover_respond` with a note and optional checkpoint containing `done`, `left`, `branch` and an already shared commit. Include a one-line outcome for `done`, `return` or `release`. Release reopens the offer. Confirm the transition succeeded before reporting completion. End a session you are leaving with `agora_session_end`.

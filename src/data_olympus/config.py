@@ -282,6 +282,8 @@ def _check_agora_storage(config: Config) -> None:
         "KB_AUDIT_LOG_PATH": config.audit_log_path,
         "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,
         "KB_AGORA_STATE_PATH": config.agora_state_path,
+        "KB_INDEX_PATH": str(config.kb_index_path),
+        "KB_LEDGER_PATH": config.ledger_path,
     }
     owners: dict[Path | tuple[int, int], str] = {}
     directories: dict[Path, str] = {}
@@ -321,11 +323,29 @@ def _check_agora_storage(config: Config) -> None:
         for ancestor in file.parents:
             directories[portable_key(ancestor.resolve())] = name
         reserve(name, file)
-        if name == "KB_AGORA_STATE_PATH":
+        if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH"):
             for base in (file, file.resolve()):
                 for suffix in ("-wal", "-shm", "-journal"):
                     reserve(name, Path(str(base) + suffix))
-        else:
+            if name == "KB_INDEX_PATH":
+                # Index rebuilds unlink and replace <index>.tmp.<pid>.<commit>.db.
+                # Reserve that namespace, including SQLite's temporary sidecars.
+                prefix = file.name + ".tmp."
+                key = portable_key(file.parent.resolve() / prefix)
+                rotations.append((name, key.parent, key.name, ""))
+                if file.parent.is_dir():
+                    for sibling in file.parent.iterdir():
+                        if portable_key(sibling).name.startswith(key.name):
+                            reserve(name, sibling)
+        elif name == "KB_LEDGER_PATH":
+            # ConsultationLedger uses mkstemp beside the destination.
+            directory = portable_key(file.parent.resolve())
+            rotations.append((name, directory, ".ledger-", ".tmp"))
+            if file.parent.is_dir():
+                for sibling in file.parent.iterdir():
+                    if portable_key(sibling).match(".ledger-*.tmp"):
+                        reserve(name, sibling)
+        elif name in ("KB_AUDIT_LOG_PATH", "KB_AGORA_AUDIT_LOG_PATH"):
             for base in (file, file.resolve()):
                 rotation = portable_key(base.parent.resolve() / base.name)
                 stem, ext = os.path.splitext(rotation.name)

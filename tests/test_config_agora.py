@@ -362,3 +362,67 @@ def test_signed_restart_directory_collision(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="KB_AUDIT_LOG_PATH"):
         load_config()
     assert log.read_bytes() == before
+
+
+@pytest.mark.parametrize("destination", ["KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+@pytest.mark.parametrize("setting,suffix", [
+    ("KB_LEDGER_PATH", ""), ("KB_INDEX_PATH", ""), ("KB_INDEX_PATH", "-wal"),
+    ("KB_INDEX_PATH", "-shm"), ("KB_INDEX_PATH", "-journal"),
+    ("KB_INDEX_PATH", ".tmp.123.abc.db"),
+])
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_kb_state_collision(tmp_path, monkeypatch, destination, setting, suffix, alias):
+    target = tmp_path / ("protected" + suffix)
+    target.write_bytes(b"existing state")
+    link = tmp_path / "linked"
+    if alias == "symlink":
+        link.symlink_to(target)
+    elif alias == "hardlink":
+        link.hardlink_to(target)
+    else:
+        link = target
+    monkeypatch.setenv(setting, str(tmp_path / "protected"))
+    monkeypatch.setenv(destination, str(link))
+    with pytest.raises(ValueError, match="KB_AGORA"):
+        load_config()
+    assert target.read_bytes() == b"existing state"
+
+
+@pytest.mark.parametrize("override", ["index", "ledger"])
+def test_loaded_config_protects_actual_storage(tmp_path, monkeypatch, override):
+    from data_olympus.server import build_app
+
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / "ledger"))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index"))
+    cfg = load_config()
+    with pytest.raises(ValueError, match="KB_INDEX_PATH|KB_LEDGER_PATH"):
+        build_app(kb_main_path=tmp_path,
+                  kb_index_path=tmp_path / "agora/agora.db" if override == "index"
+                  else cfg.kb_index_path,
+                  ledger_path=cfg.agora_audit_log_path if override == "ledger" else None,
+                  sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
+    assert not list(tmp_path.iterdir())
+
+
+def test_supplied_ledger_used_when_override_omitted(tmp_path, monkeypatch):
+    from data_olympus.server import build_app
+
+    ledger = tmp_path / "ledger.json"
+    monkeypatch.setenv("KB_LEDGER_PATH", str(ledger))
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    cfg = load_config()
+    app = build_app(kb_main_path=tmp_path, kb_index_path=cfg.kb_index_path,
+                    sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
+    app._dolympus_state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
+    assert ledger.is_file()
+
+
+@pytest.mark.parametrize("audit", [".ledger.tmp", ".LEDGER.tmp", ".ledger-123.tmp",
+                                   ".ledger-abc.tmp/sub/log"])
+def test_ledger_temp_namespace_conflict(tmp_path, monkeypatch, audit):
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / audit))
+    with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
+        load_config()
+    assert not list(tmp_path.iterdir())

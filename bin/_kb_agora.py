@@ -108,6 +108,9 @@ class Client:
                     and os.getenv("KB_AUTH_ALLOW_INSECURE") != "1"):
                 raise ValueError("insecure endpoint")
             self.headers["Authorization"] = f"Bearer {bearer}"
+        self.receipt = None
+        self.resumed = None
+        self.pause_required = False
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])
         self.state = CONFIG / "sessions" / (hashlib.sha256(key.encode()).hexdigest() + ".session")
@@ -178,7 +181,7 @@ class Client:
         tools = ("claude-code", "codex", "opencode", "gemini")
         tool = self.agent if self.agent in tools else "other"
         args = dict(scope=scope, tool=tool, host="local",
-                    autonomy=autonomy)
+                    autonomy=autonomy, compact=True)
         resume = self.saved()
         result = self.call("session_start", resume=resume, **args)
         if resume and result.get("error") in ("invalid", "conflict", "not_found"):
@@ -188,6 +191,9 @@ class Client:
         with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode="w") as f:
             f.write(result["session"]["id"])
         os.replace(f.name, self.state)
+        self.receipt = result.get("notice_receipt")
+        self.resumed = result["session"]["id"]
+        self.pause_required = result.get("pause_required") or result.get("more_notices")
         return result.get("notices", [])
 
 
@@ -270,10 +276,28 @@ def show_status(args):
             note += " Automatic setup did not start. Check the client and project access."
         if args.attend:
             note += " " + TRACKER_GUIDANCE
+        # A deadline or lost response can make confirmation uncertain. Flush
+        # the pause instruction with the IDs before any network round trip.
+        if client.receipt:
+            note += " Pause work and check session notices and ownership before continuing."
         print(f"Agora is on for {scope or 'an unmapped workspace'}, {attendance}. "
               f"{int(status['items'])} items for you, {int(status['open_work'])} open hand-overs, "
               f"{int(status['stalled'])} stalled, {int(status['new_headlines'])} new headlines."
-              f"{note}{notice_summary(status.get('notices', []))}")
+              f"{note}{notice_summary(status.get('notices', []))}"
+              + (" Pause all work and check session notices before continuing."
+                 if client.pause_required else ""), end="", flush=True)
+        # Confirm only this batch. If the response is lost, the pause
+        # instruction above remains valid whether or not the server committed.
+        if client.receipt:
+            ack = client.call("session_heartbeat", session=client.resumed, renew_only=True,
+                              ack_notices=client.receipt)
+            if ack.get("acknowledged") is not True:
+                print(" Retrieve the changed session notices.", end="", flush=True)
+            elif ack.get("more_notices"):
+                print(" More instructions are pending. Resume again.", end="", flush=True)
+            elif ack.get("pause_required"):
+                print(" Verify unavailable work with the project owner.", end="", flush=True)
+        print(flush=True)
 
 
 class WatchConsent:

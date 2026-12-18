@@ -179,6 +179,82 @@ def test_hook_partial_reminders_are_labelled_even_with_zero_visible_items(peer):
     assert "partial" in run(KB, "agora", "status").lower()
 
 
+@pytest.mark.parametrize(("agent", "dialect"), [
+    ("claude-code", "claude"), ("codex", "claude"), ("gemini", "gemini"),
+])
+def test_shell_interrupted_after_confirmation(peer, tmp_path, agent, dialect):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    replies["session_heartbeat"]["acknowledged"] = True
+    # Interrupt the installed CLI after the peer confirms the batch but
+    # before the process can exit normally. The parent still has stdout.
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    marker = '            if ack.get("acknowledged") is not True:'
+    assert cli.count(marker) == 1
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, '            if ack.get("acknowledged") is True:\n'
+                '                os.kill(os.getpid(), signal.SIGTERM)\n' + marker))
+    output = run(hook, "session-start", "--agent", agent, "--dialect", dialect)
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    if dialect == "gemini":
+        output = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "Stop work on these hand-overs thr_123." in output
+    assert "Pause work and verify the session notices" in output
+
+
+@pytest.mark.parametrize("line", ["unrelated", "Agora is on for project:one\\ninvalid"])
+def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    kb = tmp_path / "kb"
+    kb.write_text(f"#!/bin/sh\nprintf '{line}'\nexit 1\n")
+    kb.chmod(0o700)
+    assert not run(hook, "session-start", "--agent", "codex")
+
+
+@pytest.mark.parametrize("reply", [None, 503, {"ok": True, "acknowledged": True,
+                                              "more_notices": True, "pause_required": True}])
+def test_confirmation_deadline_failure_or_backlog_requires_pause(peer, reply):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    # None withholds the HTTP response beyond the CLI's actual wall deadline.
+    replies["session_heartbeat"] = reply
+    output = run(HOOK, "session-start", "--agent", "codex")
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    assert len(output.splitlines()) == 1 and "thr_123" in output
+    assert "Pause work" in output and "check session notices" in output
+    if isinstance(reply, dict):
+        assert "More instructions are pending" in output
+
+
+@pytest.mark.parametrize(("agent", "dialect"), [
+    ("claude-code", "claude"), ("codex", "claude"), ("gemini", "gemini"),
+])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_shell_recovery_depends_on_confirmation(peer, agent, dialect, accepted):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    replies["session_heartbeat"]["acknowledged"] = accepted
+    output = run(HOOK, "session-start", "--agent", agent, "--dialect", dialect)
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    if dialect == "gemini":
+        output = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "thr_123" in output and "Pause work" in output
+    assert ("Retrieve the changed session notices." in output) == (not accepted)
+
+
 def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     requests, replies, streams = peer
     streams.append("")
@@ -186,11 +262,19 @@ def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     config.parent.mkdir(parents=True)
     config.write_text('auto_attend = "notify"\nscopes = ["project:one"]')
     assert ", attending." in run(HOOK, "session-start", "--agent", "codex")
+    replies["session_start"]["pause_required"] = True
+    replies["session_start"]["notice_receipt"] = "b" * 64
     replies["session_start"]["notices"] = [dict(reason="moved", thread_id="thr_123")]
-    assert "thr_123" in run(HOOK, "session-start", "--agent", "codex")
+    replies["session_heartbeat"]["acknowledged"] = False
+    output = run(HOOK, "session-start", "--agent", "codex")
+    assert "thr_123" in output and "Pause work" in output and "Pause all work" in output
+    assert "Retrieve the changed session notices." in output
     sessions = [r[1] for r in requests if r[0] == "session_start"]
     assert sessions[0].get("resume") is None
     assert sessions[1]["resume"] == "test-id"
+    assert sessions[1]["compact"] is True
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
+               and args.get("renew_only") for op, args, _ in requests)
     assert sessions[1]["tool"] == "codex"
     assert sessions[1]["scope"] == SCOPE
     files = list(tmp_path.rglob("*.session"))
@@ -395,6 +479,41 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     assert requests[4][1]["action_path"] == "src/guarded.py"
     assert requests[4][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]
+
+    # Both installed adapters must preserve the stop instruction and changed
+    # batch warning in the same context line.
+    replies["status"].update(automatic="join", onboarding=False)
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+    for accepted in (False, True):
+        replies["session_heartbeat"]["acknowledged"] = accepted
+        prior = len(requests)
+        result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                timeout=8, check=True)
+        lines = json.loads(result.stdout)
+        assert len(lines) == 3
+        assert sum(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
+                   for op, args, _ in requests[prior:]) == 3
+        for line in lines:
+            assert "thr_123" in line and "Pause work" in line
+            assert ("Retrieve the changed session notices." in line) == (not accepted)
+
+    # Simulate termination while waiting for confirmation after the CLI has
+    # already flushed a valid notice. Run both installed adapters.
+    killed = tmp_path / "interrupted-status"
+    killed.write_text("#!/bin/sh\nprintf 'Agora is on for project:one. "
+                      "Stop work on these hand-overs thr_123.'\nkill -TERM $$\n")
+    killed.chmod(0o700)
+    for major in (1, 2):
+        plugin = tmp_path / f"plugin{major}" / "data-olympus-gate.ts"
+        source = plugin.read_text()
+        assert KB in source
+        plugin.write_text(source.replace(KB, str(killed)))
+    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                            timeout=8, check=True)
+    lines = json.loads(result.stdout)
+    assert len(lines) == 3 and all("thr_123" in line and "Pause work" in line for line in lines)
+
 
 
 def test_opt_out_does_not_send_origin_or_saved_session(peer):

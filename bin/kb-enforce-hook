@@ -261,9 +261,17 @@ print(json.dumps({"event_type":"gate_degraded","workspace":sys.argv[1],
 case "$MODE" in
   session-start)
     CWD="$(json_field cwd)"
+    interrupted=0
     STATUS="$(cd -- "${CWD:-$PWD}" 2>/dev/null && "$HERE/kb" agora status --agent "$AGENT" \
-      --attend --parent "$PPID" 2>/dev/null)" || STATUS=""
-    [[ -z "$STATUS" ]] || emit_context "$STATUS"
+      --attend --parent "$PPID" 2>/dev/null)" || interrupted=1
+    # The CLI flushes stop instructions before confirming them. Preserve
+    # that line even if it is interrupted while waiting for the response.
+    if [[ "$STATUS" == "Agora is on for "* && "$STATUS" != *$'\n'* && "$STATUS" != *$'\r'* ]]; then
+      if (( interrupted )); then
+        STATUS+=" Pause work and verify the session notices before continuing."
+      fi
+      emit_context "$STATUS"
+    fi
     exit 0
     ;;
   user-prompt)

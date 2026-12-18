@@ -160,7 +160,10 @@ def register_agora_tools(
                 agora.sessions.require(actor, session)
             fields = fn(actor, new_nonce())
             if session is not None:
-                fields["session_notices"] = [asdict(n) for n in agora.sessions.notices(session)]
+                notices, pause = agora.sessions.deliver(session)
+                fields["session_notices"] = [asdict(n) for n in notices]
+                if pause:
+                    fields["pause_required"] = True
             return envelope(**fields)
         except AgoraError as e:
             return error(e.code, e.message)
@@ -654,35 +657,52 @@ def register_agora_tools(
     @expose
     def agora_session_start(scope: ScopeArg, tool: str, host: str, skills: list[str] | None = None,
                             autonomy: str | None = None, resume: str | None = None,
-                            agent_identity: AgentIdentity = "") -> dict[str, Any]:
+                            agent_identity: AgentIdentity = "",
+                            compact: bool = False) -> dict[str, Any]:
         """Attend one project or component, optionally resuming your own session.
         Use claude-code, codex, opencode, gemini or other as tool. Use "local"
         for host. The label is visible to teammates and retained after exit.
         Never send workstation names or identifying information.
         Autonomy describes attendance, never grants permission. Omit it to preserve
-        the previous value on resume or use notify for a new session."""
+        the previous value on resume or use notify for a new session.
+        Compact omits held work. Stop on notices and confirm the notice_receipt
+        via heartbeat with renew_only and ack_notices. Repeat if more_notices."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             start = agora.sessions.start(actor, scope=scope, tool=tool, host=host,
-                                         skills=skills or (), autonomy=autonomy, resume=resume)
+                                         skills=skills or (), autonomy=autonomy, resume=resume,
+                                         compact=compact)
             held = []
             for item in start.held:
                 thread = render_thread(item.thread, nonce)
                 held.append({"thread": thread, "checkpoint": thread["payload"].get("checkpoint")})
             return {"session": render_session(start.session, nonce), "held": held,
+                    "pause_required": start.pause_required,
+                    "notice_receipt": start.notice_receipt, "more_notices": start.more_notices,
                     "notices": [asdict(n) for n in start.notices]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora Session Heartbeat", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
     def agora_session_heartbeat(session: str, agent_identity: AgentIdentity = "",
-                                renew_only: bool = False) -> dict[str, Any]:
+                                renew_only: bool = False,
+                                ack_notices: str | None = None) -> dict[str, Any]:
         """Keep a session alive. Stop work on items listed in session_notices.
         Background listeners use renew_only to leave notices for the working agent."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
+            if ack_notices is not None and not renew_only:
+                raise AgoraError("invalid", "Use renew_only to acknowledge a resume batch.")
             current = agora.sessions.heartbeat(actor, session)
-            return {"session": render_session(current, nonce),
-                    "session_notices": [] if renew_only else [
-                        asdict(n) for n in agora.sessions.notices(session)]}
+            if ack_notices is not None:
+                result = agora.sessions.acknowledge(actor, current.id, ack_notices)
+                return {"session": render_session(current, nonce), "session_notices": [],
+                        **asdict(result)}
+            if renew_only:
+                # A background renewal checks no work or notices and must
+                # not report clearance to continue.
+                return {"session": render_session(current, nonce), "session_notices": []}
+            notices, pause = agora.sessions.deliver(session)
+            return {"session": render_session(current, nonce), "pause_required": pause,
+                    "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora End Session", annotations=DESTRUCTIVE_WRITE_TOOL)
@@ -691,8 +711,9 @@ def register_agora_tools(
         """End your session permanently. Held work stalls until moved or taken over."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             ended = agora.sessions.end(actor, session)
-            return {"session": render_session(ended, nonce),
-                    "session_notices": [asdict(n) for n in agora.sessions.notices(session)]}
+            notices, pause = agora.sessions.deliver(session)
+            return {"session": render_session(ended, nonce), "pause_required": pause,
+                    "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora Request Status", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)

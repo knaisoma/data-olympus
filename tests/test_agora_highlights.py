@@ -122,7 +122,8 @@ def test_direct_thread_headline_hidden_from_other_members(
     assert all(h.thread_id != th.id for h in _all(carol_cu))
     assert "secret-topic" not in carol_cu.topics
     assert hs.count_since(carol, ds) == carol_before == carol_cu.total
-    for who in (ben, ana, admin):
+    assert all(h.thread_id != th.id for h in _all(hs.catch_up(admin, threads=ts, decisions=ds)))
+    for who in (ben, ana):
         cu = hs.catch_up(who, threads=ts, decisions=ds)
         assert any(h.headline == "Private outcome" for h in _all(cu))
         assert cu.topics.get("secret-topic") == 2
