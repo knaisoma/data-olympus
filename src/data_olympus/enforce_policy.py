@@ -331,9 +331,9 @@ class ConsultationLedger:
                     explicit_at=None if explicit_at is None else float(explicit_at),
                     explicit_signals=explicit_signals,
                 )
-        except Exception as exc:  # noqa: BLE001 - corrupt file -> empty, never crash
-            log.warning("consultation ledger at %s unreadable, starting empty: %s",
-                        self._path, exc)
+        except Exception:  # noqa: BLE001 - corrupt file -> empty, never crash
+            # Paths and conversion errors can contain private identifiers or values.
+            log.warning("consultation ledger unreadable, starting empty")
             self._entries = {}
 
     def _save(self) -> None:

@@ -204,7 +204,8 @@ def test_shell_interrupted_after_confirmation(peer, tmp_path, agent, dialect):
                for op, args, _ in requests)
     if dialect == "gemini":
         output = json.loads(output)["hookSpecificOutput"]["additionalContext"]
-    assert "Stop work on these hand-overs thr_123." in output and "Pause work" in output
+    assert "Stop work on these hand-overs thr_123." in output
+    assert "Pause work and verify the session notices" in output
 
 
 @pytest.mark.parametrize("line", ["unrelated", "Agora is on for project:one\\ninvalid"])
@@ -215,6 +216,24 @@ def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
     kb.write_text(f"#!/bin/sh\nprintf '{line}'\nexit 1\n")
     kb.chmod(0o700)
     assert not run(hook, "session-start", "--agent", "codex")
+
+
+@pytest.mark.parametrize("reply", [None, 503, {"ok": True, "acknowledged": True,
+                                              "more_notices": True, "pause_required": True}])
+def test_confirmation_deadline_failure_or_backlog_requires_pause(peer, reply):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    # None withholds the HTTP response beyond the CLI's actual wall deadline.
+    replies["session_heartbeat"] = reply
+    output = run(HOOK, "session-start", "--agent", "codex")
+    assert any(op == "session_heartbeat" and args.get("ack_notices") == "d" * 64
+               for op, args, _ in requests)
+    assert len(output.splitlines()) == 1 and "thr_123" in output
+    assert "Pause work" in output and "check session notices" in output
+    if isinstance(reply, dict):
+        assert "More instructions are pending" in output
 
 
 def test_auto_attend_private_resume_and_stream(peer, tmp_path):

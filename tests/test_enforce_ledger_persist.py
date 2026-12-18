@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
+
+import pytest
 
 from data_olympus.enforce_policy import ConsultationLedger
 
@@ -40,3 +43,18 @@ def test_writes_are_atomic_and_leave_no_temp(tmp_path) -> None:
         assert led2.is_fresh(session_id=f"s{i}", workspace="proj", now=float(i), ttl_sec=300)
     # No leftover temp file from the atomic write dance.
     assert not list(tmp_path.glob(".ledger-*.tmp"))
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_unreadable_ledger_logs_no_path_or_content(tmp_path, caplog, denied):
+    path = tmp_path / "private-user.json"
+    path.write_text(json.dumps([{"workspace": "w", "session_id": "s",
+                                 "consulted_at": "private-value"}]))
+    if denied:
+        with patch("builtins.open", side_effect=PermissionError(str(path))):
+            ledger = ConsultationLedger(path=str(path))
+    else:
+        ledger = ConsultationLedger(path=str(path))
+    assert not ledger.is_fresh(session_id="s", workspace="w", now=1.0, ttl_sec=300)
+    assert "starting empty" in caplog.text
+    assert "private-user" not in caplog.text and "private-value" not in caplog.text

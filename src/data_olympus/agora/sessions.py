@@ -42,6 +42,13 @@ class SessionStart:
     pause_required: bool
 
 
+@dataclass(frozen=True, slots=True)
+class NoticeConfirmation:
+    acknowledged: bool
+    more_notices: bool
+    pause_required: bool
+
+
 class SessionService:
     def __init__(self, ctx: AgoraContext, access: Access) -> None:
         self.ctx = ctx
@@ -147,11 +154,17 @@ class SessionService:
         return changes
 
     @audited
-    def acknowledge(self, actor: Participant, session_id: str, receipt: str) -> bool:
+    def acknowledge(self, actor: Participant, session_id: str,
+                    receipt: str) -> NoticeConfirmation:
         session = self._owned(actor, session_id)
-        _, expected, _, _ = self.ctx.store.notice_batch(
+        # Another page may have arrived without changing the first 100
+        # visible rows. Report the backlog from the acknowledgement transaction.
+        batch, expected, more, withheld = self.ctx.store.notice_batch(
             session.id, ack=receipt, visible=lambda n: self._visible(actor, session, n))
-        return expected == receipt
+        accepted = expected is not None and expected == receipt
+        pending = more or (bool(batch) and not accepted)
+        pause = not accepted or pending or withheld or self._blocked_handover(actor, session)
+        return NoticeConfirmation(accepted, pending, pause)
 
     def notices(self, session_id: str) -> list[SessionNotice]:
         return self.deliver(session_id)[0]

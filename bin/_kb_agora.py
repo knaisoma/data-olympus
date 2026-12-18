@@ -276,19 +276,27 @@ def show_status(args):
             note += " Automatic setup did not start. Check the client and project access."
         if args.attend:
             note += " " + TRACKER_GUIDANCE
+        # A deadline or lost response can make confirmation uncertain. Flush
+        # the pause instruction with the IDs before any network round trip.
+        if client.receipt:
+            note += " Pause work and check session notices and ownership before continuing."
         print(f"Agora is on for {scope or 'an unmapped workspace'}, {attendance}. "
               f"{int(status['items'])} items for you, {int(status['open_work'])} open hand-overs, "
               f"{int(status['stalled'])} stalled, {int(status['new_headlines'])} new headlines."
               f"{note}{notice_summary(status.get('notices', []))}"
               + (" Pause all work and check session notices before continuing."
                  if client.pause_required else ""), end="", flush=True)
-        # A timeout, truncated response or failed output must leave instructions
-        # pending. Never consume a newer notice while confirming this batch.
+        # Confirm only this batch. If the response is lost, the pause
+        # instruction above remains valid whether or not the server committed.
         if client.receipt:
             ack = client.call("session_heartbeat", session=client.resumed, renew_only=True,
                               ack_notices=client.receipt)
             if ack.get("acknowledged") is not True:
-                print(" Pause work and retrieve the changed session notices.", end="", flush=True)
+                print(" Retrieve the changed session notices.", end="", flush=True)
+            elif ack.get("more_notices"):
+                print(" More instructions are pending. Resume again.", end="", flush=True)
+            elif ack.get("pause_required"):
+                print(" Verify unavailable work with the project owner.", end="", flush=True)
         print(flush=True)
 
 

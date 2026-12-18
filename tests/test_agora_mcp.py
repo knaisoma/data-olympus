@@ -329,4 +329,4 @@ async def test_discovered_resume_and_acknowledgement(tmp_kb, tmp_index_path, tmp
         assert not result["held"] and result["notices"][0]["thread_id"] == thread["id"]
         ack = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",
                            renew_only=True, ack_notices=result["notice_receipt"])
-        assert ack["acknowledged"]
+        assert ack["acknowledged"] and not ack["more_notices"] and not ack["pause_required"]

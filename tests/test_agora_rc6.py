@@ -207,8 +207,10 @@ def test_confirming_visible_batch_preserves_hidden_notice(world):
     assert [n.thread_id for n in batch.notices] == [public.id]
     assert batch.pause_required
     assert batch.notice_receipt and batch.notice_receipt != full.notice_receipt
-    assert not world.sessions.acknowledge(moved, sid, full.notice_receipt)
-    assert world.sessions.acknowledge(moved, sid, batch.notice_receipt)
+    stale = world.sessions.acknowledge(moved, sid, full.notice_receipt)
+    assert not stale.acknowledged and stale.pause_required
+    ack = world.sessions.acknowledge(moved, sid, batch.notice_receipt)
+    assert ack.acknowledged and ack.pause_required and not ack.more_notices
     hidden = world.sessions.start(moved, **args, compact=True)
     assert hidden.notice_receipt is None and not hidden.notices and hidden.pause_required
     assert world.sessions.deliver(sid) == ([], True)
@@ -388,3 +390,25 @@ def test_foreground_notice_batch_pauses_until_caught_up(world):
     remaining, pause = world.sessions.deliver(sid)
     assert not pause and [n.thread_id for n in remaining] == ids[100:]
     assert world.sessions.deliver(sid) == ([], False)
+
+
+def test_confirmation_reports_page_created_after_resume(world):
+    from data_olympus.agora.models import SessionNotice
+    from tests.agora_world import start
+
+    actor = world.ben_claude
+    sid = start(world, actor).id
+    for _ in range(100):
+        tid = world.pool_handover().id
+        world.store.add_notice(SessionNotice(sid, tid, "released", world.clock()))
+    args = dict(scope=SCOPE, host="local", tool="codex", resume=sid, compact=True)
+    first = world.sessions.start(actor, **args)
+    assert len(first.notices) == 100 and not first.more_notices and not first.pause_required
+    last = SessionNotice(sid, world.pool_handover().id, "released", world.clock())
+    world.store.add_notice(last)
+    ack = world.sessions.acknowledge(actor, sid, first.notice_receipt)
+    assert ack.acknowledged and ack.more_notices and ack.pause_required
+    second = world.sessions.start(actor, **args)
+    assert second.notices == [last]
+    done = world.sessions.acknowledge(actor, sid, second.notice_receipt)
+    assert done.acknowledged and not done.more_notices and not done.pause_required
