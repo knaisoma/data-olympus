@@ -60,13 +60,23 @@ class _Unset:
 UNSET: Any = _Unset()
 
 
-def _direct_clause(direct_for: Collection[str] | None, params: list[Any],
+def _direct_clause(direct_for: Participant | Collection[str] | None, params: list[Any],
                    prefix: str = "") -> str | None:
-    """SQL for the direct-conversation rule: a participant-audience thread is
-    visible only when one of its ends is in ``direct_for`` (the reader and,
-    for a person, their agents). None means no restriction."""
+    """Apply the same historical identity check as Access before limits/counts."""
     if direct_for is None:
         return None
+    if isinstance(direct_for, Participant):
+        clauses = [f"{prefix}audience_type != 'participant'"]
+        for key in ("_source", "_recipient"):
+            person = f"json_extract({prefix}payload, '$.{key}.person')"
+            if direct_for.kind == "person":
+                clauses.append(f"{person} = ?")
+                params.append(direct_for.name)
+            else:
+                agent = f"json_extract({prefix}payload, '$.{key}.agent')"
+                clauses.append(f"({agent} = ? AND {person} IS ?)")
+                params.extend((direct_for.name, direct_for.owner))
+        return "(" + " OR ".join(clauses) + ")"
     names = list(direct_for)
     if not names:
         return f"{prefix}audience_type != 'participant'"
@@ -669,6 +679,18 @@ class SQLiteAgoraStore:
                                highlight_id=highlight.id if highlight else None,
                                created_at=thread.created_at)
 
+    def direct_parties(
+        self,
+    ) -> list[tuple[str, str, str, dict[str, Any] | None, dict[str, Any] | None]]:
+        """Check startup identity changes without loading message bodies."""
+        with self._read() as conn:
+            rows = conn.execute(
+                "SELECT id, originator, audience_value, json_extract(payload, '$._source'), "
+                "json_extract(payload, '$._recipient') FROM threads "
+                "WHERE audience_type='participant' AND state!='archived'")
+            return [(tid, sender, target, json.loads(src) if src else None,
+                     json.loads(dst) if dst else None) for tid, sender, target, src, dst in rows]
+
     def get_thread(self, id: str) -> Thread | None:
         with self._read() as conn:
             r = conn.execute("SELECT * FROM threads WHERE id = ?", (id,)).fetchone()
@@ -723,12 +745,12 @@ class SQLiteAgoraStore:
             if membership is not None:
                 self._put_membership(conn, membership)
                 if (isinstance(expected_membership, Membership)
-                        and expected_membership.state == "invited"
+                        and expected_membership.state in ("invited", "active")
                         and membership.state in ("removed", "blocked")):
-                    # Withdrawal removes the Join action even though the
-                    # former invitee cannot see the project-scoped event.
+                    # Former members cannot read the scoped event. Send only a
+                    # refresh signal to the affected inboxes in this transaction.
                     self._insert_event(conn, EventSpec(
-                        "membership", event.actor, addressed=(membership.participant,),
+                        "membership", "system", reason="refresh", addressed=event.addressed,
                         private=True), scope="", created_at=membership.updated_at)
             if message is not None:
                 scope_row = conn.execute("SELECT scope FROM threads WHERE id = ?",
@@ -824,7 +846,7 @@ class SQLiteAgoraStore:
         originators: Collection[str] | None = None,
         tentative_voter: str | None = None,
         updated_after: float | None = None, limit: int = 100,
-        direct_for: Collection[str] | None = None,
+        direct_for: Participant | Collection[str] | None = None,
         before: tuple[float, str] | None = None,
     ) -> list[Thread]:
         """Threads newest first (ties by id). ``before`` is a keyset cursor,
@@ -1107,7 +1129,7 @@ class SQLiteAgoraStore:
     def _highlight_where(
         *, after_seq: int, upto_seq: int, scopes: Collection[str],
         actions: Collection[str] | None, topics: Collection[str] | None,
-        pinned_only: bool, since_ts: float | None, direct_for: Collection[str] | None,
+        pinned_only: bool, since_ts: float | None, direct_for: Participant | Collection[str] | None,
     ) -> tuple[str, list[Any]] | None:
         """WHERE clause for the headlines a reader may see. Scope and the
         direct-conversation rule of the headline's thread are applied here,
@@ -1140,7 +1162,7 @@ class SQLiteAgoraStore:
         self, *, after_seq: int, upto_seq: int, scopes: Collection[str],
         actions: Collection[str] | None = None, topics: Collection[str] | None = None,
         pinned_only: bool = False, since_ts: float | None = None,
-        direct_for: Collection[str] | None = None, limit: int | None = None,
+        direct_for: Participant | Collection[str] | None = None, limit: int | None = None,
     ) -> list[Highlight]:
         """Visible headlines in ``seq`` order, at most ``limit`` of them."""
         built = self._highlight_where(
@@ -1162,7 +1184,7 @@ class SQLiteAgoraStore:
         self, *, after_seq: int, upto_seq: int, scopes: Collection[str],
         actions: Collection[str] | None = None, topics: Collection[str] | None = None,
         pinned_only: bool = False, since_ts: float | None = None,
-        direct_for: Collection[str] | None = None,
+        direct_for: Participant | Collection[str] | None = None,
     ) -> int:
         """How many headlines list_highlights would return, counted in SQL."""
         built = self._highlight_where(
@@ -1191,7 +1213,8 @@ class SQLiteAgoraStore:
                 (participant, int(seq)))
 
     # --- work leases and agent sessions ----------------------------------
-    def count_open_work(self, scope: str, direct_for: Collection[str] | None) -> int:
+    def count_open_work(self, scope: str,
+                        direct_for: Participant | Collection[str] | None) -> int:
         params: list[Any] = [scope]
         direct = _direct_clause(direct_for, params)
         with self._read() as conn:
@@ -1316,6 +1339,26 @@ class SQLiteAgoraStore:
         with self._write() as conn:
             self._insert_notice(conn, n)
 
+    def notice_batch(
+        self, session_id: str, *, ack: str | None = None,
+    ) -> tuple[list[SessionNotice], str | None, bool]:
+        """Resume is a peek. Acknowledge only the same ordered batch atomically."""
+        with self._write() as conn:
+            rows = conn.execute(
+                "SELECT rowid, thread_id, reason, created_at FROM session_notices "
+                "WHERE session_id=? AND delivered=0 ORDER BY rowid LIMIT 101",
+                (session_id,)).fetchall()
+            if not rows:
+                return [], None, False
+            batch = [tuple(row) for row in rows[:100]]
+            receipt = hashlib.sha256(json.dumps([session_id, batch]).encode()).hexdigest()
+            if ack == receipt:
+                conn.executemany("UPDATE session_notices SET delivered=1 "
+                                 "WHERE session_id=? AND rowid=?",
+                                 [(session_id, row[0]) for row in batch])
+            notices = [SessionNotice(session_id, tid, reason, at) for _, tid, reason, at in batch]
+            return notices, receipt, len(rows) > len(batch)
+
     def take_notices(self, session_id: str) -> list[SessionNotice]:
         with self._write() as conn:
             rows = conn.execute(
@@ -1388,7 +1431,8 @@ class SQLiteAgoraStore:
 
     def list_events(
         self, *, after_seq: int, limit: int, scopes: Collection[str],
-        direct_for: Collection[str] | None, addressed_to: Collection[str] | None = None,
+        direct_for: Participant | Collection[str] | None,
+        addressed_to: Collection[str] | None = None,
         types: Collection[str] | None = None, thread_id: str | None = None,
         newest_first: bool = False, private_for: Collection[str] | None = None,
     ) -> list[Event]:
@@ -1407,7 +1451,8 @@ class SQLiteAgoraStore:
             return ("EXISTS (SELECT 1 FROM event_addressed a WHERE a.seq=e.seq AND "
                     + _in("a.participant", names, params) + ")")
 
-        private_for = direct_for if private_for is None else private_for
+        if private_for is None:
+            private_for = {direct_for.name} if isinstance(direct_for, Participant) else direct_for
         if private_for is not None:
             where.append(f"(e.private=0 OR {addressed(private_for)})")
         if addressed_to is not None:
@@ -1427,7 +1472,7 @@ class SQLiteAgoraStore:
 
     def search(
         self, fts_query: str, *, scopes: Collection[str], limit: int,
-        direct_for: Collection[str] | None = None,
+        direct_for: Participant | Collection[str] | None = None,
     ) -> list[tuple[str, str]]:
         """Up to ``limit`` distinct threads, best match first. Scope and the
         direct-conversation rule are applied in SQL, before the limit; pages

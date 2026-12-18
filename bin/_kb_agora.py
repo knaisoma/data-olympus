@@ -108,6 +108,8 @@ class Client:
                     and os.getenv("KB_AUTH_ALLOW_INSECURE") != "1"):
                 raise ValueError("insecure endpoint")
             self.headers["Authorization"] = f"Bearer {bearer}"
+        self.receipt = None
+        self.more_notices = False
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])
         self.state = CONFIG / "sessions" / (hashlib.sha256(key.encode()).hexdigest() + ".session")
@@ -178,7 +180,7 @@ class Client:
         tools = ("claude-code", "codex", "opencode", "gemini")
         tool = self.agent if self.agent in tools else "other"
         args = dict(scope=scope, tool=tool, host="local",
-                    autonomy=autonomy)
+                    autonomy=autonomy, compact=True)
         resume = self.saved()
         result = self.call("session_start", resume=resume, **args)
         if resume and result.get("error") in ("invalid", "conflict", "not_found"):
@@ -188,6 +190,9 @@ class Client:
         with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode="w") as f:
             f.write(result["session"]["id"])
         os.replace(f.name, self.state)
+        self.receipt = result.get("notice_receipt")
+        self.resumed = result["session"]["id"]
+        self.more_notices = result.get("more_notices", False)
         return result.get("notices", [])
 
 
@@ -273,7 +278,14 @@ def show_status(args):
         print(f"Agora is on for {scope or 'an unmapped workspace'}, {attendance}. "
               f"{int(status['items'])} items for you, {int(status['open_work'])} open hand-overs, "
               f"{int(status['stalled'])} stalled, {int(status['new_headlines'])} new headlines."
-              f"{note}{notice_summary(status.get('notices', []))}")
+              f"{note}{notice_summary(status.get('notices', []))}"
+              + (" Pause all work and check session notices before continuing."
+                 if client.more_notices else ""), flush=True)
+        # A timeout, truncated response or failed output must leave instructions
+        # pending. Never consume a newer notice while confirming this batch.
+        if client.receipt:
+            client.call("session_heartbeat", session=client.resumed, renew_only=True,
+                        ack_notices=client.receipt)
 
 
 class WatchConsent:

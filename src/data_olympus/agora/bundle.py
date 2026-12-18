@@ -66,6 +66,7 @@ def build_agora(config: Config, *, idx: Index, registry: PrincipalRegistry) -> A
 def wire_agora(ctx: AgoraContext) -> Agora:
     """Share one authorization policy and store across both transports."""
     access = Access(ctx)
+    access.archive_reassigned()
     highlights = HighlightService(ctx, access)
     core = AgoraService(ctx, access, highlights=highlights)
     events = EventService(ctx, access)

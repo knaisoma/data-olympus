@@ -614,6 +614,11 @@ def build_app(
         config = loaded_config
         if audit_log_path is not None and audit_log_path != config.audit_log_path:
             raise ValueError("KB_AUDIT_LOG_PATH conflicts with the supplied configuration")
+        if config.agora_enabled and not config.read_only:
+            if kb_index_path != config.kb_index_path:
+                raise ValueError("KB_INDEX_PATH conflicts with the supplied configuration")
+            if ledger_path is not None and ledger_path != config.ledger_path:
+                raise ValueError("KB_LEDGER_PATH conflicts with the supplied configuration")
         if auth_required and not config.auth_required:
             config = dataclasses.replace(config, auth_required=True)
     # Validate the same snapshot used for both transports, before starting

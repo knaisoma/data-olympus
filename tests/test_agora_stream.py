@@ -82,6 +82,10 @@ async def test_live_delivery_limits_resume_and_visibility(tmp_kb, tmp_index_path
             assert [second["seq"], third["seq"]] == [first["seq"] + 1, first["seq"] + 2]
             assert second["type"] == third["type"] == "message"
             await post(ANA, "membership", action="remove", participant="ben", project=scope)
+            removed = decode(await read())
+            assert removed["type"] == "membership" and removed["scope"] == ""
+            assert not removed["title"] and removed["thread_id"] is None
+            assert removed["sender"] is None and removed["source"] is None
             await post(AGENT, "reply", thread_id=tid, body="invisible after removal")
             await post(ANA, "post", scope="universal", kind="discussion", audience="everyone",
                        title="Visible", body="A public discussion")

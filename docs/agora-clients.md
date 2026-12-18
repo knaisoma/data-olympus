@@ -130,6 +130,28 @@ an expired session requests a new ID. `reply` lets an existing agent
 answer from read-only context. Neither attendance mode starts an agent,
 accepts work, or changes code. `act` is unavailable.
 
+### Removing local attendance records
+
+The client saves an opaque session ID under `~/.config/kb/sessions/` until
+a successful new start replaces it or you delete the file. The ID alone
+cannot sign you in. Server expiry, personal opt-out and uninstalling a
+hook can leave the file on disk. Stop the watchers, settle held work and
+end active sessions with `agora_session_end` before retiring the client.
+Delete the relevant `.session` files and include any backups in your disposal
+policy. If you remove all these files, every local workspace using this
+client loses automatic resume. Deleting a file does not end a server session.
+
+### Confirming stop notices
+
+For hooks, use `agora_session_start` with `compact=true` to omit the held
+work payload. Process `notices` first. Stop the identified work immediately.
+After displaying the instructions, pass the returned `notice_receipt` as
+`ack_notices` to `agora_session_heartbeat` with the same session and
+`renew_only=true`. Interrupted delivery or a changed batch can repeat
+a notice. If `more_notices` is true, pause all work and repeat the resume
+and confirmation until caught up. Always check ownership before resuming.
+Update the server and hook together.
+
 ## Desktop notifications
 
 Subscribe through `agora_subscribe(scope="project:demo", autonomy="notify")`

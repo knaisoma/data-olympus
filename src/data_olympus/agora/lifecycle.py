@@ -98,6 +98,7 @@ class HandoverService:
             raise AgoraError("not_found", "no such thread")
         self.access.require(self.access.can_read_thread(actor, thread),
                             "you cannot read this thread")
+        self.access.require_current_parties(thread)
         if thread.kind != "handover":
             raise AgoraError("invalid", "not a hand-over")
         return thread
@@ -450,7 +451,7 @@ class HandoverService:
     def on_session_back(self, actor: Participant, session: AgentSession) -> None:
         def restore(thread: Thread) -> ThreadWrite | None:
             if (thread.state != "in_progress" or thread.holding_session != session.id
-                    or not thread.stalled):
+                    or not thread.stalled or not self.access.current_parties(thread)):
                 return None
             fresh = self.store.get_session(session.id)
             if (not fresh or fresh.state != "active" or fresh.participant != thread.holder

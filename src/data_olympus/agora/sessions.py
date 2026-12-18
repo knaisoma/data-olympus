@@ -37,6 +37,8 @@ class SessionStart:
     session: AgentSession
     held: list[HeldItem]
     notices: list[SessionNotice]
+    notice_receipt: str | None
+    more_notices: bool
 
 
 class SessionService:
@@ -51,7 +53,7 @@ class SessionService:
     @audited
     def start(self, actor: Participant, *, scope: str, tool: str, host: str,
               skills: Sequence[str] = (), autonomy: str | None = None,
-              resume: str | None = None) -> SessionStart:
+              resume: str | None = None, compact: bool = False) -> SessionStart:
         if not parse_scope(scope).project:
             raise AgoraError("invalid", "a session attends a project or component")
         record = self.access.resolve_scope(actor, scope, claim=False)
@@ -71,11 +73,12 @@ class SessionService:
             if old.scope != scope:
                 raise AgoraError("invalid", "a session attends one scope; end it and start another")
             session = self._renew(actor, old, autonomy)
-            if self.handovers:
+            if self.handovers and not compact:
                 held = [item for item in self.handovers.held_items(session.id)
                         if item.thread.holder == actor.name
                         and project_of(item.thread.scope) == project_of(session.scope)
-                        and self.access.can_read_thread(actor, item.thread)]
+                        and self.access.can_read_thread(actor, item.thread)
+                        and self.access.current_parties(item.thread)]
             self.ctx.record("session.resume", actor, session=session.id, scope=scope)
         else:
             now = self.ctx.clock()
@@ -83,7 +86,8 @@ class SessionService:
                                    cast("Autonomy", autonomy or "notify"), "active", now, now)
             self.ctx.store.create_session(session, limit=MAX_SESSIONS_PER_PARTICIPANT)
             self.ctx.record("session.start", actor, session=session.id, scope=scope)
-        return SessionStart(session, held, self.notices(session.id))
+        batch, receipt, more = self.ctx.store.notice_batch(session.id)
+        return SessionStart(session, held, self._visible(actor, session, batch), receipt, more)
 
     def _owned(self, actor: Participant, session_id: str) -> AgentSession:
         s = self.ctx.store.get_session(session_id)
@@ -138,7 +142,12 @@ class SessionService:
         actor = self.ctx.participant_for(session.participant)
         if actor is None:
             return []
-        return [notice for notice in self.ctx.store.take_notices(session_id)
+        return self._visible(actor, session, self.ctx.store.take_notices(session_id))
+
+    def _visible(self, actor: Participant, session: AgentSession,
+                 notices: list[SessionNotice]) -> list[SessionNotice]:
+        session_id = session.id
+        return [notice for notice in notices
                 if (thread := self.ctx.store.get_thread(notice.thread_id)) is not None
                 and not (thread.state == "in_progress" and thread.holding_session == session_id)
                 and project_of(thread.scope) == project_of(session.scope)

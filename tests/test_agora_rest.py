@@ -105,3 +105,45 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         assert invalid.status_code == 400 and "bad-input-private" not in invalid.text
         assert (await c.get(ROOT + "events", headers={**ANA, "Last-Event-ID": "-1"})
                 ).status_code == 400
+
+
+async def test_resume_large_holdings_does_not_drop_stop_notices(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200, (operation, response.text[:128])
+            assert len(response.content) < 2**20
+            return response.json()
+
+        scope = "project:trial"
+        await post(ANA, "scope_create", scope=scope)
+        await post(ANA, "membership", action="invite", participant="ben", project=scope)
+        await post(BEN, "membership", action="accept", participant="ben", project=scope)
+        args = dict(scope=scope, host="local", tool="codex")
+        sid = (await post(AGENT, "session_start", **args))["session"]["id"]
+        tids = []
+        text = "work " * 6500
+        for _ in range(6):
+            thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
+                                 title="Test", handover=dict.fromkeys(
+                                     ("summary", "done", "left", "verify"), text)))["thread"]
+            tid = thread["id"]
+            tids.append(tid)
+            await post(AGENT, "handover_respond", thread_id=tid, action="claim", session=sid)
+            await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
+            await post(AGENT, "handover_respond", thread_id=tid, action="progress", session=sid,
+                       checkpoint={"done": text, "left": text}, note="Progress")
+        await post(ANA, "handover_respond", thread_id=tid, action="release", outcome="Stop")
+        await post(BEN, "handover_respond", thread_id=tid, action="claim")
+        for _ in range(2):
+            resumed = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+            assert resumed["held"] == [] and resumed["notices"][0]["thread_id"] == tid
+        await post(ANA, "handover_respond", thread_id=tids[0], action="done", outcome="Done")
+        await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                   ack_notices=resumed["notice_receipt"])
+        second = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+        assert {n["thread_id"] for n in second["notices"]} == {tid, tids[0]}
+        await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                   ack_notices=second["notice_receipt"])
+        assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]

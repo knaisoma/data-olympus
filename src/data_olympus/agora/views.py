@@ -305,7 +305,8 @@ def browse(agora: Agora, actor: Participant, scope: str, q: dict[str, str], work
     kind, state = q.get("kind", ""), q.get("state", "")
     kinds = ["", "discussion", "question", "handover", "decision"]
     states = ["", "open", "answered", "closed", "offered", "claim_pending", "in_progress",
-              "decided", "unresolved_advisory", "withdrawn", "done", "returned", "declined"]
+              "decided", "unresolved_advisory", "withdrawn", "done", "returned", "declined",
+              "archived"]
     controls = ""
     if work:
         controls = ('<p>Handovers show who is coordinating a task in Agora. '
@@ -329,11 +330,12 @@ def browse(agora: Agora, actor: Participant, scope: str, q: dict[str, str], work
 
 def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> str:
     t = view.thread
+    current = agora.access.current_parties(t)
     data = t.payload
     tally = agora.decisions.tally(t.id)
     rec, result = data.get("recommendation") or {}, data.get("decided") or {}
     body = f'<h2>{e(data["question"])}</h2><p>{e(data.get("context", ""))}</p><div class="options">'
-    if (not data["options"] and t.state in OPEN_STATES and actor.kind == "person"
+    if (current and not data["options"] and t.state in OPEN_STATES and actor.kind == "person"
             and actor.name == agora.decisions.decider(t)):
         body += form(csrf, "option_add", "Add first option",
                      '<label>Option<input name="title" required></label>', thread_id=t.id)
@@ -355,15 +357,15 @@ def decision(agora: Agora, actor: Participant, view: ThreadView, csrf: str) -> s
             body += f'<small>{e(v.voter)} · {e(v.status)}{confidence}</small>'
             body += f'<p>{e(v.rationale)}</p>'
             voter = agora.ctx.known(v.voter)
-            if (t.state == "open" and v.status == "tentative"
+            if (current and t.state == "open" and v.status == "tentative"
                     and voter and voter.owner == actor.name):
                 body += "".join(form(csrf, "vote_review", op.title(), thread_id=t.id,
                                      agent=v.voter, change=op, revision=v.revision)
                                 for op in ("confirm", "drop"))
-        if t.state == "open" and data.get("voting"):
+        if current and t.state == "open" and data.get("voting"):
             body += form(csrf, "vote", "Vote", '<label>Reason (optional)'
                          '<input name="rationale"></label>', thread_id=t.id, option_id=oid)
-        if t.state in OPEN_STATES and actor.name == agora.decisions.decider(t):
+        if current and t.state in OPEN_STATES and actor.name == agora.decisions.decider(t):
             body += ('<details><summary>Decide</summary>'
                      + form(csrf, "decide", "Close decision",
                             '<label>Reason<input name="rationale" required></label>'
@@ -433,7 +435,9 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     if view.older or view.newer:
         content += "<p>Showing part of this conversation.</p>"
     content += '<div class="line">' + " ".join(navigation) + '</div>' + panel(messages)
-    if t.state in ("open", "offered", "claim_pending", "in_progress"):
+    if not agora.access.current_parties(t):
+        content += "<p>This conversation is read-only. Start a new thread to continue.</p>"
+    elif t.state in ("open", "offered", "claim_pending", "in_progress"):
         fields = '<label>Reply<textarea name="body" required rows="3"></textarea></label>'
         if t.kind == "question" and t.waiting_for == actor.name:
             content += ('<form action="/agora/" method="post">'

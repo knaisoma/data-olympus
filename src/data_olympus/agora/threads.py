@@ -312,6 +312,7 @@ class ThreadService:
         record = self.access.resolve_scope(actor, scope, claim=True)
         self.access.require(self.access.can_read_scope(actor, record),
                             "you cannot post in this scope")
+        recipient = None
         if audience_type == "participant":
             recipient = self.ctx.participant_for(audience_value)
             if recipient is None:
@@ -352,6 +353,9 @@ class ThreadService:
                     raise AgoraError("invalid", "Provide options for the approver.")
                 payload.update(approver=decision.approver, close_policy="approver")
         payload["_source"] = actor.source
+        if recipient is not None:
+            self.access.require(bool(self.access.direct_for(actor)), "Reconnect before posting.")
+            payload["_recipient"] = recipient.source
         thread = Thread(
             id=new_id("th"), scope=record.id, audience_type=audience_type,
             audience_value=audience_value, kind=kind,  # type: ignore[arg-type]
@@ -434,7 +438,8 @@ class ThreadService:
             return msg
         # The state is checked again inside the write, so a reply racing a
         # close or a withdrawal is refused rather than stored after it.
-        if not self.ctx.store.add_message(msg, refuse_states=("closed", "withdrawn"),
+        if not self.ctx.store.add_message(
+                msg, refuse_states=("closed", "withdrawn", "archived"),
                 event=EventSpec("message", actor.name, addressed=self._recipients(thread))):
             raise AgoraError("conflict", "the thread was closed meanwhile")
         # A reply can come from an earlier window or race another reply.
@@ -529,6 +534,8 @@ class ThreadService:
     def list(self, actor: Participant, *, scope: str, kinds: Sequence[str] | None = None,
              states: Sequence[str] | None = None, limit: int = 50,
              open_work: bool = False) -> builtins.list[Thread]:
+        if self.decisions is not None and (not kinds or "decision" in kinds):
+            self.decisions.expire_due()
         if open_work:
             self.handovers.run_timers()
             kinds, states = ("handover",), ("offered",)
@@ -704,7 +711,8 @@ class ThreadService:
             threads = {tid: self.decisions.apply_timeout(t) for tid, t in threads.items()}
         visible = [t for t in threads.values()
                    if self.access.can_read_thread(who, t)
-                   and self.access.can_read_thread(actor, t)]
+                   and self.access.can_read_thread(actor, t)
+                   and self.access.current_parties(t)]
         # A linked agent can surface work here, but cannot acknowledge it for its owner.
         seen = store.seen_map(actor.name, [t.id for t in visible])
         out: builtins.list[InboxItem] = []

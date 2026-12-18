@@ -58,12 +58,14 @@ def test_visibility_before_limit_and_on_send(tmp_path):
     store.put_contact(Contact("ana-claude", "ben", "requested", "", 0),
                       event=models.EventSpec("contact", "ben", private=True,
                                              addressed=("ana-claude", "ben")))
-    store.create_thread(_thread("direct", audience=("participant", "ben")), None,
+    direct = replace(_thread("direct", audience=("participant", "ben")),
+                     payload={"_source": ana.source, "_recipient": ben.source})
+    store.create_thread(direct, None,
                         event=models.EventSpec("thread_opened", "ana", addressed=("ben",)))
     store.create_thread(_thread("public"), None,
                         event=models.EventSpec("thread_opened", "ana"))
     assert [e.seq for e in events.list_for(carol, limit=1)] == [3]
-    assert [e.seq for e in events.list_for(admin, limit=1)] == [2]
+    assert [e.seq for e in events.list_for(admin, limit=1)] == [3]
     assert [e.seq for e in events.list_for(ana, needs_me=True)] == [1]
     assert [e.seq for e in events.list_for(ben, needs_me=True, after_seq=1)] == [2]
     assert [e.seq for e in events.list_for(ben, scope="universal")] == [2, 3]
@@ -140,7 +142,7 @@ def test_phase_one_writes_emit_one_event_each(tmp_path):
         "thread_opened", "message", "vote", "vote_review", "option", "recommendation",
         "thread_state", "thread_state", "decision_timeout", "contact", "subscription",
         "subscription", "membership", "pin", "unpin"]
-    assert w.store.max_event_seq() == cursor + 15
+    assert w.store.max_event_seq() == cursor + 16  # includes the private inbox refresh
     assert events[-1].highlight_id == events[-2].highlight_id == pin.id
     assert events[-1].message_id == events[1].message_id == msg.id
 
