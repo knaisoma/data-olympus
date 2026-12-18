@@ -62,7 +62,7 @@ function createHooks(directory: string, worktree?: string) {
       // Use the same time-bounded status and consent logic as the other clients.
       const status = await new Promise<string>((resolve) => {
         execFile(AGORA_CLI, ["agora", "status", "--agent", "opencode", "--attend",
-          "--parent", String(process.pid)], { cwd: directory, timeout: 1900, maxBuffer: 4096 },
+          "--parent", String(process.pid)], { cwd: directory, timeout: 1900, maxBuffer: 16384 },
           (err, stdout) => resolve(err ? "" : stdout.trim()))
       })
       if (status.startsWith("Agora is on for ") && !status.includes("\n")) output.system.push(status)

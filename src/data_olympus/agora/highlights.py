@@ -205,6 +205,9 @@ class HighlightService:
     def expire(self, thread_id: str) -> Thread | None:
         """Expire an overdue decision through the store's transactional
         read-check-write; racing callers produce one headline."""
+        thread = self.ctx.store.get_thread(thread_id)
+        if thread is None or not self.access.current_parties(thread):
+            return None
         now = self.ctx.clock()
 
         def build(fresh: Thread) -> tuple[Message, Highlight | None, EventSpec]:

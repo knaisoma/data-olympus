@@ -113,7 +113,8 @@ check uses case folding and canonical Unicode decomposition even on
 case-sensitive systems. It does not create probe files. Keep directory
 ownership and links stable while the server is running.
 Reserve the KB index, its SQLite sidecars and temporary rebuild namespace
-and the consultation ledger separately from all Agora and audit files.
+and the consultation ledger with its temporary files (`.ledger-*.tmp`)
+separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
 With writable Agora enabled, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.

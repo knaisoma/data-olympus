@@ -403,6 +403,18 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     assert requests[4][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]
 
+    # Both installed adapters must preserve the stop instruction and changed
+    # batch warning in the same context line.
+    replies["status"].update(automatic="join", onboarding=False)
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+    replies["session_heartbeat"]["acknowledged"] = False
+    result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                            timeout=8, check=True)
+    lines = json.loads(result.stdout)
+    assert len(lines) == 3
+    assert all("thr_123" in line and "Pause work" in line for line in lines)
+
 
 def test_opt_out_does_not_send_origin_or_saved_session(peer):
     requests, replies, _ = peer

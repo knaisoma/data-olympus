@@ -416,3 +416,13 @@ def test_supplied_ledger_used_when_override_omitted(tmp_path, monkeypatch):
                     sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
     app._dolympus_state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
     assert ledger.is_file()
+
+
+@pytest.mark.parametrize("audit", [".ledger.tmp", ".LEDGER.tmp", ".ledger-123.tmp",
+                                   ".ledger-abc.tmp/sub/log"])
+def test_ledger_temp_namespace_conflict(tmp_path, monkeypatch, audit):
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / audit))
+    with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
+        load_config()
+    assert not list(tmp_path.iterdir())

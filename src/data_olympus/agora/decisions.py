@@ -190,6 +190,9 @@ class DecisionService:
         if self.highlights is not None:
             result: Thread | None = self.highlights.expire(thread_id)
             return result
+        thread = self.ctx.store.get_thread(thread_id)
+        if thread is None or not self.access.current_parties(thread):
+            return None
 
         def build(fresh: Thread) -> tuple[Message, None, EventSpec]:
             line = fit_headline(fresh.title, TIMEOUT_SUFFIX)

@@ -158,6 +158,14 @@ class Thread:
         # Snapshot ownership when the request opens. Old rows have no snapshot.
         return self.payload.get("_source")
 
+    def party_source(self, name: str) -> dict[str, str | None] | None:
+        """Prefer the recorded attribution for either original participant."""
+        if name == self.originator:
+            return self.source
+        if self.audience_type == "participant" and name == self.audience_value:
+            return self.payload.get("_recipient")
+        return None
+
     @property
     def waiting_for(self) -> str | None:
         if self.state != "open":

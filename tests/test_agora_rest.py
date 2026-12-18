@@ -152,3 +152,39 @@ async def test_resume_large_holdings_does_not_drop_stop_notices(tmp_kb, tmp_inde
                          ack_notices=second["notice_receipt"])
         assert ack["acknowledged"] is True
         assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]
+
+
+async def test_same_session_reclaim_clears_stop_notice(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200 and response.json()["ok"]
+            return response.json()
+
+        scope = "project:trial"
+        await post(ANA, "scope_create", scope=scope)
+        args = dict(scope=scope, host="local", tool="codex")
+        sid = (await post(AGENT, "session_start", **args))["session"]["id"]
+        thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
+                             title="Handover", handover={"summary": "Check the build"}))["thread"]
+        tid = thread["id"]
+        for attempt in range(2):
+            await post(AGENT, "handover_respond", thread_id=tid, action="claim", session=sid)
+            result = await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
+            assert result["thread"]["holding_session"] == sid
+            if attempt == 0:
+                await post(ANA, "handover_respond", thread_id=tid, action="release", outcome="Stop")
+                pending = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+                assert [n["reason"] for n in pending["notices"]] == ["released"]
+        for compact in (True, False):
+            result = await post(AGENT, "session_start", **args, resume=sid, compact=compact)
+            assert not result["notices"] and not result["pause_required"]
+            assert len(result["held"]) == (0 if compact else 1)
+        for finish in (False, True):
+            if finish:
+                done = await post(AGENT, "handover_respond", thread_id=tid, session=sid,
+                                  action="done", outcome="Done")
+                assert not done["session_notices"]
+            beat = await post(AGENT, "session_heartbeat", session=sid)
+            assert not beat["session_notices"] and not beat["pause_required"]

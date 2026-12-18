@@ -337,6 +337,14 @@ def _check_agora_storage(config: Config) -> None:
                     for sibling in file.parent.iterdir():
                         if portable_key(sibling).name.startswith(key.name):
                             reserve(name, sibling)
+        elif name == "KB_LEDGER_PATH":
+            # ConsultationLedger uses mkstemp beside the destination.
+            directory = portable_key(file.parent.resolve())
+            rotations.append((name, directory, ".ledger-", ".tmp"))
+            if file.parent.is_dir():
+                for sibling in file.parent.iterdir():
+                    if portable_key(sibling).match(".ledger-*.tmp"):
+                        reserve(name, sibling)
         elif name in ("KB_AUDIT_LOG_PATH", "KB_AGORA_AUDIT_LOG_PATH"):
             for base in (file, file.resolve()):
                 rotation = portable_key(base.parent.resolve() / base.name)

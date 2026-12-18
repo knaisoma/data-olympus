@@ -234,6 +234,8 @@ def test_read_only_direct_cannot_unpin(world, legacy):
         world.reassign_owner("ben-claude", "carol")
     reopened = wire_agora(world.ctx)
     with pytest.raises(AgoraError, match="new thread"):
+        reopened.highlights.pin(world.ana, message_id=msg.id, headline="Another reminder")
+    with pytest.raises(AgoraError, match="new thread"):
         reopened.highlights.unpin(world.ana, pin.id)
     assert world.store.get_highlight(pin.id).pinned_by == "ana"
 
@@ -255,3 +257,82 @@ def test_admin_agent_cannot_assign_decision_to_owner_outside_project(world):
         world.threads.post(admin_agent, scope=scope, kind="decision",
                            audience="everyone", title="Choose",
                            decision=DecisionInput(question="Choose?"))
+
+
+def test_direct_decision_owner_must_have_contact(world):
+    world.handover("ben", by=world.ana_claude)
+    args = dict(scope=SCOPE, kind="decision", title="Choose", audience="participant:ben",
+                decision=DecisionInput(question="Choose?"))
+    with pytest.raises(AgoraError, match="contact_required"):
+        world.threads.post(world.ana_claude, **args)
+    world.handover("ben", by=world.ana)
+    assert world.threads.post(world.ana_claude, **args).state == "open"
+
+
+def test_legacy_direct_timers_are_read_only(world):
+    from dataclasses import replace
+
+    from data_olympus.agora.models import EventSpec, ThreadWrite
+
+    offer = world.handover("ben")
+    world.lifecycle.respond(world.ben, offer.id, "accept")
+    poll = world.threads.post(world.ana, scope=SCOPE, title="Choose", kind="decision",
+                              audience="participant:ben",
+                              decision=DecisionInput(question="Choose?", timeout_sec=3600))
+
+    def legacy(t):
+        data = {k: v for k, v in t.payload.items() if k != "_recipient"}
+        return ThreadWrite(replace(t, payload=data), None, None,
+                           EventSpec("thread_state", "system"))
+
+    before = [world.store.update_thread_if(t.id, legacy) for t in (offer, poll)]
+    seq = world.store.max_event_seq()
+    world.clock.advance(world.ctx.settings.agora_handover_idle_sec + 3601)
+    world.lifecycle.run_timers()
+    world.decisions.expire_due()
+    world.threads.list(world.ana, scope=SCOPE)
+    assert [world.threads.get(world.ana, t.id, mark_seen=False).thread for t in before] == before
+    assert seq == world.store.max_event_seq()
+
+
+def test_direct_opening_retains_sender_after_reassignment(world):
+    import json
+
+    from data_olympus.agora.render import render_highlight
+    from data_olympus.agora.rest import _frame
+
+    t = world.handover("ben", by=world.ana_claude)
+    world.reassign_owner("ana-claude", "carol")
+    event = next(e for e in world.events.list_for(world.ben) if e.thread_id == t.id)
+    data = json.loads(_frame(world.agora, world.ben, event, set()).split(b"data: ")[1])
+    assert data["sender"] == data["source"] == world.ana_claude.source
+    h = world.store.get_highlight(event.highlight_id)
+    assert render_highlight(h, "nonce", world.ctx)["sender"] == world.ana_claude.source
+
+
+@pytest.mark.parametrize("finish", ["done", "return", None])
+def test_archive_stops_only_active_lease_and_keeps_recipient_attribution(world, finish):
+    import json
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.render import render_highlight
+    from data_olympus.agora.rest import _frame
+    from tests.agora_world import start
+
+    agent = world.ben_claude
+    sid = start(world, agent).id
+    thread = world.handover(agent.name)
+    cursor = world.store.max_event_seq()
+    world.lifecycle.respond(agent, thread.id, "accept", session=sid)
+    [accepted] = world.events.list_for(world.ana, after_seq=cursor)
+    if finish:
+        world.lifecycle.respond(agent, thread.id, finish, outcome="Finished", session=sid)
+    assert not world.store.notice_batch(sid)[0]
+    world.reassign_owner(agent.name, "carol")
+    changed = wire_agora(world.ctx)
+    data = json.loads(_frame(changed, world.ana, accepted, set()).split(b"data: ")[1])
+    assert data["sender"] == agent.source and data["source"] == world.ana.source
+    h = world.store.get_highlight(accepted.highlight_id)
+    assert render_highlight(h, "nonce", world.ctx)["sender"] == agent.source
+    assert changed.sessions.deliver(sid) == ([], finish is None)
+    assert len(world.store.notice_batch(sid)[0]) == (1 if finish is None else 0)

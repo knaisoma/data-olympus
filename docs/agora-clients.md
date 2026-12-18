@@ -152,7 +152,9 @@ Interrupted delivery or a changed batch can repeat a notice. If `more_notices` i
 and confirmation until caught up. Always check ownership before resuming.
 If `pause_required` is true, stop work. If there are no more pages, an
 instruction could not be shown with your current access. Verify ownership
-with the project owner before continuing. The server withholds private
+with the project owner before continuing. End the affected session after
+reconciling its work, then start a fresh session. Changing owners does
+not authorize the new owner to inspect the pending private notice. The server withholds private
 details and keeps the instruction pending for authorized retrieval.
 Update the server and hook together.
 

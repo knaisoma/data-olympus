@@ -210,7 +210,7 @@ class Access:
                 return None
             now = self.ctx.clock()
             notices: tuple[SessionNotice, ...] = ()
-            if t.holding_session:
+            if t.state == "in_progress" and t.holding_session:
                 notices = (SessionNotice(t.holding_session, t.id, "ended", now),)
             after = replace(t, state="archived", updated_at=now, holding_session=None,
                             payload={**t.payload, "_prior_state": t.state})

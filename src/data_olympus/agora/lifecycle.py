@@ -420,10 +420,13 @@ class HandoverService:
     @audited
     def _apply_due(self, ids: list[str], decide: Callable[[Thread], ThreadWrite | None],
                    action: str) -> int:
+        def transition(thread: Thread) -> ThreadWrite | None:
+            return decide(thread) if self.access.current_parties(thread) else None
+
         count = 0
         for thread_id in ids:
             try:
-                if self.store.update_thread_if(thread_id, decide):
+                if self.store.update_thread_if(thread_id, transition):
                     count += 1
                     self.ctx.record(action, None, thread=thread_id)
             except OSError:

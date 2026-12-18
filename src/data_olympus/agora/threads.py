@@ -347,6 +347,9 @@ class ThreadService:
                 decider = self.ctx.participant_for(actor.accountable)
                 if decider is None or not self.access.can_read_scope(decider, record):
                     raise AgoraError("forbidden", "The default decider is unavailable.")
+                if recipient and not self.core.contact_ok(decider, recipient.name):
+                    raise AgoraError("contact_required",
+                                     "The recipient must accept the default decider as a contact.")
             if decision.approver is not None:
                 target = self.ctx.participant_for(audience_value)
                 if (audience_type != "participant" or audience_value != decision.approver
