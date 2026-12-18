@@ -151,7 +151,18 @@ RC3_ARM_MINIMUMS = (
 
 
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
+    _check_dockerfile((DOCKER_DIR / "Dockerfile").read_text())
+
+
+@pytest.mark.parametrize("end", ["apk upgrade --no-cache", '"ssl_client>=$busybox_min"'])
+def test_dockerfile_rejects_untrusted_apk(end: str) -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
+    assert text.count(end) == 1
+    with pytest.raises(AssertionError, match="unexpected apk command"):
+        _check_dockerfile(text.replace(end, end + " --allow-untrusted"))
+
+
+def _check_dockerfile(text: str) -> None:
     # Two stages, build then runtime, on the same digest-pinned Alpine base of
     # the 3.15 line on Alpine 3.24 (a full 64-hex index digest), so the venv's interpreter
     # symlink resolves identically in the runtime stage.
@@ -179,17 +190,24 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     directives = [line.strip() for line in text.splitlines()
                   if line.strip() and not line.strip().startswith("#")]
     joined = "\n".join(directives)
-    assert "apk upgrade --no-cache" in runtime_directives
-    packages = "apk add --no-cache git openssh-client ca-certificates tini"
-    install = " ".join(runtime_directives.replace("\\\n", " ").split())
+    install = runtime_directives.replace("\\\n", " ")
+    # Check complete commands. A prefix match would allow extra arguments
+    # that disable signature verification or substitute the trusted keys.
+    commands = [" ".join(cmd.split()) for cmd in re.findall(r"\bapk\b[^;&|\n)]*", install)]
+    assert commands == [
+        "apk --print-arch",
+        "apk upgrade --no-cache",
+        'apk add --no-cache git openssh-client ca-certificates tini '
+        '"sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
+        '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"',
+    ], f"unexpected apk command: {commands}"
+    install = " ".join(install.split())
     assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
     assert 'arch="$(apk --print-arch)"' in install
     assert '["project"]["version"]' in install
     assert 'if [ "$arch:$version" = "aarch64:0.13.0rc3" ]; then' in install
     assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
     assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
-    assert (packages + ' "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
-            '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"') in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -203,7 +221,6 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     # The CMD reaches the server only through the entrypoint's final exec.
     entrypoint = (DOCKER_DIR / "entrypoint.sh").read_text().rstrip().splitlines()
     assert entrypoint[-1] == 'exec "$@"'
-    assert joined.index("apk upgrade --no-cache") < joined.index("apk add --no-cache")
     assert "apt-get" not in joined
     assert "USER 65534:65534" in text          # runs non-root
     assert "KB_SSH_KEYSCAN_HOST" in text       # keyscan host configurable
