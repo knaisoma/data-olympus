@@ -535,6 +535,10 @@ def test_storage_remains_bound_after_app_changes_directory(tmp_path, monkeypatch
     original.mkdir()
     monkeypatch.chdir(original)
     monkeypatch.setenv("KB_MAIN_PATH", str(original))
+    monkeypatch.setenv("KB_REMOTE_URL", str(original / "remote.git"))
+    monkeypatch.setenv("KB_WORKTREE_ROOT", str(original / "worktrees"))
+    monkeypatch.setenv("KB_PENDING_ROOT", str(original / "pending"))
+    monkeypatch.setenv("KB_PUSH_QUEUE_ROOT", str(original / "queue"))
     monkeypatch.setenv("KB_INDEX_PATH", "index.db")
     monkeypatch.setenv("KB_LEDGER_PATH", "ledger.json")
     monkeypatch.setenv("KB_AUDIT_LOG_PATH", "kb/audit.log")
@@ -544,7 +548,103 @@ def test_storage_remains_bound_after_app_changes_directory(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
     assert (original / "ledger.json").is_file() and not (tmp_path / "ledger.json").exists()
+    state.idx.build(original, source_commit="test")
+    assert (original / "index.db").is_file() and not (tmp_path / "index.db").exists()
+    state.audit_log.append({"action": "kb"})
+    state.agora.ctx.audit.append({"action": "agora"})
+    assert state.agora.ctx.store.list_participants() == []
+    for folder in ("kb", "agora"):
+        assert (original / folder / "audit.log").is_file()
+        assert not (tmp_path / folder).exists()
     assert state.idx._db_path == original / "index.db"
     assert state.config.audit_log_path == str(original / "kb/audit.log")
     assert state.config.agora_state_path == str(original / "agora/store.db")
     assert state.config.agora_audit_log_path == str(original / "agora/audit.log")
+
+
+def test_file_backed_index_refuses_memory_sentinel_before_open(tmp_path, monkeypatch):
+    from data_olympus import server
+
+    later = tmp_path / "later"
+    later.mkdir()
+    database = later / ":memory:"
+    database.write_bytes(b"existing state")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KB_INDEX_PATH", ":memory:")
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(database))
+
+    def opened(*_args, **_kwargs):
+        pytest.fail("index must not open for an unsupported destination")
+
+    monkeypatch.setattr(server, "Index", opened)
+    with pytest.raises(ValueError, match="KB_INDEX_PATH") as exc:
+        server.build_app_from_config(load_config(), bootstrap_now=False)
+    assert str(tmp_path) not in str(exc.value)
+    monkeypatch.chdir(later)
+    assert database.read_bytes() == b"existing state" and list(later.iterdir()) == [database]
+
+
+def test_ledger_temp_uses_validated_parent_after_symlink_traversal(tmp_path, monkeypatch):
+    import tempfile
+    from pathlib import Path
+
+    from data_olympus.audit_log import rotated_paths
+    from data_olympus.server import build_app_from_config
+
+    actual = tmp_path / "actual"
+    (actual / "nested").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(actual / "nested", target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_LEDGER_PATH", "link/../ledger.json")
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(actual / "db"))
+    audit = tmp_path / ".ledger.tmp"
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(audit))
+    state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
+    mkstemp = tempfile.mkstemp
+    opened = []
+
+    def observe(*args, **kwargs):
+        fd, path = mkstemp(*args, **kwargs)
+        opened.append((Path(path).parent, rotated_paths(str(audit))))
+        return fd, path
+
+    monkeypatch.setattr(tempfile, "mkstemp", observe)
+    state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
+    assert opened == [(actual.resolve(), [])]
+    assert (actual / "ledger.json").is_file() and not (tmp_path / "ledger.json").exists()
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(actual / ".ledger.tmp"))
+    with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
+        load_config()
+
+
+def test_reverse_relative_agora_path_is_checked_at_startup(tmp_path, monkeypatch):
+    from data_olympus.server import build_app_from_config
+
+    dest = tmp_path / "existing"
+    dest.mkdir()
+    target = dest / "index.db"
+    target.write_bytes(b"existing state")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KB_INDEX_PATH", str(target))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", "index.db")
+    cfg = load_config()
+    monkeypatch.chdir(dest)
+    with pytest.raises(ValueError, match="KB_AGORA_STATE_PATH"):
+        build_app_from_config(cfg, bootstrap_now=False)
+    assert target.read_bytes() == b"existing state" and list(dest.iterdir()) == [target]
+
+
+def test_dangling_sidecar_alias_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    (tmp_path / "index.db-wal").symlink_to(tmp_path / "index.db-shm")
+    with pytest.raises(ValueError, match="KB_INDEX_PATH"):
+        load_config()
+    assert not (tmp_path / "index.db-shm").exists()
+
+
+def test_ledger_reserves_its_own_temporary_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / ".ledger-target.tmp"))
+    with pytest.raises(ValueError, match="KB_LEDGER_PATH"):
+        load_config()
+    assert not list(tmp_path.iterdir())

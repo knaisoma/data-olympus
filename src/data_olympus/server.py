@@ -493,17 +493,15 @@ def _bind_storage(config: Config) -> Config:
         # Keep disabled outputs empty and preserve symlink/.. traversal.
         return os.path.join(cwd, value) if value else value
 
-    def database(value: str) -> str:
-        return value if value == ":memory:" else anchor(value)
-
     # Even absolute destinations may have become aliases since load_config.
     # replace runs Config.__post_init__ on the exact paths the writers use.
     return dataclasses.replace(
         config,
-        kb_index_path=Path(database(str(config.kb_index_path))),
+        kb_index_path=Path(anchor(str(config.kb_index_path))),
         ledger_path=anchor(config.ledger_path),
         audit_log_path=anchor(config.audit_log_path),
-        agora_state_path=database(config.agora_state_path),
+        agora_state_path=(":memory:" if config.agora_state_path == ":memory:"
+                          else anchor(config.agora_state_path)),
         agora_audit_log_path=anchor(config.agora_audit_log_path),
     )
 

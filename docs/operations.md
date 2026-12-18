@@ -120,11 +120,15 @@ Reserve the KB index, its SQLite sidecars and temporary rebuild namespace
 and the consultation ledger with its temporary files (`.ledger-*.tmp`)
 separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
-With writable Agora enabled, use the configured index and ledger paths too.
+When Agora is writable, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.
-The server binds relative storage paths to the working directory at startup
-and checks for conflicts again before opening storage. Later working directory
+The server binds these storage paths to the working directory at startup
+and checks them again before opening storage. Later working directory
 changes leave these destinations fixed. Prefer absolute paths.
+The index needs a file for atomic rebuilds. Avoid `:memory:` for the index
+and temporary filenames for the ledger itself. The ledger creates temporary
+files in its resolved parent directory, even when a symbolic link precedes
+a parent traversal.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in

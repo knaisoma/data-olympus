@@ -278,6 +278,10 @@ class Config:
 
 def _check_agora_storage(config: Config) -> None:
     """Reserve each writer's files, including future rotation and SQLite sidecars."""
+    # Index.build always replaces a file, even when sqlite3.connect would
+    # interpret the destination as a private in-memory database.
+    if str(config.kb_index_path) == ":memory:":
+        raise ValueError("KB_INDEX_PATH requires a file for atomic rebuilds")
     destinations = {
         "KB_AUDIT_LOG_PATH": config.audit_log_path,
         "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,

@@ -350,7 +350,10 @@ class ConsultationLedger:
         # Atomic write: serialize to a temp file in the same directory, then
         # os.replace() over the target so a crash/full-disk mid-write cannot
         # truncate or corrupt the existing ledger.
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".ledger-", suffix=".tmp")
+        # mkstemp collapses ".." lexically. Follow symlinks first so its
+        # directory matches both the storage reservation and os.replace.
+        parent = os.path.realpath(d, strict=True)
+        fd, tmp = tempfile.mkstemp(dir=parent, prefix=".ledger-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(rows, f)
