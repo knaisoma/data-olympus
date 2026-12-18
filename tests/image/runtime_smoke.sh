@@ -48,8 +48,19 @@ esac
 
 run_once python -I -c 'import sys; sys.exit(sys.version_info[:3] < (3, 15, 3))' \
     || fail "Python must include the 3.15.3 security fixes"
-for spec in "sqlite-libs>=3.54.1-r1" "busybox>=1.37.0-r35" \
-            "busybox-binsh>=1.37.0-r35" "ssl_client>=1.37.0-r35"; do
+arch=$(run_once apk --print-arch) || fail "cannot read Alpine architecture"
+dist=$(run_once /app/.venv/bin/python -I -c \
+    'from importlib.metadata import version; print(version("data-olympus"))') \
+    || fail "cannot read installed distribution version"
+sqlite_min=3.54.1-r1
+busybox_min=1.37.0-r35
+if [ "$arch:$dist" = "aarch64:0.13.0rc3" ]; then
+    sqlite_min=3.54.1-r0
+    busybox_min=1.37.0-r32
+    echo "ARM64 RC3 preview only. Check security findings before use. Do not promote." >&2
+fi
+for spec in "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" \
+            "busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"; do
     run_once apk --no-network info -e "$spec" >/dev/null \
         || fail "missing required runtime package $spec"
 done
@@ -57,7 +68,7 @@ run_once sh /check-sqlite.sh || fail "could not verify a library-only SQLite ins
 run_once /app/.venv/bin/python -I -c 'import sqlite3; sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(body)")' \
     || fail "the SQLite library must support FTS5"
 pass "SQLite library supports FTS5 and the command-line shell is absent"
-pass "Python, SQLite and BusyBox meet the runtime security minimums"
+pass "Python, SQLite and BusyBox satisfy package requirements for $arch $dist"
 
 venv_version=$(run_once /app/.venv/bin/python -c \
     'import sys; print("{}.{}".format(*sys.version_info[:2]))' 2>&1 | tr -d '\r' || true)

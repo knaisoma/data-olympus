@@ -45,7 +45,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-* AMD64 and ARM64 container builds now require Alpine security updates for BusyBox and its subpackages (1.37.0-r35 or later) and sqlite-libs (3.54.1-r1 or later). This retires the SQLite scanner exception from #584. The Python 3.15.3 runtime keeps SQLite full-text search and excludes the SQLite shell.
+* Container builds require Alpine BusyBox and its subpackages at 1.37.0-r35 or later and sqlite-libs at 3.54.1-r1 or later. This retires the SQLite scanner exception from #584. The Python 3.15.3 runtime keeps SQLite full-text search and excludes the SQLite shell.
+* **ARM64 preview warning for 0.13.0-rc.3 only.** Alpine's ARM64 repository may still supply BusyBox 1.37.0-r32 and sqlite-libs 3.54.1-r0. Scans flag CVE-2026-38753, CVE-2026-38754 and CVE-2026-119586. Use AMD64 for testing. Keep the ARM64 preview isolated from sensitive data and untrusted input. Do not promote this candidate to stable. Later builds require the updated packages on both architectures.
 
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 

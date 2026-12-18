@@ -144,6 +144,10 @@ RUNTIME_MINIMUMS = (
     "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
+RC3_ARM_MINIMUMS = (
+    "sqlite-libs>=3.54.1-r0", "busybox>=1.37.0-r32",
+    "busybox-binsh>=1.37.0-r32", "ssl_client>=1.37.0-r32",
+)
 
 
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
@@ -178,8 +182,14 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     assert "apk upgrade --no-cache" in runtime_directives
     packages = "apk add --no-cache git openssh-client ca-certificates tini"
     install = " ".join(runtime_directives.replace("\\\n", " ").split())
-    assert packages + " " + " ".join(f'"{spec}"' for spec in RUNTIME_MINIMUMS) in install
-    assert "apk --print-arch" not in runtime_directives
+    assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
+    assert 'arch="$(apk --print-arch)"' in install
+    assert '["project"]["version"]' in install
+    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc3" ]; then' in install
+    assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
+    assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
+    assert (packages + ' "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
+            '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"') in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -206,18 +216,27 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
         assert "gosu" not in stripped, f"gosu referenced in directive: {line}"
 
 
-@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
-@pytest.mark.parametrize("missing", RUNTIME_MINIMUMS)
+@pytest.mark.parametrize(("platform", "version", "minimums"), [
+    ("linux/amd64", "0.13.0rc3", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc3", RC3_ARM_MINIMUMS),
+    ("linux/arm64", "0.13.0", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc4", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.0.0+unreleased", RUNTIME_MINIMUMS),
+])
+@pytest.mark.parametrize("index", range(4))
 def test_runtime_smoke_rejects_missing_package(
-    tmp_path: Path, platform: str, missing: str,
+    tmp_path: Path, platform: str, version: str, minimums: tuple[str, ...], index: int,
 ) -> None:
     """Run the real smoke script with only the selected apk query failing."""
+    missing = minimums[index]
     docker = tmp_path / "docker"
     docker.write_text("""#!/bin/sh
 case "$*" in
     "rm -f "*) exit 0 ;;
     *"--entrypoint python image --version") echo "Python 3.15.3" ;;
     *"--entrypoint python image -I -c "*) exit 0 ;;
+    *"--entrypoint apk image --print-arch") echo "$ARCH" ;;
+    *"--entrypoint /app/.venv/bin/python image -I -c "*"importlib.metadata"*) echo "$DIST" ;;
     *"--platform $RUNTIME_SMOKE_PLATFORM "*"--entrypoint apk image --no-network info -e "*)
         for arg do last=$arg; done
         test "$last" != "$MISSING" ;;
@@ -229,10 +248,13 @@ esac
     result = subprocess.run(
         ["/bin/sh", str(smoke), "image"], capture_output=True, text=True, timeout=10,
         env={"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNTIME_SMOKE_PLATFORM": platform,
-             "MISSING": missing},
+             "MISSING": missing, "DIST": version,
+             "ARCH": "aarch64" if platform == "linux/arm64" else "x86_64"},
     )
     assert result.returncode == 1
-    assert result.stderr.strip() == f"FAIL: missing required runtime package {missing}"
+    assert "unexpected docker arguments" not in result.stderr
+    assert ("ARM64 RC3 preview only" in result.stderr) == (minimums == RC3_ARM_MINIMUMS)
+    assert result.stderr.splitlines()[-1] == f"FAIL: missing required runtime package {missing}"
 
 
 @pytest.mark.parametrize(("inventory", "code", "allowed"), [
