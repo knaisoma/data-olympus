@@ -6,7 +6,9 @@ import contextlib
 import contextvars
 import dataclasses
 import logging
+import os
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp import FastMCP
@@ -15,7 +17,6 @@ from pydantic import Field
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     import mcp.types as mt
     from fastmcp.server.middleware import MiddlewareContext
@@ -481,6 +482,32 @@ class ServerState:
             return None
 
 
+def _bind_storage(config: Config) -> Config:
+    """Anchor writable paths together and revalidate them at server startup."""
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        raise ValueError("Cannot determine the working directory for storage") from None
+
+    def anchor(value: str) -> str:
+        # Keep disabled outputs empty and preserve symlink/.. traversal.
+        return os.path.join(cwd, value) if value else value
+
+    def database(value: str) -> str:
+        return value if value == ":memory:" else anchor(value)
+
+    # Even absolute destinations may have become aliases since load_config.
+    # replace runs Config.__post_init__ on the exact paths the writers use.
+    return dataclasses.replace(
+        config,
+        kb_index_path=Path(database(str(config.kb_index_path))),
+        ledger_path=anchor(config.ledger_path),
+        audit_log_path=anchor(config.audit_log_path),
+        agora_state_path=database(config.agora_state_path),
+        agora_audit_log_path=anchor(config.agora_audit_log_path),
+    )
+
+
 def build_app(
     *,
     classifier: IntentClassifier | None = None,
@@ -665,6 +692,11 @@ def build_app(
             model_name=config.embeddings_model, weight=config.embeddings_weight
         )
         embedder = build_embedder(emb_config)
+    if config.agora_enabled and not config.read_only:
+        config = _bind_storage(config)
+        kb_index_path = config.kb_index_path
+        if ledger_path is not None:
+            ledger_path = config.ledger_path
     idx = Index(
         kb_index_path,
         trigram_fallback=config.trigram_fallback_enabled,

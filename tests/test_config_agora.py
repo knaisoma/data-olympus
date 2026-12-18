@@ -494,3 +494,57 @@ def test_dangling_sidecar_cannot_target_future_index_rebuild(tmp_path, monkeypat
     with pytest.raises(ValueError, match="KB_INDEX_PATH"):
         load_config()
     assert not future.exists()
+
+
+@pytest.mark.parametrize("setting", [
+    "KB_INDEX_PATH", "KB_LEDGER_PATH", "KB_AUDIT_LOG_PATH", "KB_AGORA_AUDIT_LOG_PATH",
+])
+@pytest.mark.parametrize("change", ["cwd", "hardlink"])
+def test_loaded_config_rechecks_effective_paths_before_open(tmp_path, monkeypatch, setting, change):
+    from data_olympus import server
+
+    start = tmp_path / "start"
+    start.mkdir()
+    monkeypatch.chdir(start)
+    state = tmp_path / "reserved.db"
+    state.write_bytes(b"existing state")
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(state))
+    monkeypatch.setenv(setting, state.name)
+    cfg = load_config()
+    if change == "cwd":
+        monkeypatch.chdir(tmp_path)
+    else:
+        (start / state.name).hardlink_to(state)
+
+    def opened(*_args, **_kwargs):
+        pytest.fail("storage opened before checking effective destinations")
+
+    monkeypatch.setattr(server, "Index", opened)
+    with pytest.raises(ValueError, match=setting) as exc:
+        server.build_app(kb_main_path=start, kb_index_path=cfg.kb_index_path,
+                         sync_interval_sec=60, staleness_degraded_sec=600, loaded_config=cfg)
+    assert str(tmp_path) not in str(exc.value) and state.name not in str(exc.value)
+    assert state.read_bytes() == b"existing state"
+    assert set(tmp_path.iterdir()) == {start, state}
+
+
+def test_storage_remains_bound_after_app_changes_directory(tmp_path, monkeypatch):
+    from data_olympus.server import build_app_from_config
+
+    original = tmp_path / "original"
+    original.mkdir()
+    monkeypatch.chdir(original)
+    monkeypatch.setenv("KB_MAIN_PATH", str(original))
+    monkeypatch.setenv("KB_INDEX_PATH", "index.db")
+    monkeypatch.setenv("KB_LEDGER_PATH", "ledger.json")
+    monkeypatch.setenv("KB_AUDIT_LOG_PATH", "kb/audit.log")
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", "agora/store.db")
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", "agora/audit.log")
+    state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
+    monkeypatch.chdir(tmp_path)
+    state.ledger.record(session_id="test", workspace="test", rule_ids=[], now=1)
+    assert (original / "ledger.json").is_file() and not (tmp_path / "ledger.json").exists()
+    assert state.idx._db_path == original / "index.db"
+    assert state.config.audit_log_path == str(original / "kb/audit.log")
+    assert state.config.agora_state_path == str(original / "agora/store.db")
+    assert state.config.agora_audit_log_path == str(original / "agora/audit.log")

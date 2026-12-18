@@ -122,6 +122,9 @@ separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
 With writable Agora enabled, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.
+The server binds relative storage paths to the working directory at startup
+and checks for conflicts again before opening storage. Later working directory
+changes leave these destinations fixed. Prefer absolute paths.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in
