@@ -140,10 +140,15 @@ async def test_resume_large_holdings_does_not_drop_stop_notices(tmp_kb, tmp_inde
             resumed = await post(AGENT, "session_start", **args, resume=sid, compact=True)
             assert resumed["held"] == [] and resumed["notices"][0]["thread_id"] == tid
         await post(ANA, "handover_respond", thread_id=tids[0], action="done", outcome="Done")
-        await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
-                   ack_notices=resumed["notice_receipt"])
+        stale = await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                           ack_notices=resumed["notice_receipt"])
+        assert stale["acknowledged"] is False
         second = await post(AGENT, "session_start", **args, resume=sid, compact=True)
         assert {n["thread_id"] for n in second["notices"]} == {tid, tids[0]}
-        await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
-                   ack_notices=second["notice_receipt"])
+        invalid = await c.post(ROOT + "session_heartbeat", headers=AGENT, json={
+            "session": sid, "ack_notices": second["notice_receipt"]})
+        assert invalid.status_code == 400
+        ack = await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                         ack_notices=second["notice_receipt"])
+        assert ack["acknowledged"] is True
         assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]

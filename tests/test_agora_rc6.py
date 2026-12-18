@@ -134,3 +134,50 @@ def test_restarting_after_owner_changes_keeps_history_read_only(world):
     with pytest.raises(AgoraError, match="new thread"):
         restored.threads.reply(world.ben, t.id, "continue")
     assert restored.threads.reply(world.ben, world.handover("ben-claude").id, "new conversation")
+
+
+def test_notice_receipt_only_confirms_first_page(world):
+    from data_olympus.agora.models import SessionNotice
+
+    for number in range(101):
+        world.store.add_notice(SessionNotice("session", f"t{number}", "ended", world.clock()))
+    batch, receipt, more = world.store.notice_batch("session")
+    assert len(batch) == 100 and more and receipt
+    world.store.notice_batch("session", ack=receipt)
+    [last], newer, more = world.store.notice_batch("session")
+    assert not more and newer != receipt and last.thread_id == "t100"
+    world.store.notice_batch("session", ack=receipt)
+    assert world.store.take_notices("session") == [last]
+
+
+def test_missing_identity_is_read_only_without_permanent_archive(world, monkeypatch):
+    from data_olympus.agora.bundle import wire_agora
+
+    t = world.handover("ben-claude")
+    lookup = world.ctx.principal_lookup
+    monkeypatch.setattr(world.ctx, "principal_lookup",
+                        lambda who: None if who == "ben-claude" else lookup(who))
+    changed = wire_agora(world.ctx)
+    assert changed.threads.get(world.ben, t.id).thread == t
+    with pytest.raises(AgoraError, match="new thread"):
+        changed.threads.reply(world.ben, t.id, "continue")
+
+
+def test_local_legacy_direct_cannot_infer_recipient(tmp_path):
+    from dataclasses import replace
+
+    from data_olympus.agora.bundle import wire_agora
+    from data_olympus.agora.models import EventSpec
+    from tests.agora_world import local, make_ctx
+    from tests.test_agora_store import _thread
+
+    ctx = make_ctx(tmp_path, auth_on=False)
+    sender, target = local(), local("agent")
+    original = replace(_thread("old", originator=sender.name,
+                               audience=("participant", target.name)),
+                       payload={"_source": sender.source})
+    ctx.store.create_thread(original, None, event=EventSpec("thread_opened", sender.name))
+    service = wire_agora(ctx)
+    assert not service.access.can_read_thread(target, original)
+    with pytest.raises(AgoraError, match="new thread"):
+        service.threads.reply(sender, original.id, "continue")

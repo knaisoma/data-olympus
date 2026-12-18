@@ -147,8 +147,8 @@ For hooks, use `agora_session_start` with `compact=true` to omit the held
 work payload. Process `notices` first. Stop the identified work immediately.
 After displaying the instructions, pass the returned `notice_receipt` as
 `ack_notices` to `agora_session_heartbeat` with the same session and
-`renew_only=true`. Interrupted delivery or a changed batch can repeat
-a notice. If `more_notices` is true, pause all work and repeat the resume
+`renew_only=true`. If `acknowledged` is false, fetch the pending batch again.
+Interrupted delivery or a changed batch can repeat a notice. If `more_notices` is true, pause all work and repeat the resume
 and confirmation until caught up. Always check ownership before resuming.
 Update the server and hook together.
 

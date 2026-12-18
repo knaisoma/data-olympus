@@ -109,6 +109,7 @@ class Client:
                 raise ValueError("insecure endpoint")
             self.headers["Authorization"] = f"Bearer {bearer}"
         self.receipt = None
+        self.resumed = None
         self.more_notices = False
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])

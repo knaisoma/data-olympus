@@ -689,7 +689,9 @@ def register_agora_tools(
                 raise AgoraError("invalid", "Use renew_only to acknowledge a resume batch.")
             current = agora.sessions.heartbeat(actor, session)
             if ack_notices is not None:
-                agora.ctx.store.notice_batch(current.id, ack=ack_notices)
+                _, receipt, _ = agora.ctx.store.notice_batch(current.id, ack=ack_notices)
+                return {"session": render_session(current, nonce), "session_notices": [],
+                        "acknowledged": receipt == ack_notices}
             return {"session": render_session(current, nonce),
                     "session_notices": [] if renew_only else [
                         asdict(n) for n in agora.sessions.notices(session)]}

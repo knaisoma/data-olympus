@@ -215,8 +215,10 @@ class Access:
             return ThreadWrite(after, None, None, EventSpec("thread_state", "system"), notices)
 
         for tid, sender, target, source, recipient in self.ctx.store.direct_parties():
-            if (source and recipient and source == identity(sender)
-                    and recipient == identity(target)):
+            # Missing records alone cannot prove a transfer. They block
+            # further writes at access time without altering stored history.
+            previous = ((source, identity(sender)), (recipient, identity(target)))
+            if not any(old and new and old != new for old, new in previous):
                 continue
             if self.ctx.store.update_thread_if(tid, archive):
                 self.ctx.record("thread.archive", None, thread=tid)
