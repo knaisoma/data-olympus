@@ -161,6 +161,30 @@ async def test_kb_cleanup_plan_tool_is_registered(tmp_kb: Path, tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_mcp_resolve_requires_boolean_override(tmp_kb: Path, tmp_path: Path) -> None:
+    app = build_app(
+        kb_main_path=tmp_kb, kb_index_path=tmp_path / "idx.db",
+        sync_interval_sec=60, staleness_degraded_sec=600, bootstrap_now=True,
+    )
+    async with Client(app) as client:
+        for value in ("false", "true", 1, 0, None):
+            result = await client.call_tool(
+                "kb_resolve_pending",
+                {"pending_id": "example", "decision": "approve", "override_secret_scan": value},
+                raise_on_error=False,
+            )
+            assert result.is_error
+            assert "override_secret_scan" in str(result.content)
+        # Valid booleans reach the tool, even on this read-only test server.
+        for flag in (False, True):
+            valid = await client.call_tool(
+                "kb_resolve_pending",
+                {"pending_id": "example", "decision": "approve", "override_secret_scan": flag},
+            )
+            assert valid.data == {"status": "write_pipeline_disabled"}
+
+
+@pytest.mark.asyncio
 async def test_kb_cleanup_plan_tool_rejects_invalid_input(tmp_kb: Path, tmp_path: Path) -> None:
     """The MCP tool calls kb_cleanup_plan_fn directly (no REST layer in front
     of it), so validation must live in the shared fn. An out-of-range

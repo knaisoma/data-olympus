@@ -47,6 +47,7 @@ from data_olympus.write_gate import (
     SNAPSHOT_DEPENDENT_CODES,
     SecretMatch,
     WriteSerializer,
+    audit_pattern_name,
     check_cas,
     reset_worktree,
     scan_postimage_for_secrets,
@@ -514,6 +515,16 @@ def _emit_audit(
     # is the caller's own claim and is recorded as a label only (issue #517).
     if principal:
         extra["principal"] = principal
+    # Preserve the three audit states without serializing caller-supplied values.
+    override: bool | None = None
+    if secret_scan_override is True:
+        override = True
+    elif secret_scan_override is False:
+        override = False
+    # An unavailable scanner registry must not erase the entire audit event.
+    rule_name = None
+    with contextlib.suppress(Exception):
+        rule_name = audit_pattern_name(matching_pattern)
     # audit emission is best-effort; don't fail the write
     with contextlib.suppress(Exception):
         audit_log.append({
@@ -529,8 +540,8 @@ def _emit_audit(
             "commit_sha": commit_sha,
             "reason": reason,
             "remote_addr": remote_addr,
-            "matching_pattern": matching_pattern,
-            "secret_scan_override": secret_scan_override,
+            "matching_pattern": rule_name,
+            "secret_scan_override": override,
             "evidence": evidence,
             "demotion_reason": demotion_reason,
             "injection_suspect": injection_suspect,
@@ -896,7 +907,7 @@ def _commit_in_worktree(
             path_scan = scan_postimage_for_secrets(postimage=target_path)
             if not path_scan.ok:
                 assert path_scan.match is not None
-                if secret_scan_override:
+                if secret_scan_override is True:
                     secret_override = path_scan.match
                 else:
                     raise _WriteRejected(ProposeResponse(
@@ -910,7 +921,7 @@ def _commit_in_worktree(
             secret_result = scan_postimage_for_secrets(postimage=postimage)
             if not secret_result.ok:
                 assert secret_result.match is not None
-                if secret_scan_override:
+                if secret_scan_override is True:
                     secret_override = secret_override or secret_result.match
                 else:
                     raise _WriteRejected(ProposeResponse(
@@ -1538,10 +1549,10 @@ def kb_propose_memory_fn(
     # Neither rejection carries a submitted value, and neither audit event
     # carries the envelope.
     if capture_check.secret_pattern is not None:
-        reason = f"secret pattern '{capture_check.secret_pattern}' detected in capture"
         _emit_audit(audit_log, **{**audit_base, "status": "rejected_secret_detected",
-                                   "reason": reason,
+                                   "reason": "credential detected in capture",
                                    "matching_pattern": capture_check.secret_pattern})
+        reason = f"secret pattern '{capture_check.secret_pattern}' detected in capture"
         return ProposeResponse(status="rejected_secret_detected", reason=reason,
                                matching_pattern=capture_check.secret_pattern,
                                target_path=target_path)
@@ -2259,6 +2270,9 @@ def kb_resolve_pending_fn(
         ClaimFencedError,
         PendingAlreadyResolvedError,
     )
+
+    if override_secret_scan is not True and override_secret_scan is not False:
+        raise ValueError("override_secret_scan must be a boolean")
 
     # Before ANY side effect and before the first audit emission: an
     # unencodable identity suppressed the audit event for a resolve, which is
