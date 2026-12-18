@@ -144,7 +144,7 @@ RUNTIME_MINIMUMS = (
     "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
-RC4_ARM_MINIMUMS = (
+RC5_ARM_MINIMUMS = (
     "sqlite-libs>=3.54.1-r0", "busybox>=1.37.0-r32",
     "busybox-binsh>=1.37.0-r32", "ssl_client>=1.37.0-r32",
 )
@@ -205,7 +205,7 @@ def _check_dockerfile(text: str) -> None:
     assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
     assert 'arch="$(apk --print-arch)"' in install
     assert '["project"]["version"]' in install
-    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc4" ]; then' in install
+    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc5" ]; then' in install
     assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
     assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
@@ -234,11 +234,12 @@ def _check_dockerfile(text: str) -> None:
 
 
 @pytest.mark.parametrize(("platform", "version", "minimums"), [
-    ("linux/amd64", "0.13.0rc4", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc4", RC4_ARM_MINIMUMS),
+    ("linux/amd64", "0.13.0rc5", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc5", RC5_ARM_MINIMUMS),
     ("linux/arm64", "0.13.0", RUNTIME_MINIMUMS),
     ("linux/arm64", "0.13.0rc3", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc5", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc4", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc6", RUNTIME_MINIMUMS),
     ("linux/arm64", "0.0.0+unreleased", RUNTIME_MINIMUMS),
 ])
 @pytest.mark.parametrize("index", range(4))
@@ -271,7 +272,7 @@ esac
     )
     assert result.returncode == 1
     assert "unexpected docker arguments" not in result.stderr
-    assert ("ARM64 RC4 preview only" in result.stderr) == (minimums == RC4_ARM_MINIMUMS)
+    assert ("ARM64 RC5 preview only" in result.stderr) == (minimums == RC5_ARM_MINIMUMS)
     assert result.stderr.splitlines()[-1] == f"FAIL: missing required runtime package {missing}"
 
 

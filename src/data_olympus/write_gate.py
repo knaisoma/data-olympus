@@ -1111,9 +1111,12 @@ def audit_pattern_name(label: str | None) -> str | None:
         patterns = _configured_extra_patterns
         if patterns is None:
             patterns = load_extra_secret_patterns()
-        for name, _ in patterns:
-            if label == name:
-                return name
+        # The compiler numbers accepted patterns consecutively, starting at 1.
+        # Audit only that ordinal, never text from either input.
+        for index in range(len(patterns)):
+            rule_id = f"custom_{index + 1}"
+            if label == rule_id and patterns[index][0] == rule_id:
+                return rule_id
     return None
 
 
