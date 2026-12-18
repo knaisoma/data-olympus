@@ -80,7 +80,15 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
-RUN set -eu; sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35; \
+# Only the ARM64 preview of 0.13.0rc6 may use the older Alpine packages.
+# Read the actual distribution version from the release build context. Keep
+# upgrading on both architectures even while the aarch64 mirror catches up.
+RUN --mount=type=bind,source=pyproject.toml,target=/tmp/pyproject.toml \
+    set -eu; arch="$(apk --print-arch)"; \
+    version="$(python -I -c 'import tomllib; print(tomllib.load(open("/tmp/pyproject.toml", "rb"))["project"]["version"])')"; \
+    sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35; \
+    if [ "$arch:$version" = "aarch64:0.13.0rc6" ]; then \
+        sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi; \
     apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini \
         "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" \

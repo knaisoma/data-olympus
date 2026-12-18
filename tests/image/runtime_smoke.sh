@@ -54,6 +54,11 @@ dist=$(run_once /app/.venv/bin/python -I -c \
     || fail "cannot read installed distribution version"
 sqlite_min=3.54.1-r1
 busybox_min=1.37.0-r35
+if [ "$arch:$dist" = "aarch64:0.13.0rc6" ]; then
+    sqlite_min=3.54.1-r0
+    busybox_min=1.37.0-r32
+    echo "ARM64 RC6 preview only. Check security findings before use. Do not promote." >&2
+fi
 for spec in "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" \
             "busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"; do
     run_once apk --no-network info -e "$spec" >/dev/null \

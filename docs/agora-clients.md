@@ -148,8 +148,9 @@ work payload. Process `notices` first. Stop the identified work immediately.
 After displaying the instructions, pass the returned `notice_receipt` as
 `ack_notices` to `agora_session_heartbeat` with the same session and
 `renew_only=true`. If `acknowledged` is false, fetch the pending batch again.
-A background renewal without a receipt omits the pause flag. It only
-renews the session and grants no clearance to continue work.
+A background renewal without a receipt omits the pause flag. It leaves
+notices pending and gives no clearance to continue work. Like any
+heartbeat, it can restore a stalled lease and cancel a pending takeover.
 Check the pause and backlog flags on the confirmation too. Another page
 can arrive while you read the first. If confirmation times out, pause
 and resume again to verify the remaining work. An interrupted parent

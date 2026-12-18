@@ -697,8 +697,8 @@ def register_agora_tools(
                 return {"session": render_session(current, nonce), "session_notices": [],
                         **asdict(result)}
             if renew_only:
-                # A background renewal checks no work or notices and must
-                # not report clearance to continue.
+                # Heartbeat can restore a lease and cancel a takeover.
+                # This path does not check notices, so never report clearance.
                 return {"session": render_session(current, nonce), "session_notices": []}
             notices, pause = agora.sessions.deliver(session)
             return {"session": render_session(current, nonce), "pause_required": pause,

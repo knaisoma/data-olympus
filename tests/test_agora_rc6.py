@@ -412,3 +412,31 @@ def test_confirmation_reports_page_created_after_resume(world):
     assert second.notices == [last]
     done = world.sessions.acknowledge(actor, sid, second.notice_receipt)
     assert done.acknowledged and not done.more_notices and not done.pause_required
+
+
+def test_background_renewal_restores_lease_without_consuming_notice(world):
+    from fastmcp import FastMCP
+
+    from data_olympus.agora.models import SessionNotice
+    from data_olympus.agora.tools import register_agora_tools
+    from tests.agora_world import last_event, stalled_item
+
+    actor = world.ben_claude
+    thread = stalled_item(world, actor)
+    assert thread.stalled
+    pending = world.lifecycle.takeover(world.carol, thread.id, "request")
+    assert pending.payload["pending_takeover"]
+    sid = thread.holding_session
+    notice = SessionNotice(sid, world.pool_handover().id, "ended", world.clock())
+    world.store.add_notice(notice)
+    operations = register_agora_tools(
+        FastMCP("renewal"), world.agora, limiter=None,
+        get_principal=lambda: world.ctx.principal_lookup(actor.name))
+    renewal = operations["agora_session_heartbeat"](session=sid, renew_only=True)
+    assert renewal["ok"] and not renewal["session_notices"] and "pause_required" not in renewal
+    assert world.store.notice_batch(sid)[0] == [notice]
+    after = world.store.get_thread(thread.id)
+    event = last_event(world, thread.id)
+    assert event.type == "takeover_cancelled" and event.reason == "holder_back"
+    assert after.holder == actor.name and not after.stalled
+    assert not after.payload["pending_takeover"]

@@ -144,6 +144,10 @@ RUNTIME_MINIMUMS = (
     "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
+RC6_ARM_MINIMUMS = (
+    "sqlite-libs>=3.54.1-r0", "busybox>=1.37.0-r32",
+    "busybox-binsh>=1.37.0-r32", "ssl_client>=1.37.0-r32",
+)
 
 
 def test_dockerfile_is_digest_pinned_and_rootless() -> None:
@@ -191,14 +195,20 @@ def _check_dockerfile(text: str) -> None:
     # that disable signature verification or substitute the trusted keys.
     commands = [" ".join(cmd.split()) for cmd in re.findall(r"\bapk\b[^;&|\n)]*", install)]
     assert commands == [
+        "apk --print-arch",
         "apk upgrade --no-cache",
         'apk add --no-cache git openssh-client ca-certificates tini '
         '"sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
         '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"',
     ], f"unexpected apk command: {commands}"
     install = " ".join(install.split())
-    assert install.count("sqlite_min=") == install.count("busybox_min=") == 1
-    assert "RUN set -eu; sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35; apk upgrade" in install
+    assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
+    assert 'arch="$(apk --print-arch)"' in install
+    assert '["project"]["version"]' in install
+    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc6" ]; then' in install
+    assert install.count("sqlite_min=") == install.count("busybox_min=") == 2
+    assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
+    assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -230,7 +240,10 @@ def _check_dockerfile(text: str) -> None:
     ("linux/arm64", "0.13.0", RUNTIME_MINIMUMS),
     ("linux/arm64", "0.13.0rc3", RUNTIME_MINIMUMS),
     ("linux/arm64", "0.13.0rc4", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc6", RUNTIME_MINIMUMS),
+    ("linux/amd64", "0.13.0rc6", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc6", RC6_ARM_MINIMUMS),
+    ("linux/arm64", "0.13.0rc7", RUNTIME_MINIMUMS),
+    ("linux/arm64", "0.13.0rc60", RUNTIME_MINIMUMS),
     ("linux/arm64", "0.0.0+unreleased", RUNTIME_MINIMUMS),
 ])
 @pytest.mark.parametrize("index", range(4))
@@ -263,7 +276,7 @@ esac
     )
     assert result.returncode == 1
     assert "unexpected docker arguments" not in result.stderr
-    assert "preview only" not in result.stderr
+    assert ("ARM64 RC6 preview only" in result.stderr) == (minimums == RC6_ARM_MINIMUMS)
     assert result.stderr.splitlines()[-1] == f"FAIL: missing required runtime package {missing}"
 
 
