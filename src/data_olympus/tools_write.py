@@ -521,6 +521,10 @@ def _emit_audit(
         override = True
     elif secret_scan_override is False:
         override = False
+    # An unavailable scanner registry must not erase the entire audit event.
+    rule_name = None
+    with contextlib.suppress(Exception):
+        rule_name = audit_pattern_name(matching_pattern)
     # audit emission is best-effort; don't fail the write
     with contextlib.suppress(Exception):
         audit_log.append({
@@ -536,7 +540,7 @@ def _emit_audit(
             "commit_sha": commit_sha,
             "reason": reason,
             "remote_addr": remote_addr,
-            "matching_pattern": audit_pattern_name(matching_pattern),
+            "matching_pattern": rule_name,
             "secret_scan_override": override,
             "evidence": evidence,
             "demotion_reason": demotion_reason,
@@ -2267,7 +2271,7 @@ def kb_resolve_pending_fn(
         PendingAlreadyResolvedError,
     )
 
-    if not isinstance(override_secret_scan, bool):
+    if override_secret_scan is not True and override_secret_scan is not False:
         raise ValueError("override_secret_scan must be a boolean")
 
     # Before ANY side effect and before the first audit emission: an

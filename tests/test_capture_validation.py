@@ -304,6 +304,23 @@ def test_audit_persists_only_registered_scanner_metadata(tmp_path: Path, durable
     assert log.verify() == (True, -1)
 
 
+def test_audit_keeps_event_if_custom_rule_lookup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable() -> None:
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr("data_olympus.write_gate.load_extra_secret_patterns", unavailable)
+    path = tmp_path / "audit.log"
+    log = AuditLog(log_path=str(path))
+    _emit_audit(log, event_type="test", status="rejected_secret_detected",
+                matching_pattern="custom_1")
+    event = json.loads(path.read_text())
+    assert event["status"] == "rejected_secret_detected"
+    assert event["matching_pattern"] is None
+    assert log.verify() == (True, -1)
+
+
 # review item 3: the secret scan skips non-string values safely --------------
 
 

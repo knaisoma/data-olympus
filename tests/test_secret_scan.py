@@ -576,7 +576,39 @@ def test_resolve_without_override_still_enforced_on_flagged_original(
     assert pen.size() == 1
 
 
-@pytest.mark.parametrize("value", ["false", "true", 1, 0, None, [], {}])
+@pytest.mark.parametrize("flag_path", [True, False], ids=["path", "postimage"])
+@pytest.mark.parametrize("flag", [True, False, 1, "false", MagicMock(spec=bool)],
+                         ids=["approved", "denied", "number", "string", "proxy"])
+def test_writer_requires_literal_override(tmp_path, monkeypatch, flag_path, flag) -> None:
+    from data_olympus.tools_write import _commit_in_worktree, _render_memory, _WriteRejected
+    from data_olympus.write_gate import WriteSerializer, configure_extra_secret_patterns
+
+    _set_git_env(monkeypatch)
+    _, reg, queue, pending, _, _ = _state(tmp_path)
+    configure_extra_secret_patterns(["TEST-MARKER"])
+    args = dict(
+        worktrees=reg, push_queue=queue, pending=pending, serializer=WriteSerializer(),
+        idx=None, source_session="test", agent_identity="operator",
+        target_path="inbox/TEST-MARKER.md" if flag_path else "inbox/example.md",
+        postimage=_render_memory(text="example" if flag_path else "TEST-MARKER",
+                                 tags=[], agent_identity="operator"),
+        proposal_type="memory", subject="test memory", target_tier="project",
+        confidence=0.9, operator_confirmed=True, secret_scan_override=flag,
+    )
+    if flag is True:
+        _, state, match = _commit_in_worktree(**args)
+        assert state == "queued" and queue.size() == 1
+        assert match is not None and match.pattern_name == "custom_1"
+    else:
+        with pytest.raises(_WriteRejected) as exc:
+            _commit_in_worktree(**args)
+        assert exc.value.response.status == "rejected_secret_detected"
+        assert queue.size() == 0
+
+
+@pytest.mark.parametrize("value", [
+    "false", "true", 1, 0, None, [], {}, pytest.param(MagicMock(spec=bool), id="proxy"),
+])
 def test_resolve_requires_boolean_override_before_claim(value) -> None:
     pending = MagicMock()
     with pytest.raises(ValueError, match="override_secret_scan must be a boolean"):
