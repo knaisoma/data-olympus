@@ -218,6 +218,29 @@ def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
     assert not run(hook, "session-start", "--agent", "codex")
 
 
+@pytest.mark.parametrize("marker", [
+    '        self.resumed = result["session"]["id"]',
+    '        status["reply"] = mode == "reply"',
+])
+def test_setup_deadline_leaves_stop_notices_pending(peer, tmp_path, marker):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    assert cli.count(marker) == 1
+    # Deliver the alarm during resume or while preparing the watcher.
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, marker + '\n        os.kill(os.getpid(), signal.SIGALRM)'))
+    output = run(hook, "session-start", "--agent", "codex")
+    assert "Pause work" in output
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert not any(args.get("ack_notices") for _, args, _ in requests)
+
+
 @pytest.mark.parametrize("reply", [None, 503, {"ok": True, "acknowledged": True,
                                               "more_notices": True, "pause_required": True}])
 def test_confirmation_deadline_failure_or_backlog_requires_pause(peer, reply):

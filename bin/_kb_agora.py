@@ -300,11 +300,14 @@ def attend(client, status, parent, conversation, locks):
 def show_status(args):
     # Cover git, DNS, HTTP and optional attendance with one wall-clock deadline.
     setting_up = False
+    setup_expired = False
 
     def expired(*_):
+        nonlocal setup_expired
         # Stay silent on initial discovery failure. Once starting attendance,
         # surface a timeout just like any other failed resume.
         if setting_up:
+            setup_expired = True
             raise TimeoutError
         raise SystemExit(0)
 
@@ -365,7 +368,10 @@ def show_status(args):
                  if client.pause_required else ""), end="", flush=True)
         # Confirm only this batch. If the response is lost, the pause
         # instruction above remains valid whether or not the server committed.
-        if client.receipt:
+        # The alarm can interrupt resume after the receipt arrives but
+        # before the notices are available, or consume the watcher deadline.
+        # Leave the batch pending for the next resume in either case.
+        if client.receipt and status["attending"] and not setup_expired:
             # A launcher can exit during resume. Leave its notices pending
             # even if the hook can still write to its output pipe.
             os.kill(args.parent, 0)
