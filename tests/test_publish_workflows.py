@@ -141,10 +141,11 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(BEFORE="a" * 40)
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
-    for version in ("0.13.0-rc.7", "0.13.12-rc.10"):
-        assert not allowed(RC_VERSION=version, PIPELINE="enabled")
-        assert not allowed(RC_VERSION=version, GITHUB_EVENT_NAME="workflow_dispatch")
-        assert not allowed(RC_VERSION=version, BEFORE="b" * 40)
+    assert not allowed(GITHUB_EVENT_NAME="workflow_dispatch")
+    # Keep every other RC7 condition valid. A generic preview pattern
+    # would silently accept an unreviewed candidate on the same parent.
+    assert not allowed(RC_VERSION="0.13.0-rc.8")
+    assert not allowed(RC_VERSION="0.13.12-rc.10")
     for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
         assert not allowed(RC_VERSION=version)
     for version in ("0.14.0-rc.1", "0.13.1-hotfix.rc.1", "0.12.4-rc.2"):
