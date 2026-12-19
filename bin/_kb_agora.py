@@ -110,6 +110,7 @@ class Client:
             self.headers["Authorization"] = f"Bearer {bearer}"
         self.receipt = None
         self.resumed = None
+        self.resume_pending = False
         self.pause_required = False
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])
@@ -187,14 +188,24 @@ class Client:
         args = dict(scope=scope, tool=tool, host="local",
                     autonomy=autonomy, compact=True)
         resume = self.saved()
+        # A stop notice belongs to the old session, even after expiry or
+        # a project remap. A fresh start cannot prove ownership of its work.
+        self.resume_pending = resume is not None
+        if resume == "":
+            raise ValueError("empty saved session")
         result = self.call("session_start", resume=resume, **args)
-        if resume and result.get("error") in ("invalid", "conflict", "not_found"):
-            result = self.call("session_start", **args)
         if result.get("ok") is not True:
             raise ValueError("attendance failed")
-        save_private(self.state, result["session"]["id"])
+        session_id = result["session"]["id"]
+        if not isinstance(session_id, str) or not session_id or session_id.strip() != session_id:
+            raise ValueError("invalid session")
+        if resume is None:
+            save_private(self.state, session_id)
+        elif session_id != resume:
+            raise ValueError("unexpected session change")
+        self.resume_pending = False
         self.receipt = result.get("notice_receipt")
-        self.resumed = result["session"]["id"]
+        self.resumed = session_id
         self.pause_required = result.get("pause_required") or result.get("more_notices")
         return result.get("notices", [])
 
@@ -345,7 +356,11 @@ def _show_status(args):
                     status["attendance_busy"] = True
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
-        if status.get("attendance_busy"):
+        if client.resume_pending:
+            note += (" Pause Agora work. Could not resume the saved session."
+                     " Check its notices and verify handover ownership with the project owner"
+                     " before starting a new session.")
+        elif status.get("attendance_busy"):
             note += (" Pause Agora work. Check settings and whether another worker is active."
                      " Do not continue its assignments here. Use a separate worktree or"
                      " check ownership, stop the original worker and restart the launcher.")

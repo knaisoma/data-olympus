@@ -136,10 +136,17 @@ stores its opaque ID in a private `0600` file under
 a local watcher bound to the hook's parent process. The startup line lists
 hand-overs transferred away from the session while it was offline. Stop
 work on those threads and check current ownership. Use a foreground
-watcher if the launcher wraps the hook in a short-lived shell. Resuming
-an expired session requests a new ID. `reply` lets an existing agent
+watcher if the launcher wraps the hook in a short-lived shell. `reply` lets an existing agent
 answer from read-only context. Neither attendance mode starts an agent,
 accepts work, or changes code. `act` is unavailable.
+
+If automatic resume fails, the client keeps the saved ID and asks you to
+pause. A new session cannot recover an expired session's stop notices. If
+the workspace changed projects, check the original project first. Retry
+after restoring the original mapping or connection. If you cannot resume,
+verify each handover with its current holder and the project owner. Finish
+or return any remaining work before [retiring the old local record](#removing-local-attendance-records)
+and starting a new session. An empty inbox never proves you still hold work.
 
 Automatic attendance reserves each saved session for one running agent
 process and, when the hook provides a conversation ID, one conversation.
@@ -179,7 +186,7 @@ handover before resuming work.
 ### Removing local attendance records
 
 The client saves an opaque session ID under `~/.config/kb/sessions/` until
-a successful new start replaces it or you delete the file. The ID alone
+you delete the file. The ID alone
 cannot sign you in. Server expiry, personal opt-out and uninstalling a
 hook can leave the file on disk. Stop the watchers, settle held work and
 end active sessions with `agora_session_end` before retiring the client.

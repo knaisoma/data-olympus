@@ -127,7 +127,7 @@ def test_preview_requires_manual_publication() -> None:
     env = {
         "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/new",
         "GITHUB_RUN_ATTEMPT": "1", "PIPELINE": "disabled", "CHANNEL": "",
-        "BEFORE": "1a0cbc3739a2f0cf9f65b5de618f6f97f0fc45f8", "RC_VERSION": "0.13.0-rc.7",
+        "BEFORE": "b299551815e6a144cdd41a02427ef149d4ed95f0", "RC_VERSION": "0.13.0-rc.8",
     }
 
     def allowed(**changes: str) -> bool:
@@ -142,9 +142,10 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
     assert not allowed(GITHUB_EVENT_NAME="workflow_dispatch")
-    # Keep every other RC7 condition valid. A generic preview pattern
+    # Keep every other RC8 condition valid. A generic preview pattern
     # would silently accept an unreviewed candidate on the same parent.
-    assert not allowed(RC_VERSION="0.13.0-rc.8")
+    assert not allowed(RC_VERSION="0.13.0-rc.7")
+    assert not allowed(RC_VERSION="0.13.0-rc.9")
     assert not allowed(RC_VERSION="0.13.12-rc.10")
     for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
         assert not allowed(RC_VERSION=version)

@@ -219,7 +219,7 @@ def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
 
 
 @pytest.mark.parametrize("marker", [
-    '        self.resumed = result["session"]["id"]',
+    '        self.resumed = session_id',
     '        status["reply"] = mode == "reply"',
 ])
 def test_setup_deadline_leaves_stop_notices_pending(peer, tmp_path, marker):
@@ -341,18 +341,75 @@ def test_auto_attend_private_resume_and_stream(peer, tmp_path):
     assert [r[1]["session"] for r in requests if r[0] == "events"] == [["test-id"]]
 
 
-def test_resume_recovers_once_on_expired_session(peer, monkeypatch):
-    monkeypatch.syspath_prepend(str(BIN))
-    import _kb_agora as client
+@pytest.mark.parametrize("failure", ["expired", "remapped"])
+def test_failed_resume_preserves_stop_and_pauses(peer, tmp_path, failure):
+    from data_olympus.agora.errors import AgoraError
+    from tests.agora_world import World
 
     requests, replies, _ = peer
-    instance = client.Client("claude-code")
-    instance.state = Path.cwd() / "expired.session"
-    instance.state.write_text("expired")
-    replies["session_start"] = dict(http_status=404, error="not_found", ok=False)
-    with pytest.raises(ValueError):
-        instance.start(SCOPE, "notify")
-    assert [r[1].get("resume") for r in requests] == ["expired", None]
+    world = World(tmp_path)
+    actor = world.ben_claude
+    sid = world.sessions.start(actor, scope="project:alpha", tool="codex", host="local").session.id
+    thread = world.pool_handover()
+    respond = world.lifecycle.respond
+    respond(actor, thread.id, "claim", session=sid)
+    respond(world.ben, thread.id, "approve_claim")
+    respond(world.ben, thread.id, "release", outcome="Stop")
+    assert respond(world.carol, thread.id, "claim").holder == world.carol.name
+    replies["status"].update(automatic="join", scope="project:alpha")
+    replies["session_start"] = {"ok": True, "session": {"id": sid}}
+    args = (HOOK, "session-start", "--agent", "codex")
+    assert ", attending." in run(*args)
+    [saved] = tmp_path.rglob("*.session")
+    if failure == "expired":
+        world.clock.advance(900 + 604800)
+    else:
+        world.ctx.kb_categories = lambda: {"project:alpha", "project:beta"}
+        world.clock.advance(61)  # Refresh the cached scope list.
+        world.access.resolve_scope(world.ben, "project:beta", claim=True)
+        replies["status"]["scope"] = "project:beta"
+    errors = []
+
+    def start():
+        fields = next(q for op, q, _ in reversed(requests) if op == "session_start")
+        try:
+            batch = world.sessions.start(actor, scope=fields["scope"], tool="codex", host="local",
+                                         resume=fields.get("resume"), compact=True)
+        except AgoraError as exc:
+            errors.append(exc.code)
+            return dict(http_status=404 if exc.code == "not_found" else 400,
+                        ok=False, error=exc.code)
+        return dict(ok=True, session={"id": batch.session.id})
+
+    replies["session_start"] = start
+    for _ in range(2):
+        output = run(*args)
+        assert ", not attending." in output and "Pause Agora work" in output
+        assert "ownership" in output and sid not in output and thread.id not in output
+        assert saved.read_text() == sid
+    assert errors == ["not_found" if failure == "expired" else "invalid"] * 2
+    assert [q.get("resume") for op, q, _ in requests if op == "session_start"] == [None, sid, sid]
+    assert [n.thread_id for n in world.store.notice_batch(sid)[0]] == [thread.id]
+    assert not any(q.get("ack_notices") for op, q, _ in requests if op == "session_heartbeat")
+
+
+@pytest.mark.parametrize("response", [
+    dict(http_status=409, error="conflict", ok=False),
+    dict(ok=True, session={"id": "different"}, notice_receipt="b" * 64),
+])
+def test_unconfirmed_resume_cannot_replace_the_saved_session(peer, response):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "reply"
+    args = (HOOK, "session-start", "--agent", "codex")
+    assert ", attending." in run(*args)
+    [saved] = Path.cwd().rglob("*.session")
+    replies["session_start"] = response
+    output = run(*args)
+    assert ", not attending." in output and "Pause Agora work" in output
+    assert "ownership" in output and "may reply" not in output
+    assert saved.read_text() == "test-id"
+    assert [q.get("resume") for op, q, _ in requests if op == "session_start"] == [None, "test-id"]
+    assert not any(q.get("ack_notices") for op, q, _ in requests if op == "session_heartbeat")
 
 
 @contextmanager
