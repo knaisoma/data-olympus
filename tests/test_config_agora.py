@@ -689,3 +689,112 @@ def test_auxiliary_files_in_effective_directory(
         assert str(tmp_path) not in str(exc.value) and target.name not in str(exc.value)
         assert not missing.exists() and not (directory / primary).exists()
         assert link.samefile(target) and target.read_bytes() == b"existing state"
+
+
+@pytest.fixture
+def traversal(tmp_path, monkeypatch):
+    actual = tmp_path / "actual"
+    (actual / "nested").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(actual / "nested", target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    for name in ("main_path", "worktree_root", "pending_root", "push_queue_root", "remote_url"):
+        monkeypatch.setenv("KB_" + name.upper(), str(tmp_path / name))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "agora/agora.db"))
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    monkeypatch.setenv("KB_AUDIT_HMAC_KEY", "synthetic")
+    return actual, tmp_path / "link" / ".." / "missing" / ".."
+
+
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize("rotated", [False, True])
+def test_existing_history_survives_startup(traversal, tmp_path, monkeypatch, private, rotated):
+    import json
+
+    from data_olympus.audit_log import AuditLog
+    from data_olympus.server import build_app_from_config
+    from tests.agora_world import PRINCIPALS, World
+
+    actual, via = traversal
+    log = actual / "history.log"
+    audit = AuditLog(log_path=str(log), hmac_key="synthetic")
+    audit.append({"event": "prior"})
+    if rotated:
+        log.rename(actual / "history-20261201.log")
+    if private:
+        thread = World(tmp_path).handover("ben-claude")
+        principals = [dict(p, owner="carol") if p["name"] == "ben-claude" else p
+                      for p in PRINCIPALS]
+        monkeypatch.setenv("KB_AUTH_PRINCIPALS", json.dumps(principals))
+        monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(via / log.name))
+    else:
+        monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(via / log.name))
+
+    for restart in range(2):
+        state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
+        if private:
+            ctx = state.agora.ctx
+            assert ctx.store.get_thread(thread.id).state == "archived"
+            events = list(ctx.audit.iter_filtered(include_rotated=True))
+            assert sum(e["event"] == "agora.thread.archive" and e["thread"] == thread.id
+                       for e in events) == 1
+        elif not restart:
+            state.audit_log.append({"event": "second"})
+        assert audit.verify() == (True, -1)
+        assert len(list(audit.iter_filtered(include_rotated=True))) == 2
+
+
+def test_existing_consultations_survive_startup(traversal, monkeypatch):
+    import time
+
+    from data_olympus.server import build_app
+
+    actual, via = traversal
+    now = time.time()
+
+    def start(parent):
+        monkeypatch.setenv("KB_LEDGER_PATH", str(parent / "ledger.json"))
+        cfg = load_config()
+        return build_app(kb_main_path=cfg.kb_main_path, kb_index_path=cfg.kb_index_path,
+                         sync_interval_sec=60, staleness_degraded_sec=600,
+                         loaded_config=cfg)._dolympus_state.ledger
+
+    start(actual).record(session_id="prior", workspace="test", rule_ids=[], now=now)
+    ledger = start(via)
+    fresh = ledger.is_fresh(session_id="prior", workspace="test", now=now, ttl_sec=300)
+    ledger.record(session_id="second", workspace="test", rule_ids=[], now=now)
+    restored = start(actual)
+    assert [restored.is_fresh(session_id=sid, workspace="test", now=now, ttl_sec=300)
+            for sid in ("prior", "second")] == [True, True]
+    assert fresh
+
+
+@pytest.mark.parametrize("filename", ["link/ledger.json", "absent/../link/ledger.json", "link"])
+def test_startup_refuses_dangling_storage_links(tmp_path, monkeypatch, filename):
+    from data_olympus.server import build_app_from_config
+
+    link = tmp_path / "link"
+    target = tmp_path / "unmounted"
+    monkeypatch.setenv("KB_MAIN_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_INDEX_PATH", str(tmp_path / "index.db"))
+    monkeypatch.setenv("KB_LEDGER_PATH", str(tmp_path / filename))
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(tmp_path / "store.db"))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(tmp_path / "audit.log"))
+    cfg = load_config()
+    link.symlink_to(target, target_is_directory=filename != "link")
+    with pytest.raises(ValueError, match="storage") as exc:
+        build_app_from_config(cfg, bootstrap_now=False)
+    assert str(tmp_path) not in str(exc.value) and target.name not in str(exc.value)
+    assert list(tmp_path.iterdir()) == [link]
+
+
+def test_storage_cannot_traverse_a_regular_file(traversal, monkeypatch):
+    from data_olympus.server import build_app_from_config
+
+    actual, via = traversal
+    (actual / "missing").write_bytes(b"file")
+    monkeypatch.setenv("KB_LEDGER_PATH", str(via / "ledger.json"))
+    with pytest.raises(ValueError, match="storage"):
+        build_app_from_config(load_config(), bootstrap_now=False)
+    assert (actual / "missing").read_bytes() == b"file"
+    assert not (actual / "ledger.json").exists()

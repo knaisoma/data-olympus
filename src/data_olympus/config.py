@@ -267,6 +267,10 @@ class Config:
             object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
+        self.validate_storage()
+
+    def validate_storage(self) -> None:
+        """Check storage using the current directory and filesystem state."""
         if self.agora_enabled and not self.read_only:
             try:
                 _check_agora_storage(self)
@@ -274,6 +278,11 @@ class Config:
                 raise ValueError("Check KB_AUDIT_LOG_PATH, KB_AGORA_AUDIT_LOG_PATH "
                                  "and KB_AGORA_STATE_PATH for inaccessible or invalid "
                                  f"storage ({type(exc).__name__})") from None
+
+
+def storage_file(file: Path) -> Path:
+    """Bind the parent before the first read, keeping the writer's filename."""
+    return file.parent.resolve() / file.name
 
 
 def _check_agora_storage(config: Config) -> None:
@@ -311,7 +320,7 @@ def _check_agora_storage(config: Config) -> None:
                     raise ValueError(f"{name} and its auxiliary files must use separate files")
                 raise ValueError(f"{name} and {previous[0]} must use separate files")
 
-        for path in (file.parent.resolve() / file.name, file.resolve()):
+        for path in (storage_file(file), file.resolve()):
             key = portable_key(path)
             for parent in key.parents:
                 directories[parent] = name
@@ -336,7 +345,7 @@ def _check_agora_storage(config: Config) -> None:
         # Enumerate siblings in the same directory as the reservation.
         # Before makedirs, scanning "missing/.." literally can skip every
         # existing file. Preserve the final component for rotation/rebuild.
-        file = file.parent.resolve() / file.name
+        file = storage_file(file)
         reserve(name, file)
         if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH"):
             for base in (file, file.resolve()):

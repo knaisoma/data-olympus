@@ -122,9 +122,15 @@ separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
 When Agora is writable, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.
-The server binds these storage paths to the working directory at startup
-and checks them again before opening storage. Later working directory
-changes leave these destinations fixed. Prefer absolute paths.
+With writable Agora, the server binds these storage paths to the working
+directory at startup and checks them again before opening storage.
+A dangling link in a configured storage path prevents startup.
+The server resolves each parent directory before the first read and keeps
+the configured filename. This preserves existing audit history and
+consultations even when a path passes
+through a symbolic link followed by a missing directory and `..`. Later
+working directory changes leave these destinations fixed. Prefer absolute
+paths without parent traversal.
 The index needs a file for atomic rebuilds. Avoid `:memory:` for the index
 and temporary filenames for the ledger itself. The ledger creates temporary
 files in its resolved parent directory, even when a symbolic link precedes

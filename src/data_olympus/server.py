@@ -7,6 +7,7 @@ import contextvars
 import dataclasses
 import logging
 import os
+import stat
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -35,6 +36,7 @@ from data_olympus.config import (
     corpus_path_problem,
     load_agora_settings,
     load_config,
+    storage_file,
 )
 from data_olympus.cooccurrence import (
     DEFAULT_MAX_TERMS,
@@ -490,11 +492,31 @@ def _bind_storage(config: Config) -> Config:
         raise ValueError("Cannot determine the working directory for storage") from None
 
     def anchor(value: str) -> str:
-        # Keep disabled outputs empty and preserve symlink/.. traversal.
-        return os.path.join(cwd, value) if value else value
+        if not value:
+            return value
+        try:
+            file = Path(cwd) / value
+            # Non-strict resolution must not turn a dangling link (for
+            # example, an unmounted volume) into a new writable directory.
+            # Check even components hidden behind a missing directory and ..
+            for part in (*reversed(file.parents), file):
+                path = storage_file(part)
+                try:
+                    mode = path.stat().st_mode
+                except FileNotFoundError:
+                    if path.is_symlink():
+                        raise
+                    continue
+                if part != file and not stat.S_ISDIR(mode):
+                    raise NotADirectoryError
+            return str(storage_file(file))
+        except (OSError, RuntimeError):
+            raise ValueError("Cannot resolve the configured storage directory") from None
 
-    # Even absolute destinations may have become aliases since load_config.
-    # replace runs Config.__post_init__ on the exact paths the writers use.
+    # Check the original ancestors before collapsing any missing/.. components.
+    # Initial reads must see the same existing files as later writes, even
+    # before any parent directories are created. Recheck the bound paths too.
+    config.validate_storage()
     return dataclasses.replace(
         config,
         kb_index_path=Path(anchor(str(config.kb_index_path))),
