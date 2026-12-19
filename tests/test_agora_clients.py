@@ -454,9 +454,13 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         }
         const output = { system: [] }
         async function legacyRun() {
-          for (const sessionID of ["one", "one", "two"]) {
-            await hooks["experimental.chat.system.transform"]({sessionID}, output)
+          const call = async (sessionID) => {
+            const out = {system: []}
+            await hooks["experimental.chat.system.transform"]({sessionID}, out)
+            return out.system
           }
+          const pair = await Promise.all([call("one"), call("one")])
+          output.system.push(...pair.flat(), ...await call("one"), ...await call("two"))
         }
         if (!process.env.CURRENT_FIRST) await legacyRun()
         let transform, gate
@@ -473,11 +477,15 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         } catch (error) {
           if (!String(error).includes("BLOCKED by data-olympus")) throw error
         }
-        const context = {sessionID: "current", system: []}
-        await transform(context)
-        await transform(context)
+        async function current() {
+          const context = {sessionID: "current", system: []}
+          await transform(context)
+          return context.system.map(s => s.text)
+        }
+        const pair = await Promise.all([current(), current()])
+        const lines = [...pair.flat(), ...await current()]
         if (process.env.CURRENT_FIRST) await legacyRun()
-        console.log(JSON.stringify([...output.system, ...context.system.map(s => s.text)]))
+        console.log(JSON.stringify([...output.system, ...lines]))
     """)
     result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
                             timeout=8, check=True)
@@ -500,7 +508,12 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
                                 env={**os.environ, "CURRENT_FIRST": "1" if accepted else ""},
                                 timeout=8, check=True)
         lines = json.loads(result.stdout)
-        assert len(lines) == 3
+        assert len(lines) == 7
+        assert sum(op == "session_start" for op, _, _ in requests[prior:]) == 1
+        for index in (1, 2, 5, 6):
+            assert "Pause" in lines[index]
+            assert "thr_123" not in lines[index] and "items for you" not in lines[index]
+        lines = [lines[0], lines[3], lines[4]]
         assert sum(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
                    for op, args, _ in requests[prior:]) == 1
         first = lines.pop(2 if accepted else 0)
@@ -522,7 +535,8 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
                             timeout=8, check=True)
     lines = json.loads(result.stdout)
-    assert len(lines) == 3 and all("thr_123" in line and "Pause work" in line for line in lines)
+    assert len(lines) == 7 and all("Pause work" in line for line in lines)
+    assert sum("thr_123" in line for line in lines) == 3
 
 
 

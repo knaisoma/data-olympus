@@ -99,7 +99,11 @@ and its agent name. The installer checks `opencode --version` to choose the
 OpenCode 2 or legacy hook. Keep the executable on your PATH when installing.
 If the binary is unavailable, set `KB_OPENCODE_MAJOR=1` or `2` for the
 installation command. Reinstall after changing major versions. Check for a stale
-plugin with `kb enforce status --agent opencode`. The hook adds the startup line once per session.
+plugin with `kb enforce status --agent opencode`. OpenCode runs one startup check per
+session. When the check says to pause, overlapping requests and later tool
+steps also get a reminder to verify notices and ownership. That reminder
+contains no saved thread IDs or permissions. The plugin remembers the last
+256 sessions until the launcher exits.
 MCP discovery alone cannot start a listener or wake a closed agent. A running
 agent needs an event channel or a new turn to respond. Session-start alerts
 use the desktop watcher.
