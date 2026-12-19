@@ -1,4 +1,4 @@
-// data-olympus-enforce (managed) v2 -- installed by `kb enforce install --agent opencode`.
+// data-olympus-enforce (managed) v3 -- installed by `kb enforce install --agent opencode`.
 // Gates file-mutating tools through the data-olympus gate. Remove via
 // `kb enforce uninstall --agent opencode`.
 import { execFile, execFileSync } from "node:child_process"

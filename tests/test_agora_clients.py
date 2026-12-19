@@ -758,9 +758,13 @@ def test_quiet_poll_does_not_consume_agent_notices(peer, local_listener, discard
     assert (not sent) if discard else ("2 events" in sent[0])
 
 
-def test_concurrent_parents_cannot_confirm_another_workers_stop(peer, tmp_path):
+@pytest.mark.parametrize("delivery", ["hook", "heartbeat"])
+def test_concurrent_parents_cannot_confirm_another_workers_stop(peer, tmp_path, delivery):
     from dataclasses import asdict
 
+    from fastmcp import FastMCP
+
+    from data_olympus.agora.tools import register_agora_tools
     from tests.agora_world import World
 
     requests, replies, _ = peer
@@ -800,9 +804,20 @@ def test_concurrent_parents_cannot_confirm_another_workers_stop(peer, tmp_path):
                            for op, q, _ in requests)
             assert "Pause" in other and t.id not in other
             assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
-            world.sessions.heartbeat(actor, sid)
+            ops = register_agora_tools(
+                FastMCP("concurrent"), world.agora, limiter=None,
+                get_principal=lambda: world.ctx.principal_lookup(actor.name))
+            beat = ops["agora_session_heartbeat"]
+            assert beat(session=sid, renew_only=True)["session_notices"] == []
             assert [n.thread_id for n in world.store.notice_batch(sid)[0]] == [t.id]
-            assert t.id in run(*args, str(first.pid))
+            if delivery == "hook":
+                assert t.id in run(*args, str(first.pid))
+            else:
+                result = beat(session=sid)
+                assert [n["thread_id"] for n in result["session_notices"]] == [t.id]
+                assert result["session_notices"][0]["reason"] == "released"
+            assert not beat(session=sid)["session_notices"]
+            assert t.id not in run(*args, str(first.pid))
             assert not world.store.notice_batch(sid)[0]
         finally:
             first.terminate()
@@ -818,8 +833,9 @@ def test_busy_attendance_lock_does_not_start_or_confirm(peer, tmp_path):
     args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent", str(os.getpid()))
     assert ", attending." in run(*args)
     [state] = tmp_path.rglob("*.session")
-    assert state.with_suffix(".owner").stat().st_mode & 0o777 == 0o600
-    with state.with_suffix(".claim").open("a") as lock:
+    [owner] = state.parent.glob("*.owner")
+    assert owner.stat().st_mode & 0o777 == 0o600
+    with owner.with_suffix(".claim").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert "Pause Agora work" in run(*args)
     assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
@@ -855,3 +871,117 @@ def test_concurrent_hook_conversations_in_one_launcher(peer, tmp_path):
     assert "Pause Agora work" in launch(sessions[winner])
     assert sum(op == "session_start" for op, _, _ in requests) == 2
     assert sum(bool(q.get("ack_notices")) for _, q, _ in requests) == 2
+
+
+@pytest.mark.parametrize("alias", ["endpoint", "remote"])
+def test_reservation_survives_aliases(peer, tmp_path, monkeypatch, alias):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent")
+    assert ", attending." in run(*args, str(os.getpid()))
+    [saved] = tmp_path.rglob("*.session")
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+    old = os.environ["KB_ENDPOINT"]
+    if alias == "endpoint":
+        monkeypatch.setenv("KB_ENDPOINT", old + "/")
+    else:
+        subprocess.run(["git", "remote", "set-url", "origin", "git@host:one.git"], check=True)
+    with subprocess.Popen(["sleep", "15"]) as rival:
+        try:
+            paused = run(*args, str(rival.pid))
+            assert "Pause Agora work" in paused and "not attending" in paused
+            assert "thr_123" not in paused
+        finally:
+            rival.terminate()
+    assert sum(op == "session_start" for op, _, _ in requests) == 1
+    assert not any(q.get("ack_notices") for _, q, _ in requests)
+    assert list(tmp_path.rglob("*.session")) == [saved]
+    monkeypatch.setenv("KB_ENDPOINT", old)
+    subprocess.run(["git", "remote", "set-url", "origin", "https://host/one.git"], check=True)
+    assert "thr_123" in run(*args, str(os.getpid()))
+    assert [q.get("resume") for op, q, _ in requests if op == "session_start"] == [None, "test-id"]
+
+
+def test_invalid_local_settings_never_imply_attendance(peer, tmp_path):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("invalid[")
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert "not attending" in line and "Pause Agora work" in line
+    assert all(op == "status" for op, _, _ in requests)
+
+
+def test_unupgraded_opencode_hook_cannot_attend(peer):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    line = run(KB, "agora", "status", "--agent", "opencode", "--attend",
+               "--parent", str(os.getpid()))
+    assert "not attending" in line and "Pause Agora work" in line
+    assert all(op == "status" for op, _, _ in requests)
+
+
+@pytest.mark.parametrize("error", [OSError, SystemExit])
+@pytest.mark.usefixtures("peer")
+def test_interrupted_owner_replacement_cleans_private_record(local_listener, monkeypatch,
+                                                            error):
+    from contextlib import ExitStack
+
+    cli, client, _ = local_listener
+    client.reservation = client.state.with_suffix("")
+    owner = client.reservation.with_suffix(".owner")
+
+    def fail(*_args):
+        raise error()
+
+    monkeypatch.setattr(cli.os, "replace", fail)
+    before = set(owner.parent.iterdir())
+    with ExitStack() as locks, pytest.raises(error):
+        cli.claim_attendance(client, os.getpid(), "private", locks)
+    assert set(owner.parent.iterdir()) - before == {owner.with_suffix(".claim")}
+
+
+@pytest.mark.usefixtures("peer")
+def test_quick_restart_waits_for_previous_listener(local_listener, monkeypatch):
+    import fcntl
+
+    cli, client, args = local_listener
+    args.parent = os.getpid()
+    args.agent, args.stdout, args.batch, args.quiet_hours = "codex", True, 0, None
+    monkeypatch.setattr(cli, "Client", lambda _: client)
+    started = threading.Event()
+    monkeypatch.setattr(cli, "listen", lambda *_a, **_k: started.set())
+    with client.state.with_suffix(".lock").open("a") as prior:
+        fcntl.flock(prior, fcntl.LOCK_EX)
+        unlock = threading.Timer(0.25, fcntl.flock, (prior, fcntl.LOCK_UN))
+        unlock.start()
+        try:
+            with pytest.raises(ValueError, match="listener failed"):
+                cli.watch(args)
+        finally:
+            unlock.join()
+    assert started.is_set()
+
+
+def test_launcher_lost_during_resume_leaves_stop_notice_unconfirmed(peer):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    response = replies["session_start"]
+    response.update(notices=[dict(reason="moved", thread_id="thr_123")], notice_receipt="b" * 64)
+    with subprocess.Popen(["sleep", "15"]) as parent:
+        def finish():
+            parent.terminate()
+            parent.wait()
+            return response
+
+        replies["session_start"] = finish
+        try:
+            line = run(KB, "agora", "status", "--agent", "codex", "--attend",
+                       "--parent", str(parent.pid))
+        finally:
+            if parent.poll() is None:
+                parent.terminate()
+    assert "thr_123" in line and "Pause work" in line
+    assert not any(q.get("ack_notices") for _, q, _ in requests)
