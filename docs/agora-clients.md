@@ -102,8 +102,10 @@ installation command. Reinstall after changing major versions. Check for a stale
 plugin with `kb enforce status --agent opencode`. OpenCode runs one startup check per
 session. When the check says to pause, overlapping requests and later tool
 steps also get a reminder to verify notices and ownership. That reminder
-contains no saved thread IDs or permissions. The plugin remembers the last
-256 sessions until the launcher exits.
+contains no saved thread IDs or permissions. The plugin remembers up to 256 sessions. It can discard completed checks
+with no pause. It keeps unfinished checks and safety reminders until the
+launcher exits. If all slots are protected, new conversations must pause
+Agora work. Check ownership and restart OpenCode to free these slots.
 MCP discovery alone cannot start a listener or wake a closed agent. A running
 agent needs an event channel or a new turn to respond. Session-start alerts
 use the desktop watcher.
@@ -152,7 +154,10 @@ the session directory across machines or containers. Without conversation
 IDs, keep one worker per launcher process. Automatic attendance pauses
 when the launcher is PID 1. If a wrapper exits early, the client can no
 longer tell whether its worker is alive. In either case, use a foreground
-watcher and check handover ownership before acting.
+watcher and check handover ownership before acting. After a restart a
+replacement watcher waits up to 15 seconds for the previous one to exit.
+If alerts do not resume, check your inbox directly and start a foreground
+watcher. A startup request alone does not confirm delivery.
 
 Stop earlier clients before upgrading. Reinstall the OpenCode plugin
 with `kb enforce install --agent opencode`. Managed plugin version 3

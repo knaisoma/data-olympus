@@ -55,6 +55,7 @@ function createHooks(directory: string, worktree?: string) {
   // A title request can race the working request. Share one startup, then
   // retain only a safety reminder, never stale permissions, counts or IDs.
   const reminders = new Map<string, Promise<string>>()
+  const completed = new Set<string>()
   return {
     "experimental.chat.system.transform": async (input: { sessionID?: string }, output) => {
       const session = input.sessionID
@@ -65,7 +66,16 @@ function createHooks(directory: string, worktree?: string) {
         if (reminder && !output.system.includes(reminder)) output.system.push(reminder)
         return
       }
-      if (reminders.size >= 256) reminders.delete(reminders.keys().next().value!)
+      if (reminders.size >= 256) {
+        // Only a completed check with no safety reminder may be forgotten.
+        const oldest = completed.values().next()
+        if (oldest.done) {
+          output.system.push("Pause Agora work. Check ownership and restart OpenCode before joining.")
+          return
+        }
+        completed.delete(oldest.value)
+        reminders.delete(oldest.value)
+      }
       // Use the same time-bounded status and consent logic as the other clients.
       const startup = new Promise<string>((resolve) => {
         execFile(AGORA_CLI, ["agora", "status", "--agent", "opencode", "--attend",
@@ -89,6 +99,7 @@ function createHooks(directory: string, worktree?: string) {
         if (/Pause (all )?work|Stop work on these hand-overs/.test(line)) {
           return "Pause work until you verify current Agora notices and handover ownership."
         }
+        completed.add(session)
         return ""
       }))
       const status = await startup

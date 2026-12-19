@@ -969,7 +969,7 @@ def test_quick_restart_waits_for_previous_listener(local_listener, monkeypatch):
     monkeypatch.setattr(cli, "listen", lambda *_a, **_k: started.set())
     with client.state.with_suffix(".lock").open("a") as prior:
         fcntl.flock(prior, fcntl.LOCK_EX)
-        unlock = threading.Timer(0.25, fcntl.flock, (prior, fcntl.LOCK_UN))
+        unlock = threading.Timer(2.25, fcntl.flock, (prior, fcntl.LOCK_UN))
         unlock.start()
         try:
             with pytest.raises(ValueError, match="listener failed"):
@@ -999,3 +999,77 @@ def test_launcher_lost_during_resume_leaves_stop_notice_unconfirmed(peer):
                 parent.terminate()
     assert "thr_123" in line and "Pause work" in line
     assert not any(q.get("ack_notices") for _, q, _ in requests)
+
+
+def test_automatic_resume_timeout_pauses_without_confirmation(peer):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    replies["session_start"] = None
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert "not attending" in line and "Pause Agora work" in line
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert not any(op == "session_heartbeat" for op, _, _ in requests)
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
+@pytest.mark.parametrize("major", ["1", "2"])
+def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major):
+    dest = tmp_path / "plugin"
+    subprocess.run([KB, "enforce", "install", "--agent", "opencode",
+                    "--settings", str(dest)], check=True,
+                   env={**os.environ, "KB_OPENCODE_MAJOR": major})
+    plugin = dest / "data-olympus-gate.ts"
+    plugin.write_text(plugin.read_text().replace('"node:child_process"', '"./fake.ts"'))
+    (dest / "fake.ts").write_text("""
+        export const execFileSync = () => ""
+        export let calls = 0
+        export let finish
+        export function execFile(_, args, options, done) {
+          calls++
+          if (calls === 1) finish = done
+          else done(null, "Agora is on for project:demo. Pause Agora work.")
+        }
+    """)
+    script = tmp_path / "pressure.ts"
+    script.write_text("""
+        import {calls, finish} from "./plugin/fake.ts"
+        const mod = await import("./plugin/data-olympus-gate.ts")
+        let invoke
+        if (mod.default) {
+          let transform
+          await mod.default.setup({
+            location: {directory: process.cwd()},
+            session: {hook: (key, fn) => { if (key === "context") transform = fn }},
+            tool: {hook: () => {}},
+          })
+          invoke = async sessionID => {
+            const input = {sessionID, system: []}
+            await transform(input)
+            return input.system.map(s => s.text).join(" ")
+          }
+        } else {
+          const hooks = await mod.DataOlympusGate({directory: process.cwd()})
+          invoke = async sessionID => {
+            const out = {system: []}
+            await hooks["experimental.chat.system.transform"]({sessionID}, out)
+            return out.system.join(" ")
+          }
+        }
+        const original = invoke("owner")
+        for (let i=0; i<256; i++) {
+          const line = await invoke("other" + i)
+          if (!line.includes("Pause")) throw Error("missing rival pause")
+        }
+        let early = false
+        const overlapping = invoke("owner").then(line => { early=true; return line })
+        await Bun.sleep(5)
+        if (early) throw Error("owner check was evicted")
+        finish(null, "Agora is on for project:x. Pause work. Stop work on these hand-overs thr_1.")
+        if (!(await original).includes("thr_1")) throw Error("original missed stop")
+        if (!(await overlapping).includes("Pause work")) throw Error("overlap missed stop")
+        for (let i=256; i<520; i++) await invoke("other" + i)
+        const later = await invoke("owner")
+        if (!later.includes("Pause work") || later.includes("thr_1") || calls > 256)
+          throw Error("acknowledged pause was evicted")
+    """)
+    subprocess.run(["bun", "run", str(script)], cwd=tmp_path, check=True, timeout=8)

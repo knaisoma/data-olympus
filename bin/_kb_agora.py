@@ -299,7 +299,13 @@ def attend(client, status, parent, conversation, locks):
 
 def show_status(args):
     # Cover git, DNS, HTTP and optional attendance with one wall-clock deadline.
+    setting_up = False
+
     def expired(*_):
+        # Stay silent on initial discovery failure. Once starting attendance,
+        # surface a timeout just like any other failed resume.
+        if setting_up:
+            raise TimeoutError
         raise SystemExit(0)
 
     signal.signal(signal.SIGALRM, expired)
@@ -317,10 +323,13 @@ def show_status(args):
             # Server status refers to a saved session, possibly someone else's.
             status["attending"] = False
             try:
+                setting_up = True
                 attend(client, status, args.parent, conversation, locks)
             except FAILURES:
                 if not status["attending"]:
                     status["attendance_busy"] = True
+            finally:
+                setting_up = False
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
         if status.get("attendance_busy"):
@@ -619,8 +628,9 @@ def watch(args):
         # Keep one detached listener per auto-attended workspace and agent.
         lock = client.state.with_suffix(".lock").open("a")
         # On a quick restart the old listener can still be waiting for
-        # its next parent check. Allow a bounded handoff in this child.
-        deadline = time.monotonic() + 2
+        # its next parent check, two consent calls or a desktop notification.
+        # Wait in this child only, outside the startup hook's response budget.
+        deadline = time.monotonic() + 15
         while True:
             os.kill(args.parent, 0)
             try:
