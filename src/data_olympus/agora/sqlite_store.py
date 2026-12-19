@@ -276,8 +276,8 @@ class SQLiteAgoraStore:
                     refusal = exc
                 finally:
                     del self._local.connection
-        except OSError as exc:
-            raise AgoraError("unavailable", "Agora audit storage unavailable") from exc
+        except OSError:
+            raise AgoraError("unavailable", "Agora audit storage unavailable") from None
         if refusal is not None:
             raise refusal
 

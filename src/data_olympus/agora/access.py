@@ -194,7 +194,6 @@ class Access:
                     and thread.source == self.ctx.source(thread.originator)
                     and recipient == self.ctx.source(thread.audience_value))
 
-    @audited
     def archive_reassigned(self) -> None:
         """The authenticated registry changes at restart. Never reopen on transfer back."""
         if not self.ctx.settings.auth_on:
@@ -222,8 +221,10 @@ class Access:
             previous = ((source, identity(sender)), (recipient, identity(target)))
             if not any(old and new and old != new for old, new in previous):
                 continue
-            if self.ctx.store.update_thread_if(tid, archive):
-                self.ctx.record("thread.archive", None, thread=tid)
+            # A later failure must not undo an archive already in the durable log.
+            with self.ctx.store.audited():
+                if self.ctx.store.update_thread_if(tid, archive):
+                    self.ctx.record("thread.archive", None, thread=tid)
 
     def require_current_parties(self, thread: Thread) -> None:
         self.require(self.current_parties(thread),

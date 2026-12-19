@@ -216,7 +216,26 @@ def test_pre_upgrade_direct_activity_does_not_inherit_opening_owner(world, tmp_p
         changed.threads.get(world.carol, t.id)
 
 
-def test_public_thread_reassignment_separates_request_from_later_actions(world):
+def test_private_event_addressed_only_to_agent_reaches_its_owner(world):
+    from data_olympus.agora.models import Contact, EventSpec
+
+    agent = world.ben_claude
+    cursor = world.store.max_event_seq()
+    world.store.put_contact(
+        Contact(agent.name, "ana", "requested", "", world.clock()),
+        event=EventSpec("contact", "ana", addressed=(agent.name,), private=True),
+    )
+    for needs_me in (False, True):
+        for reader in (world.ben, agent):
+            [event] = world.events.list_for(reader, after_seq=cursor, limit=1, needs_me=needs_me)
+            assert event.private and event.type == "contact"
+            assert world.events.visible(reader, event)
+        assert not world.events.list_for(world.carol, after_seq=cursor, needs_me=needs_me)
+        assert not world.events.visible(world.carol, event)
+
+
+@pytest.mark.parametrize("kind", ["question", "discussion"])
+def test_public_thread_reassignment_separates_request_from_later_actions(world, kind):
     import json
 
     from data_olympus.agora.bundle import wire_agora
@@ -226,7 +245,7 @@ def test_public_thread_reassignment_separates_request_from_later_actions(world):
 
     original = world.ana_claude
     t = world.threads.post(original, scope="universal", audience="everyone",
-                           kind="question", title="Question", body="Original")
+                           kind=kind, title="Question", body="Original")
     world.threads.reply(original, t.id, "Before")
     world.reassign_owner(original.name, "carol")
     changed = wire_agora(world.ctx)
@@ -236,6 +255,9 @@ def test_public_thread_reassignment_separates_request_from_later_actions(world):
     events = [e for e in changed.events.list_for(world.ben) if e.thread_id == t.id]
     frames = [json.loads(_frame(changed, world.ben, e, set()).split(b"data: ")[1])
               for e in events]
+    # Both kinds open with an event and message. Only decisions and
+    # handovers create an additional opening highlight.
+    assert events[0].type == "thread_opened" and events[0].highlight_id is None
     assert len(frames) == 4
     assert all(f["source"] == original.source for f in frames)
     assert frames[0]["sender"] == original.source

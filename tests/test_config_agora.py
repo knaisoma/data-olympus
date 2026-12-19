@@ -1155,3 +1155,71 @@ def test_invalid_private_history_stops_before_database_creation(traversal, monke
     assert str(actual) not in str(exc.value) and log.name not in str(exc.value)
     assert not Path(cfg.agora_state_path).exists()
     assert log.read_bytes() == b'{"hash":"invalid"}\n'
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_archive_retry(traversal, tmp_path, monkeypatch, caplog, fail_at):
+    import json
+    import traceback
+
+    from data_olympus.audit_log import AuditLog
+    from data_olympus.server import build_app_from_config
+    from tests.agora_world import PRINCIPALS, World, start
+
+    world = World(tmp_path)
+    agent = world.ben_claude
+    sid = start(world, agent).id
+    ids = {world.handover(agent.name).id for _ in range(2)}
+    for tid in ids:
+        world.lifecycle.respond(agent, tid, "accept", session=sid)
+    cursor = world.store.max_event_seq()
+    log = traversal[0] / "confidential-history.log"
+    audit = AuditLog(log_path=str(log), hmac_key="synthetic")
+    audit.append({"event": "prior"})
+    principals = [dict(p, owner="carol") if p["name"] == agent.name else p
+                  for p in PRINCIPALS]
+    monkeypatch.setenv("KB_AUTH_PRINCIPALS", json.dumps(principals))
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    cfg = load_config()
+    real_open = os.open
+    attempts = 0
+
+    def refuse(path, flags, *args, **kwargs):
+        nonlocal attempts
+        if flags & os.O_WRONLY and os.fspath(path) == str(log):
+            attempts += 1
+            if attempts == fail_at:
+                raise PermissionError(13, "denied", path)
+        return real_open(path, flags, *args, **kwargs)
+
+    def verify(count):
+        assert audit.verify() == (True, -1)
+        *records, prior = audit.iter_filtered(include_rotated=True)
+        assert prior["event"] == "prior"
+        assert len(records) == count
+        assert all(r["event"] == "agora.thread.archive" for r in records)
+        archived = {r["thread"] for r in records}
+        assert len(archived) == count and archived <= ids
+        assert world.store.max_event_seq() == cursor + count
+        notices = world.store.notice_batch(sid)[0]
+        assert len(notices) == count
+        assert {(n.thread_id, n.reason) for n in notices} == {(i, "ended") for i in archived}
+        for tid in ids:
+            thread = world.store.get_thread(tid)
+            if tid in archived:
+                assert thread.state == "archived" and thread.holding_session is None
+                assert thread.payload["_prior_state"] == "in_progress"
+            else:
+                assert thread.state == "in_progress" and thread.holding_session == sid
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", refuse)
+        with pytest.raises(ValueError, match="Agora storage") as exc:
+            build_app_from_config(cfg, bootstrap_now=False)
+    assert attempts == fail_at
+    output = "".join(traceback.format_exception(exc.value)) + caplog.text
+    assert log.name not in output and str(log.parent) not in output
+    verify(fail_at - 1)
+    for _ in range(2):
+        build_app_from_config(cfg, bootstrap_now=False)
+        verify(2)
