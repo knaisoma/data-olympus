@@ -109,12 +109,12 @@ def test_rc_build_concurrency_and_permissions() -> None:
     assert build["permissions"] == {"contents": "read"}
 
 
-def test_rc6_requires_manual_publication() -> None:
+def test_preview_requires_manual_publication() -> None:
     """The build may finish only with automatic publication suspended."""
     import subprocess
 
     steps = _load("rc-build.yml")["jobs"]["build"]["steps"]
-    guard = next(step for step in steps if step.get("name") == "Require the RC6 publication pause")
+    guard = next(step for step in steps if step.get("name") == "Require 0.13.x RC pause")
     assert steps[-2] == guard
     assert steps[-1]["uses"].startswith("actions/upload-artifact@")
     assert sum("upload-artifact" in step.get("uses", "") for step in steps) == 1
@@ -127,7 +127,7 @@ def test_rc6_requires_manual_publication() -> None:
     env = {
         "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/new",
         "GITHUB_RUN_ATTEMPT": "1", "PIPELINE": "disabled", "CHANNEL": "",
-        "BEFORE": "93a6c809ad38b12a6512ff822777e352cb0be9d6", "RC_VERSION": "0.13.0-rc.6",
+        "BEFORE": "1a0cbc3739a2f0cf9f65b5de618f6f97f0fc45f8", "RC_VERSION": "0.13.0-rc.7",
     }
 
     def allowed(**changes: str) -> bool:
@@ -141,8 +141,15 @@ def test_rc6_requires_manual_publication() -> None:
     assert not allowed(BEFORE="a" * 40)
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
-    assert allowed(RC_VERSION="0.13.0-rc.7", PIPELINE="enabled", BEFORE="a" * 40)
-    assert allowed(GITHUB_EVENT_NAME="workflow_dispatch", PIPELINE="enabled", BEFORE="")
+    for version in ("0.13.0-rc.7", "0.13.12-rc.10"):
+        assert not allowed(RC_VERSION=version, PIPELINE="enabled")
+        assert not allowed(RC_VERSION=version, GITHUB_EVENT_NAME="workflow_dispatch")
+        assert not allowed(RC_VERSION=version, BEFORE="b" * 40)
+    for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
+        assert not allowed(RC_VERSION=version)
+    for version in ("0.14.0-rc.1", "0.13.1-hotfix.rc.1", "0.12.4-rc.2"):
+        assert allowed(RC_VERSION=version, PIPELINE="enabled", BEFORE="")
+        assert allowed(RC_VERSION=version, GITHUB_EVENT_NAME="workflow_dispatch", BEFORE="")
 
 
 def test_retired_old_path_workflows_stay_absent() -> None:

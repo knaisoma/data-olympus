@@ -144,7 +144,7 @@ RUNTIME_MINIMUMS = (
     "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
-RC6_ARM_EXACT = (
+PREVIEW_ARM_EXACT = (
     "sqlite-libs=3.54.1-r0", "busybox=1.37.0-r32",
     "busybox-binsh=1.37.0-r32", "ssl_client=1.37.0-r32",
 )
@@ -277,20 +277,26 @@ esac
     return False
 
 
-@pytest.mark.parametrize("arch", ["aarch64", "x86_64"])
+@pytest.mark.parametrize("arch", ["aarch64", "x86_64", "unknown"])
 @pytest.mark.parametrize("version", [
-    "0.13.0rc3", "0.13.0rc4", "0.13.0rc5", "0.13.0rc6", "0.13.0rc7",
-    "0.13.0rc60", "0.13.0", "0.0.0+unreleased",
+    "0.13.0rc1", "0.13.0rc6", "0.13.0rc7", "0.13.0rc60", "0.13.12rc10",
 ])
 def test_runtime_package_scope(tmp_path: Path, arch: str, version: str) -> None:
     assert _runtime_packages(tmp_path, arch, version, RUNTIME_MINIMUMS)
-    legacy = tuple(s.replace("=", ">=") for s in RC6_ARM_EXACT) + RC6_ARM_EXACT
-    assert _runtime_packages(tmp_path, arch, version, legacy) == (
-        arch == "aarch64" and version == "0.13.0rc6"
-    )
+    assert _runtime_packages(tmp_path, arch, version, PREVIEW_ARM_EXACT) == (arch == "aarch64")
 
 
-@pytest.mark.parametrize("inventory", [RUNTIME_MINIMUMS, RC6_ARM_EXACT])
+@pytest.mark.parametrize("version", [
+    "0.13.0", "0.13.1", "0.14.0rc1", "0.12.3rc7", "0.13.0.dev1", "0.0.0+unreleased",
+    "0.13.0rc", "0.13.0rc0", "0.13.00rc1", "0.13.1rc07", "0.13.0rc7+local",
+    "0.13.rc1", "0.13.1rc1rc2", "0.13.0rc7\n0.13.0", "0.13.1rc3.post1",
+])
+def test_runtime_package_scope_exclusions(tmp_path: Path, version: str) -> None:
+    assert _runtime_packages(tmp_path, "aarch64", version, RUNTIME_MINIMUMS)
+    assert not _runtime_packages(tmp_path, "aarch64", version, PREVIEW_ARM_EXACT)
+
+
+@pytest.mark.parametrize("inventory", [RUNTIME_MINIMUMS, PREVIEW_ARM_EXACT])
 @pytest.mark.parametrize("index", range(4))
 def test_runtime_smoke_rejects_missing_package(
     tmp_path: Path, inventory: tuple[str, ...], index: int,
@@ -302,7 +308,7 @@ def test_runtime_smoke_rejects_missing_package(
 
 @pytest.mark.parametrize("index", range(4))
 def test_runtime_packages_reject_mixed_inventory(tmp_path: Path, index: int) -> None:
-    mixed = list(RC6_ARM_EXACT)
+    mixed = list(PREVIEW_ARM_EXACT)
     mixed[index] = RUNTIME_MINIMUMS[index]
     assert not _runtime_packages(tmp_path, "aarch64", "0.13.0rc6", tuple(mixed))
 
@@ -314,9 +320,9 @@ def test_runtime_packages_reject_intermediate_busybox(
 ) -> None:
     # Each intermediate revision satisfies the old lower bound but neither
     # the exact exception nor the patched floor. Vary one package at a time.
-    matches = [s.replace("=", ">=") for s in RC6_ARM_EXACT]
+    matches = [s.replace("=", ">=") for s in PREVIEW_ARM_EXACT]
     matches.extend(s.replace("r32", revision) if i == index else s
-                   for i, s in enumerate(RC6_ARM_EXACT))
+                   for i, s in enumerate(PREVIEW_ARM_EXACT))
     assert not _runtime_packages(tmp_path, "aarch64", "0.13.0rc6", tuple(matches))
 
 
