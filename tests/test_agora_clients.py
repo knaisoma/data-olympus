@@ -1013,7 +1013,8 @@ def test_automatic_resume_timeout_pauses_without_confirmation(peer):
 
 @pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
 @pytest.mark.parametrize("major", ["1", "2"])
-def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major):
+@pytest.mark.parametrize("cache", ["protected", "mixed"])
+def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major, cache):
     dest = tmp_path / "plugin"
     subprocess.run([KB, "enforce", "install", "--agent", "opencode",
                     "--settings", str(dest)], check=True,
@@ -1027,6 +1028,9 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major):
         export function execFile(_, args, options, done) {
           calls++
           if (calls === 1) finish = done
+          else if (process.env.CACHE_CASE === "mixed" &&
+                   options.env.KB_AGORA_HOOK_SESSION !== "other0")
+            done(null, "Agora is on for project:demo. Ready.")
           else done(null, "Agora is on for project:demo. Pause Agora work.")
         }
     """)
@@ -1055,11 +1059,16 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major):
             return out.system.join(" ")
           }
         }
-        const original = invoke("owner")
-        for (let i=0; i<256; i++) {
+        const mixed = process.env.CACHE_CASE === "mixed"
+        async function add(i) {
           const line = await invoke("other" + i)
-          if (!line.includes("Pause")) throw Error("missing rival pause")
+          const expected = mixed && i > 0 ? "Ready." : "Pause"
+          if (!line.includes(expected)) throw Error("unexpected admission " + i)
+          const count = mixed ? i + 2 : Math.min(i + 2, 256)
+          if (calls !== count) throw Error("unexpected startup count " + calls)
         }
+        const original = invoke("owner")
+        for (let i=0; i<256; i++) await add(i)
         let early = false
         const overlapping = invoke("owner").then(line => { early=true; return line })
         await Bun.sleep(5)
@@ -1067,9 +1076,19 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major):
         finish(null, "Agora is on for project:x. Pause work. Stop work on these hand-overs thr_1.")
         if (!(await original).includes("thr_1")) throw Error("original missed stop")
         if (!(await overlapping).includes("Pause work")) throw Error("overlap missed stop")
-        for (let i=256; i<520; i++) await invoke("other" + i)
+        for (let i=256; i<520; i++) await add(i)
+        const before = calls
         const later = await invoke("owner")
-        if (!later.includes("Pause work") || later.includes("thr_1") || calls > 256)
+        if (!later.includes("Pause work") || later.includes("thr_1") || calls !== before)
           throw Error("acknowledged pause was evicted")
+        if (!(await invoke("other0")).includes("Pause Agora work") || calls !== before)
+          throw Error("rival pause was evicted")
+        if (mixed) {
+          if ((await invoke("other519")) !== "" || calls !== before)
+            throw Error("most recent completion was evicted")
+          if (!(await invoke("other1")).includes("Ready.") || calls !== before + 1)
+            throw Error("oldest ordinary completion was not evicted")
+        }
     """)
-    subprocess.run(["bun", "run", str(script)], cwd=tmp_path, check=True, timeout=8)
+    subprocess.run(["bun", "run", str(script)], cwd=tmp_path, check=True, timeout=8,
+                   env={**os.environ, "CACHE_CASE": cache})

@@ -106,6 +106,11 @@ contains no saved thread IDs or permissions. The plugin remembers up to 256 sess
 with no pause. It keeps unfinished checks and safety reminders until the
 launcher exits. If all slots are protected, new conversations must pause
 Agora work. Check ownership and restart OpenCode to free these slots.
+
+If Data Olympus was unavailable when OpenCode first checked for Agora,
+that conversation can stay silent after service returns. Restart the
+launcher to retry discovery. Check pending notices and the current holder
+of each handover before continuing. Silence does not confirm ownership.
 MCP discovery alone cannot start a listener or wake a closed agent. A running
 agent needs an event channel or a new turn to respond. Session-start alerts
 use the desktop watcher.
