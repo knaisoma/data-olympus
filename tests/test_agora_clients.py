@@ -236,8 +236,40 @@ def test_setup_deadline_leaves_stop_notices_pending(peer, tmp_path, marker):
     (tmp_path / "_kb_agora.py").write_text(cli.replace(
         marker, marker + '\n        os.kill(os.getpid(), signal.SIGALRM)'))
     output = run(hook, "session-start", "--agent", "codex")
-    assert "Pause work" in output
+    assert "Pause Agora work" in output and "session notices" in output
     assert any(op == "session_start" for op, _, _ in requests)
+    assert not any(args.get("ack_notices") for _, args, _ in requests)
+
+
+@pytest.mark.parametrize(("marker", "delay"), [
+    ('            note += " Pause work and check session notices and ownership before continuing."',
+     "os.kill(os.getpid(), signal.SIGALRM)"),
+    ("def notice_summary(notices):", "time.sleep(3)"),
+    ('                if not status["attending"]:', "os.kill(os.getpid(), signal.SIGALRM)"),
+])
+def test_deadline_before_first_flush_always_pauses(peer, tmp_path, marker, delay):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    assert cli.count(marker) == 1
+    if marker.startswith("def"):
+        # Exercise the actual CLI timer while formatting the stop identifiers.
+        replacement = marker + "\n    " + delay
+    elif marker.endswith(":"):
+        replies["session_start"] = 503
+        replacement = marker + "\n                    " + delay
+    else:
+        replacement = marker + "\n            " + delay
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(marker, replacement))
+    output = run(hook, "session-start", "--agent", "codex")
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert len(output.splitlines()) == 1 and output.startswith("Agora is on for ")
+    assert "Pause Agora work" in output and "session notices" in output
     assert not any(args.get("ack_notices") for _, args, _ in requests)
 
 
@@ -560,6 +592,25 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     lines = json.loads(result.stdout)
     assert len(lines) == 7 and all("Pause work" in line for line in lines)
     assert sum("thr_123" in line for line in lines) == 3
+
+    # Expiry before the first flush must leave a reminder, even if the
+    # adapter would ordinarily cache a successful empty result.
+    shutil.copy(KB, killed)
+    cli = (BIN / "_kb_agora.py").read_text()
+    marker = "def notice_summary(notices):"
+    assert cli.count(marker) == 1
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, marker + "\n    os.kill(os.getpid(), signal.SIGALRM)"))
+    for current in ("", "1"):
+        prior = len(requests)
+        result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                env={**os.environ, "CURRENT_FIRST": current},
+                                timeout=8, check=True)
+        lines = json.loads(result.stdout)
+        assert len(lines) == 7 and all("Pause Agora work" in line for line in lines)
+        assert "session notices" in lines[4 if current else 0]
+        assert sum(op == "session_start" for op, _, _ in requests[prior:]) == 1
+        assert not any(args.get("ack_notices") for _, args, _ in requests[prior:])
 
 
 

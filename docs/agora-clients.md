@@ -164,6 +164,11 @@ replacement watcher waits up to 15 seconds for the previous one to exit.
 If alerts do not resume, check your inbox directly and start a foreground
 watcher. A startup request alone does not confirm delivery.
 
+If automatic setup times out before the client displays the stop notices,
+it asks you to pause and leaves the notices pending. Check your inbox and
+the current holder before resuming the session. A listener may have started
+even if setup timed out. Stop the original launcher before retrying.
+
 Stop earlier clients before upgrading. Reinstall the OpenCode plugin
 with `kb enforce install --agent opencode`. Managed plugin version 3
 passes the conversation identifier. Earlier versions cannot join automatically

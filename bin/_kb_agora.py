@@ -297,18 +297,30 @@ def attend(client, status, parent, conversation, locks):
     status["watching"] = True
 
 
+class _DeliveryTimeout(Exception):
+    """Escape the ordinary I/O error handlers without confirming a batch."""
+
+
 def show_status(args):
-    # Cover git, DNS, HTTP and optional attendance with one wall-clock deadline.
-    setting_up = False
-    setup_expired = False
+    try:
+        _show_status(args)
+    except _DeliveryTimeout:
+        # Attendance may have started on the server. Keep this line valid
+        # for both the shell and OpenCode, even if formatting was interrupted.
+        print("Agora is on for this workspace. Automatic setup timed out. "
+              "Treat this launcher as not attending. Pause Agora work. "
+              "Check session notices and handover ownership before continuing. "
+              + TRACKER_GUIDANCE, flush=True)
+
+
+def _show_status(args):
+    # Stay quiet during initial discovery and retain the flushed instruction
+    # if confirmation times out. In between, always deliver at least a pause.
+    delivery_pending = False
 
     def expired(*_):
-        nonlocal setup_expired
-        # Stay silent on initial discovery failure. Once starting attendance,
-        # surface a timeout just like any other failed resume.
-        if setting_up:
-            setup_expired = True
-            raise TimeoutError
+        if delivery_pending:
+            raise _DeliveryTimeout
         raise SystemExit(0)
 
     signal.signal(signal.SIGALRM, expired)
@@ -324,15 +336,13 @@ def show_status(args):
             return
         if args.attend:
             # Server status refers to a saved session, possibly someone else's.
+            delivery_pending = True
             status["attending"] = False
             try:
-                setting_up = True
                 attend(client, status, args.parent, conversation, locks)
             except FAILURES:
                 if not status["attending"]:
                     status["attendance_busy"] = True
-            finally:
-                setting_up = False
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
         if status.get("attendance_busy"):
@@ -366,12 +376,9 @@ def show_status(args):
               f"{note}{notice_summary(status.get('notices', []))}"
               + (" Pause all work and check session notices before continuing."
                  if client.pause_required else ""), end="", flush=True)
-        # Confirm only this batch. If the response is lost, the pause
-        # instruction above remains valid whether or not the server committed.
-        # The alarm can interrupt resume after the receipt arrives but
-        # before the notices are available, or consume the watcher deadline.
-        # Leave the batch pending for the next resume in either case.
-        if client.receipt and status["attending"] and not setup_expired:
+        delivery_pending = False
+        # Confirm only after the pause and notice IDs have been flushed.
+        if client.receipt and status["attending"]:
             # A launcher can exit during resume. Leave its notices pending
             # even if the hook can still write to its output pipe.
             os.kill(args.parent, 0)
