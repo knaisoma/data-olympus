@@ -124,7 +124,14 @@ When Agora is writable, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.
 With writable Agora, the server binds these storage paths to the working
 directory at startup and checks them again before opening storage.
-A dangling link in a configured storage path prevents startup.
+Use regular files for storage. A dangling link in a configured path prevents
+startup. Parent directories can be symbolic links, but the private Agora
+database and private audit file must be writable regular files.
+Grant the service permission to list the audit, ledger and index directories
+and read all existing files, including rotated logs. Keep the spelling and
+case of each log name consistent across rotations. Audit readers stop if
+they cannot enumerate history or find an ambiguous segment name, even
+with Agora disabled.
 The server resolves each parent directory before the first read and keeps
 the configured filename. This preserves existing audit history and
 consultations even when a path passes

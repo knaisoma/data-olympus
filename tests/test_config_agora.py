@@ -730,6 +730,26 @@ def test_existing_history_survives_startup(traversal, tmp_path, monkeypatch, pri
     else:
         monkeypatch.setenv("KB_AUDIT_LOG_PATH", str(via / log.name))
 
+    if rotated:
+        cfg = load_config()
+        database = tmp_path / "agora/agora.db"
+        segment = actual / "history-20261201.log"
+        before = segment.read_bytes()
+        original = database.read_bytes() if private else None
+        with monkeypatch.context() as patch:
+            _refuse_listing(patch, actual)
+            _assert_unopened(patch, cfg, actual)
+            for read in (audit.verify, lambda: AuditLog(log_path=str(log), hmac_key="synthetic")):
+                with pytest.raises(OSError) as exc:
+                    read()
+                assert str(actual) not in str(exc.value)
+            assert segment.read_bytes() == before and not log.exists()
+            if private:
+                assert database.read_bytes() == original
+            else:
+                assert not database.exists()
+        assert audit.verify() == (True, -1)
+
     for restart in range(2):
         state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
         if private:
@@ -798,3 +818,188 @@ def test_storage_cannot_traverse_a_regular_file(traversal, monkeypatch):
         build_app_from_config(load_config(), bootstrap_now=False)
     assert (actual / "missing").read_bytes() == b"file"
     assert not (actual / "ledger.json").exists()
+
+
+def _refuse_listing(patch, directory):
+    from pathlib import Path
+
+    scan = os.scandir
+
+    def denied(path="."):
+        if not isinstance(path, int) and Path(path).resolve() == directory.resolve():
+            raise PermissionError(f"cannot list {directory}")
+        return scan(path)
+
+    patch.setattr(os, "scandir", denied)
+
+
+def _assert_unopened(patch, cfg, directory, *, at_load=True):
+    from data_olympus import server
+
+    def opened(*_args, **_kwargs):
+        pytest.fail("storage opened before checking existing files")
+
+    patch.setattr(server, "Index", opened)
+    checks = [lambda: server.build_app_from_config(cfg, bootstrap_now=False)]
+    if at_load:
+        checks.append(load_config)
+    for check in checks:
+        with pytest.raises(ValueError) as exc:
+            check()
+        assert str(directory) not in str(exc.value) and directory.name not in str(exc.value)
+
+
+@pytest.mark.parametrize("setting", ["KB_AUDIT_LOG_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+def test_hidden_segment_collision_stops_startup(tmp_path, monkeypatch, setting):
+    directory = tmp_path / "private-history"
+    directory.mkdir()
+    state = tmp_path / "store.db"
+    state.write_bytes(b"existing state")
+    segment = directory / "history-1.log"
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", str(state))
+    monkeypatch.setenv(setting, str(directory / "history.log"))
+    cfg = load_config()
+    segment.hardlink_to(state)
+    with monkeypatch.context() as patch:
+        _refuse_listing(patch, directory)
+        assert segment.read_bytes() == b"existing state"
+        _assert_unopened(patch, cfg, directory)
+    assert segment.samefile(state) and state.read_bytes() == b"existing state"
+    assert list(directory.iterdir()) == [segment]
+    with pytest.raises(ValueError, match=setting):
+        load_config()
+
+
+@pytest.mark.parametrize("setting", ["KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+def test_private_final_link_stops_startup(tmp_path, monkeypatch, setting):
+    target = tmp_path / "sensitive"
+    target.write_bytes(b"existing data")
+    link = tmp_path / "private-link"
+    monkeypatch.setenv(setting, str(link))
+    cfg = load_config()
+    link.symlink_to(target)
+    _assert_unopened(monkeypatch, cfg, link, at_load=False)
+    assert link.is_symlink() and link.read_bytes() == b"existing data"
+    assert set(tmp_path.iterdir()) == {target, link}
+
+
+def test_audit_history_uses_literal_names_and_requires_live_metadata(tmp_path, monkeypatch):
+    from data_olympus.audit_log import AuditLog, rotated_paths
+
+    directory = tmp_path / "logs[?]"
+    directory.mkdir()
+    log = directory / "audit[*].l?g"
+    writer = AuditLog(log_path=str(log), hmac_key="test-key")
+    writer.append({"event": "old"})
+    segment = directory / "audit[*]-01.l?g"
+    log.rename(segment)
+    writer.append({"event": "new"})
+    (directory / "auditx-01.log").write_text("unrelated")
+    assert rotated_paths(str(log)) == [str(segment)]
+    assert writer.verify() == (True, -1)
+
+    original = os.stat
+
+    def denied(path, *args, **kwargs):
+        if path == str(log):
+            raise PermissionError(f"cannot inspect {path}")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", denied)
+    for check in (writer.verify, lambda: AuditLog(log_path=str(log), hmac_key="test-key")):
+        with pytest.raises(OSError) as exc:
+            check()
+        assert str(log) not in str(exc.value)
+
+
+@pytest.mark.parametrize("role", ["private", "kb", "segment", "database", "ledger", "index"])
+def test_unreadable_existing_storage_fails_before_initialization(tmp_path, monkeypatch, role):
+    from pathlib import Path
+
+    folder = tmp_path / "restricted"
+    folder.mkdir()
+    files = {"private": "KB_AGORA_AUDIT_LOG_PATH", "kb": "KB_AUDIT_LOG_PATH",
+             "database": "KB_AGORA_STATE_PATH", "ledger": "KB_LEDGER_PATH",
+             "index": "KB_INDEX_PATH"}
+    for key, setting in files.items():
+        monkeypatch.setenv(setting, str(folder / key))
+    target = folder / ("private-20261219" if role == "segment" else role)
+    target.write_bytes(b"existing history")
+    cfg = load_config()
+    access = os.access
+
+    def denied(path, mode, **kwargs):
+        return Path(path) != target and access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", denied)
+    _assert_unopened(monkeypatch, cfg, folder)
+    assert list(folder.iterdir()) == [target] and target.read_bytes() == b"existing history"
+
+
+@pytest.mark.parametrize("name", ["Audit-20261219.log", "audit-20261219.LOG"])
+def test_ambiguous_rotated_spelling_requires_operator(tmp_path, monkeypatch, name):
+    from data_olympus.audit_log import AuditLog
+
+    log = tmp_path / "audit.log"
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    cfg = load_config()
+    writer = AuditLog(log_path=str(log), hmac_key="synthetic")
+    writer.append({"event": "prior"})
+    segment = tmp_path / name
+    log.rename(segment)
+    before = segment.read_bytes()
+    _assert_unopened(monkeypatch, cfg, tmp_path)
+    assert segment.read_bytes() == before and list(tmp_path.iterdir()) == [segment]
+
+
+def test_nonregular_files_cannot_become_storage(tmp_path, monkeypatch):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("requires a FIFO")
+    log = tmp_path / "private.log"
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    cfg = load_config()
+    for path in (log, tmp_path / "private-01.log"):
+        os.mkfifo(path)
+        _assert_unopened(monkeypatch, cfg, tmp_path)
+        assert path.is_fifo() and list(tmp_path.iterdir()) == [path]
+        path.unlink()
+
+
+@pytest.mark.parametrize("setting", ["KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+def test_unwritable_private_file_refused_early(tmp_path, monkeypatch, setting):
+    from pathlib import Path
+
+    target = tmp_path / "confidential"
+    target.write_bytes(b"existing history")
+    monkeypatch.setenv(setting, str(target))
+    cfg = load_config()
+    access = os.access
+
+    def read_only(path, mode, **kwargs):
+        if Path(path) == target and mode & os.W_OK:
+            return False
+        return access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", read_only)
+    _assert_unopened(monkeypatch, cfg, target)
+    assert list(tmp_path.iterdir()) == [target] and target.read_bytes() == b"existing history"
+
+
+def test_failed_segment_open_is_private(tmp_path):
+    from unittest.mock import patch
+
+    from data_olympus.audit_log import AuditLog
+
+    log = tmp_path / "private.log"
+    writer = AuditLog(log_path=str(log))
+    writer.append({"event": "prior"})
+    segment = tmp_path / "private-01.log"
+    log.rename(segment)
+    before = segment.read_bytes()
+    with patch("builtins.open", side_effect=PermissionError(str(segment))):
+        for read in (writer.verify, lambda: AuditLog(log_path=str(log)),
+                     lambda: list(writer.iter_filtered(include_rotated=True))):
+            with pytest.raises(OSError) as exc:
+                read()
+            assert str(segment) not in str(exc.value)
+    assert segment.read_bytes() == before and not log.exists()

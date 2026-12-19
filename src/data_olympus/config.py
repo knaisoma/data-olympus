@@ -332,6 +332,13 @@ def _check_agora_storage(config: Config) -> None:
             if stat.S_ISDIR(info.st_mode):
                 raise ValueError(f"{name} or a reserved file is a directory. "
                                  "Check KB_AUDIT_LOG_PATH and KB_AGORA storage paths")
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"{name} and reserved storage must use regular files")
+            if not os.access(path, os.R_OK):
+                raise ValueError(f"{name} and reserved storage must be readable")
+            if (role == "" and name in ("KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH")
+                    and not os.access(path, os.W_OK)):
+                raise ValueError(f"{name} must be writable")
             claim((info.st_dev, info.st_ino))
 
     for name, value in destinations.items():

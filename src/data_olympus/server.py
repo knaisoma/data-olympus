@@ -491,7 +491,7 @@ def _bind_storage(config: Config) -> Config:
     except OSError:
         raise ValueError("Cannot determine the working directory for storage") from None
 
-    def anchor(value: str) -> str:
+    def anchor(value: str, *, private: bool = False) -> str:
         if not value:
             return value
         try:
@@ -509,7 +509,12 @@ def _bind_storage(config: Config) -> Config:
                     continue
                 if part != file and not stat.S_ISDIR(mode):
                     raise NotADirectoryError
-            return str(storage_file(file))
+            bound = storage_file(file)
+            # Both private writers open with O_NOFOLLOW. Reject an existing
+            # final link before the index or database can be initialized.
+            if private and bound.is_symlink():
+                raise ValueError("Private Agora storage requires regular files without final links")
+            return str(bound)
         except (OSError, RuntimeError):
             raise ValueError("Cannot resolve the configured storage directory") from None
 
@@ -523,8 +528,8 @@ def _bind_storage(config: Config) -> Config:
         ledger_path=anchor(config.ledger_path),
         audit_log_path=anchor(config.audit_log_path),
         agora_state_path=(":memory:" if config.agora_state_path == ":memory:"
-                          else anchor(config.agora_state_path)),
-        agora_audit_log_path=anchor(config.agora_audit_log_path),
+                          else anchor(config.agora_state_path, private=True)),
+        agora_audit_log_path=anchor(config.agora_audit_log_path, private=True),
     )
 
 
