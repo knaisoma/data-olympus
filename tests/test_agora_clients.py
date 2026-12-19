@@ -1136,8 +1136,12 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major, cache):
         const mixed = process.env.CACHE_CASE === "mixed"
         async function add(i) {
           const line = await invoke("other" + i)
-          const expected = mixed && i > 0 ? "Ready." : "Pause"
-          if (!line.includes(expected)) throw Error("unexpected admission " + i)
+          if (mixed && i > 0) {
+            if (line !== "Agora is on for project:demo. Ready.")
+              throw Error("ordinary startup changed: " + line)
+          } else if (!line.includes("Pause")) {
+            throw Error("missing pause " + i)
+          }
           const count = mixed ? i + 2 : Math.min(i + 2, 256)
           if (calls !== count) throw Error("unexpected startup count " + calls)
         }
@@ -1160,7 +1164,8 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major, cache):
         if (mixed) {
           if ((await invoke("other519")) !== "" || calls !== before)
             throw Error("most recent completion was evicted")
-          if (!(await invoke("other1")).includes("Ready.") || calls !== before + 1)
+          if ((await invoke("other1")) !== "Agora is on for project:demo. Ready."
+              || calls !== before + 1)
             throw Error("oldest ordinary completion was not evicted")
         }
     """)

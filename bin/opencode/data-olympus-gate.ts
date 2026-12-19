@@ -87,9 +87,14 @@ function createHooks(directory: string, worktree?: string) {
             // The CLI flushes stop instructions before confirming them. It can
             // be interrupted while waiting for the confirmation response.
             const line = stdout.trim()
-            if (!err) return resolve(line)
-            if (!line.startsWith("Agora is on for ") || /[\r\n]/.test(line)) return resolve("")
-            resolve(line + " Pause work and verify the session notices before continuing.")
+            if (err) {
+              if (!line.startsWith("Agora is on for ") || /[\r\n]/.test(line)) return resolve("")
+              resolve(line + " Pause work and verify the session notices before continuing.")
+            } else {
+              // Preserve successful output exactly. Ordinary checks can be
+              // evicted, while a real stop instruction keeps its reminder.
+              resolve(line)
+            }
           })
       })
       reminders.set(session, startup.then(line => {
