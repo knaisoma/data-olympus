@@ -514,6 +514,17 @@ def _bind_storage(config: Config) -> Config:
             # final link before the index or database can be initialized.
             if private and bound.is_symlink():
                 raise ValueError("Private Agora storage requires regular files without final links")
+            if private and (value == config.agora_state_path or not bound.exists()):
+                # Check the directory that would have to create the first
+                # missing component, including SQLite journal files.
+                for parent in bound.parents:
+                    try:
+                        parent.stat()
+                    except FileNotFoundError:
+                        continue
+                    if not os.access(parent, os.W_OK | os.X_OK):
+                        raise ValueError("Private Agora storage needs a writable directory")
+                    break
             return str(bound)
         except (OSError, RuntimeError):
             raise ValueError("Cannot resolve the configured storage directory") from None
@@ -722,6 +733,13 @@ def build_app(
         kb_index_path = config.kb_index_path
         if ledger_path is not None:
             ledger_path = config.ledger_path
+    # retention_sec = the consult TTL: an entry older than that can never be
+    # fresh, so it is safe to evict and keeps the ledger bounded (see
+    # ConsultationLedger). is_fresh is always called with this same ttl.
+    ledger = ConsultationLedger(
+        path=ledger_path, retention_sec=float(config.consult_ttl_sec),
+        strict_io=config.agora_enabled and not config.read_only,
+    )
     idx = Index(
         kb_index_path,
         trigram_fallback=config.trigram_fallback_enabled,
@@ -801,12 +819,6 @@ def build_app(
     git = GitOps(kb_main_path, branch=config.kb_git_branch,
                  claim_guard=_claims_at_risk,
                  serializer=write_serializer)
-    # retention_sec = the consult TTL: an entry older than that can never be
-    # fresh, so it is safe to evict and keeps the ledger bounded (see
-    # ConsultationLedger). is_fresh is always called with this same ttl.
-    ledger = ConsultationLedger(
-        path=ledger_path, retention_sec=float(config.consult_ttl_sec)
-    )
     state = ServerState(idx=idx, git=git, config=config, ledger=ledger,
                         write_serializer=write_serializer,
                         classifier=classifier)

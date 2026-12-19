@@ -1,6 +1,7 @@
 """Build the Agora services for a running server."""
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -49,18 +50,23 @@ def build_agora(config: Config, *, idx: Index, registry: PrincipalRegistry) -> A
                 "64 characters, starting with a letter or digit). Rename it in "
                 "KB_AUTH_PRINCIPALS, or leave Agora off."
             )
-    store = SQLiteAgoraStore(config.agora_state_path)
-    store.initialize()
-    audit = AuditLog(log_path=config.agora_audit_log_path,
-                     hmac_key=config.audit_hmac_key)
-    ctx = AgoraContext(
-        store=store, audit=audit,
-        settings=AgoraSettings.from_config(config, auth_on=registry.auth_configured),
-        kb_categories=idx.list_categories,
-        principal_lookup=registry.get,
-        principal_list=registry.principals,
-    )
-    return wire_agora(ctx)
+    try:
+        store = SQLiteAgoraStore(config.agora_state_path)
+        audit = AuditLog(log_path=config.agora_audit_log_path,
+                         hmac_key=config.audit_hmac_key)
+        ctx = AgoraContext(
+            store=store, audit=audit,
+            settings=AgoraSettings.from_config(config, auth_on=registry.auth_configured),
+            kb_categories=idx.list_categories,
+            principal_lookup=registry.get,
+            principal_list=registry.principals,
+        )
+        # Verify private audit history before applying database migrations.
+        store.initialize()
+        return wire_agora(ctx)
+    except (OSError, sqlite3.Error):
+        # Permissions and availability can change after the startup checks.
+        raise ValueError("Check Agora storage permissions and data integrity") from None
 
 
 def wire_agora(ctx: AgoraContext) -> Agora:

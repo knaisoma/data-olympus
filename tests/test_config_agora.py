@@ -1003,3 +1003,155 @@ def test_failed_segment_open_is_private(tmp_path):
                 read()
             assert str(segment) not in str(exc.value)
     assert segment.read_bytes() == before and not log.exists()
+
+
+@pytest.mark.parametrize("failure", [PermissionError, OSError, FileNotFoundError])
+@pytest.mark.parametrize("during", ["open", "read"])
+def test_writable_agora_requires_actual_ledger_read(
+    traversal, monkeypatch, failure, during, caplog,
+):
+    import builtins
+    import time
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from data_olympus import server
+    from data_olympus.enforce_policy import ConsultationLedger
+
+    actual, _ = traversal
+    target = actual / "confidential-ledger"
+    monkeypatch.setenv("KB_LEDGER_PATH", str(target))
+    now = time.time()
+    seed = ConsultationLedger(path=str(target))
+    seed.record(session_id="prior", workspace="test", rule_ids=[], now=now)
+    before = target.read_bytes()
+    cfg = load_config()
+
+    def start():
+        return server.build_app(kb_main_path=cfg.kb_main_path, kb_index_path=cfg.kb_index_path,
+                                sync_interval_sec=60, staleness_degraded_sec=600,
+                                loaded_config=cfg)._dolympus_state.ledger
+
+    original = builtins.open
+
+    def inaccessible(path, *args, **kwargs):
+        if path != str(target) and path != target:
+            return original(path, *args, **kwargs)
+        error = failure(f"read failed for {target}")
+        if during == "open":
+            raise error
+        handle = MagicMock()
+        handle.__enter__.return_value.read.side_effect = error
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "open", inaccessible)
+        patch.setattr(server, "Index", lambda *_a, **_kw: pytest.fail("index opened"))
+        with pytest.raises(ValueError, match="KB_LEDGER_PATH") as exc:
+            start()
+        assert target.name not in str(exc.value) + caplog.text
+        assert target.read_bytes() == before and not Path(cfg.agora_state_path).exists()
+    assert start().is_fresh(session_id="prior", workspace="test", now=now, ttl_sec=300)
+    assert target.read_bytes() == before
+
+
+def test_writable_agora_preserves_malformed_ledger_fallback(traversal, monkeypatch, caplog):
+    from data_olympus.server import build_app_from_config
+
+    actual, _ = traversal
+    ledger = actual / "private-ledger"
+    ledger.write_text("malformed-private-content")
+    monkeypatch.setenv("KB_LEDGER_PATH", str(ledger))
+    state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
+    assert not state.ledger.is_fresh(session_id="prior", workspace="test", now=1, ttl_sec=300)
+    assert "starting empty" in caplog.text and ledger.name not in caplog.text
+    assert "malformed-private-content" not in caplog.text
+
+
+@pytest.mark.parametrize("setting", ["KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_private_storage_requires_creation_access(traversal, monkeypatch, setting, nested):
+    from pathlib import Path
+
+    actual, _ = traversal
+    target = (actual / "nested" / "new" if nested else actual / "nested") / "private"
+    monkeypatch.setenv(setting, str(target))
+    cfg = load_config()
+    access = os.access
+
+    def denied(path, mode, **kwargs):
+        if Path(path) == actual / "nested" and mode & os.W_OK:
+            return False
+        return access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", denied)
+    _assert_unopened(monkeypatch, cfg, target, at_load=False)
+    assert not list((actual / "nested").iterdir())
+
+
+@pytest.mark.parametrize("setting", ["KB_AGORA_STATE_PATH", "KB_AGORA_AUDIT_LOG_PATH"])
+@pytest.mark.parametrize("operation", ["open", "mkdir"])
+def test_private_io_failures_hide_paths(traversal, monkeypatch, setting, operation):
+    from pathlib import Path
+
+    from data_olympus.server import build_app_from_config
+
+    actual, _ = traversal
+    target = actual / "private-directory" / "private-file"
+    monkeypatch.setenv(setting, str(target))
+    cfg = load_config()
+    original = getattr(os, operation)
+
+    def denied(path, *args, **kwargs):
+        if Path(path) == (target if operation == "open" else target.parent):
+            raise PermissionError(f"denied {target}")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, operation, denied)
+        with pytest.raises(ValueError, match="Agora storage") as exc:
+            build_app_from_config(cfg, bootstrap_now=False)
+        assert target.name not in str(exc.value) and str(actual) not in str(exc.value)
+        assert not target.exists()
+    assert build_app_from_config(cfg, bootstrap_now=False)._dolympus_state.agora
+
+
+def test_existing_private_log_does_not_require_parent_writes(traversal, monkeypatch):
+    from pathlib import Path
+
+    from data_olympus.server import build_app_from_config
+
+    actual, _ = traversal
+    folder = actual / "nested"
+    log = folder / "existing.log"
+    log.touch(mode=0o600)
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    access = os.access
+
+    def denied(path, mode, **kwargs):
+        if Path(path) == folder and mode & os.W_OK:
+            return False
+        return access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", denied)
+    state = build_app_from_config(load_config(), bootstrap_now=False)._dolympus_state
+    state.agora.ctx.audit.append({"event": "test"})
+    assert state.agora.ctx.audit.verify() == (True, -1)
+    assert log.stat().st_size > 0
+
+
+def test_invalid_private_history_stops_before_database_creation(traversal, monkeypatch):
+    from pathlib import Path
+
+    from data_olympus.server import build_app_from_config
+
+    actual, _ = traversal
+    log = actual / "confidential.log"
+    log.write_bytes(b'{"hash":"invalid"}\n')
+    monkeypatch.setenv("KB_AGORA_AUDIT_LOG_PATH", str(log))
+    cfg = load_config()
+    with pytest.raises(ValueError, match="integrity") as exc:
+        build_app_from_config(cfg, bootstrap_now=False)
+    assert str(actual) not in str(exc.value) and log.name not in str(exc.value)
+    assert not Path(cfg.agora_state_path).exists()
+    assert log.read_bytes() == b'{"hash":"invalid"}\n'

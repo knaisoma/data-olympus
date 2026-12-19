@@ -302,7 +302,7 @@ class SQLiteAgoraStore:
                              (SCHEMA_VERSION,))
             elif int(row["version"]) > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"Agora database {self._path} has schema version "
+                    "Agora database has schema version "
                     f"{row['version']}, newer than this server ({SCHEMA_VERSION})"
                 )
             elif row["version"] == 1:

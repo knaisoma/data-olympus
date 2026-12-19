@@ -122,11 +122,17 @@ separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
 When Agora is writable, use the configured index and ledger paths too.
 Omitting the ledger argument uses the configured ledger in this case.
+A missing ledger starts empty. If reading an existing ledger fails, writable
+Agora stops startup to protect previous consultations. Restore access and
+restart. Malformed contents still trigger a warning and an empty ledger.
+Restore a damaged ledger from backup before recording new consultations.
 With writable Agora, the server binds these storage paths to the working
 directory at startup and checks them again before opening storage.
 Use regular files for storage. A dangling link in a configured path prevents
 startup. Parent directories can be symbolic links, but the private Agora
-database and private audit file must be writable regular files.
+database and private audit file must be writable regular files. Give the
+service write and traversal permission on the directories where it creates
+these files, subdirectories and SQLite journals.
 Grant the service permission to list the audit, ledger and index directories
 and read all existing files, including rotated logs. Keep the spelling and
 case of each log name consistent across rotations. Audit readers stop if
