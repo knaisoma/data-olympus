@@ -1223,3 +1223,9 @@ def test_archive_retry(traversal, tmp_path, monkeypatch, caplog, fail_at):
     for _ in range(2):
         build_app_from_config(cfg, bootstrap_now=False)
         verify(2)
+
+
+def test_agora_database_requires_persistent_storage(monkeypatch):
+    monkeypatch.setenv("KB_AGORA_STATE_PATH", ":memory:")
+    with pytest.raises(ValueError, match="KB_AGORA_STATE_PATH"):
+        load_config()

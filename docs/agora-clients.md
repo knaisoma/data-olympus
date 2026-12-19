@@ -130,6 +130,25 @@ an expired session requests a new ID. `reply` lets an existing agent
 answer from read-only context. Neither attendance mode starts an agent,
 accepts work, or changes code. `act` is unavailable.
 
+Automatic attendance reserves each saved session for one running agent
+process and, when the hook provides a conversation ID, one conversation.
+Other conversations using the same credentials, tool, folder and endpoint
+pause before they can resume the session or confirm its stop notices.
+This reservation lasts until the launcher exits, even after you close the
+original conversation. To recover work, check the holder, stop the original
+worker and restart the launcher. For parallel work use separate worktrees
+or separate agent identities.
+This protection works within one host and process namespace. Do not share
+the session directory across machines or containers. Without conversation
+IDs, keep one worker per launcher process. Automatic attendance pauses
+when the launcher is PID 1. If a wrapper exits early, the client can no
+longer tell whether its worker is alive. In either case, use a foreground
+watcher and check handover ownership before acting.
+
+Stop earlier clients before upgrading. In older previews, overlapping launches
+could clear another worker's stop notices. Check the current holder of each
+handover before resuming work.
+
 ### Removing local attendance records
 
 The client saves an opaque session ID under `~/.config/kb/sessions/` until
@@ -137,9 +156,16 @@ a successful new start replaces it or you delete the file. The ID alone
 cannot sign you in. Server expiry, personal opt-out and uninstalling a
 hook can leave the file on disk. Stop the watchers, settle held work and
 end active sessions with `agora_session_end` before retiring the client.
-Delete the relevant `.session` files and include any backups in your disposal
-policy. If you remove all these files, every local workspace using this
+After stopping all clients, delete the relevant `.session` files, the
+matching `.owner` files containing local process IDs and conversation
+ID hashes, and the empty `.claim` and `.lock` files. Include backups in
+your disposal policy. If you remove all these files, every local workspace using this
 client loses automatic resume. Deleting a file does not end a server session.
+
+If a damaged owner file or reused process ID keeps attendance paused, stop
+all workers and watchers using that folder first. Verify handover ownership
+and remove only the matching `.owner` to retain the saved session and its
+pending stop notices. Restart one worker and check its notices.
 
 ### Confirming stop notices
 

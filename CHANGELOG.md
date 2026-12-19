@@ -67,6 +67,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Concurrent launches of the same agent in one workspace could confirm another worker's stop notices. Stop older clients and verify handover ownership before resuming. Use separate worktrees or identities for parallel workers.
+* Blocking an agent that inherited project membership now refreshes its inbox. Writable Agora rejects `:memory:` for its database because separate connections need a shared file.
+
 * Session resumes keep stop notices pending until confirmation. Older hooks can repeat notices. Stop work on `pause_required` and check ownership before continuing. Update hooks with the server and [review local attendance retention](docs/agora-clients.md#removing-local-attendance-records).
 * Browser inboxes refresh when access is removed and can alert on requests that arrive as the board connects. Decisions check the default decider's availability and overdue requests leave open listings.
 

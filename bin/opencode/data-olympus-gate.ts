@@ -62,7 +62,10 @@ function createHooks(directory: string, worktree?: string) {
       // Use the same time-bounded status and consent logic as the other clients.
       const status = await new Promise<string>((resolve) => {
         execFile(AGORA_CLI, ["agora", "status", "--agent", "opencode", "--attend",
-          "--parent", String(process.pid)], { cwd: directory, timeout: 1900, maxBuffer: 16384 },
+          "--parent", String(process.pid)], {
+            cwd: directory, timeout: 1900, maxBuffer: 16384,
+            env: { ...process.env, KB_AGORA_HOOK_SESSION: session },
+          },
           (err, stdout) => {
             // The CLI flushes stop instructions before confirming them. It can
             // be interrupted while waiting for the confirmation response.

@@ -453,9 +453,12 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
           if (!hooks["tool.execute.before"]) throw new Error("Missing legacy gate")
         }
         const output = { system: [] }
-        for (const sessionID of ["one", "one", "two"]) {
-          await hooks["experimental.chat.system.transform"]({sessionID}, output)
+        async function legacyRun() {
+          for (const sessionID of ["one", "one", "two"]) {
+            await hooks["experimental.chat.system.transform"]({sessionID}, output)
+          }
         }
+        if (!process.env.CURRENT_FIRST) await legacyRun()
         let transform, gate
         await plugin.setup({
           location: {directory: process.cwd()},
@@ -473,6 +476,7 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         const context = {sessionID: "current", system: []}
         await transform(context)
         await transform(context)
+        if (process.env.CURRENT_FIRST) await legacyRun()
         console.log(JSON.stringify([...output.system, ...context.system.map(s => s.text)]))
     """)
     result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
@@ -484,8 +488,8 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     assert requests[4][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]
 
-    # Both installed adapters must preserve the stop instruction and changed
-    # batch warning in the same context line.
+    # One launcher hosts three conversations. Only the first may confirm
+    # stop notices. Exercise both adapter generations as the first caller.
     replies["status"].update(automatic="join", onboarding=False)
     replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
                                     notice_receipt="b" * 64)
@@ -493,14 +497,16 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         replies["session_heartbeat"]["acknowledged"] = accepted
         prior = len(requests)
         result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                env={**os.environ, "CURRENT_FIRST": "1" if accepted else ""},
                                 timeout=8, check=True)
         lines = json.loads(result.stdout)
         assert len(lines) == 3
         assert sum(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
-                   for op, args, _ in requests[prior:]) == 3
-        for line in lines:
-            assert "thr_123" in line and "Pause work" in line
-            assert ("Retrieve the changed session notices." in line) == (not accepted)
+                   for op, args, _ in requests[prior:]) == 1
+        first = lines.pop(2 if accepted else 0)
+        assert "thr_123" in first and "Pause work" in first
+        assert ("Retrieve the changed session notices." in first) == (not accepted)
+        assert all("Pause Agora work" in line and "thr_123" not in line for line in lines)
 
     # Simulate termination while waiting for confirmation after the CLI has
     # already flushed a valid notice. Run both installed adapters.
@@ -750,3 +756,102 @@ def test_quiet_poll_does_not_consume_agent_notices(peer, local_listener, discard
     [beat] = [q for route, q, _ in requests if route == "session_heartbeat"]
     assert beat.get("renew_only") is True
     assert (not sent) if discard else ("2 events" in sent[0])
+
+
+def test_concurrent_parents_cannot_confirm_another_workers_stop(peer, tmp_path):
+    from dataclasses import asdict
+
+    from tests.agora_world import World
+
+    requests, replies, _ = peer
+    world = World(tmp_path)
+    actor = world.ben_claude
+    replies["status"].update(automatic="join", scope="project:alpha")
+
+    def start():
+        fields = next(q for op, q, _ in reversed(requests) if op == "session_start")
+        batch = world.sessions.start(actor, scope=fields["scope"], tool="codex", host="local",
+                                     resume=fields.get("resume"), compact=True)
+        return dict(ok=True, session={"id": batch.session.id}, notice_receipt=batch.notice_receipt,
+                    notices=[asdict(n) for n in batch.notices])
+
+    def heartbeat():
+        fields = next(q for op, q, _ in reversed(requests) if op == "session_heartbeat")
+        if "ack_notices" not in fields:
+            return dict(ok=True)
+        result = world.sessions.acknowledge(actor, fields["session"], fields["ack_notices"])
+        return dict(ok=True, acknowledged=result.acknowledged)
+
+    replies.update(session_start=start, session_heartbeat=heartbeat)
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent")
+    with subprocess.Popen(["sleep", "25"]) as first:
+        try:
+            assert ", attending." in run(*args, str(first.pid))
+            [state] = tmp_path.rglob("*.session")
+            sid = state.read_text()
+            t = world.pool_handover()
+            respond = world.lifecycle.respond
+            respond(actor, t.id, "claim", session=sid)
+            respond(world.ben, t.id, "approve_claim")
+            respond(world.ben, t.id, "release", outcome="Stop")
+            assert respond(world.carol, t.id, "claim").holder == world.carol.name
+            other = run(*args, str(os.getpid()))
+            assert not any(op == "session_heartbeat" and q.get("ack_notices")
+                           for op, q, _ in requests)
+            assert "Pause" in other and t.id not in other
+            assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
+            world.sessions.heartbeat(actor, sid)
+            assert [n.thread_id for n in world.store.notice_batch(sid)[0]] == [t.id]
+            assert t.id in run(*args, str(first.pid))
+            assert not world.store.notice_batch(sid)[0]
+        finally:
+            first.terminate()
+    assert ", attending." in run(*args, str(os.getpid()))
+    assert state.read_text() == sid
+
+
+def test_busy_attendance_lock_does_not_start_or_confirm(peer, tmp_path):
+    import fcntl
+
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent", str(os.getpid()))
+    assert ", attending." in run(*args)
+    [state] = tmp_path.rglob("*.session")
+    assert state.with_suffix(".owner").stat().st_mode & 0o777 == 0o600
+    with state.with_suffix(".claim").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "Pause Agora work" in run(*args)
+    assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
+    assert ", attending." in run(*args)
+    assert len([1 for op, _, _ in requests if op == "session_start"]) == 2
+
+
+def test_concurrent_hook_conversations_in_one_launcher(peer, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+
+    def launch(session):
+        return subprocess.run([HOOK, "session-start", "--agent", "codex"],
+                              input=json.dumps({"cwd": os.getcwd(), "session_id": session}),
+                              text=True, capture_output=True, timeout=4, check=True).stdout
+
+    sessions = ["first-private-id", "second-private-id"]
+    with ThreadPoolExecutor(2) as pool:
+        lines = list(pool.map(launch, sessions))
+    [winner] = [i for i, line in enumerate(lines) if "thr_123" in line]
+    assert "Pause Agora work" in lines[1 - winner]
+    assert "Pause Agora work" in launch(sessions[1 - winner])
+    assert "thr_123" in launch(sessions[winner])
+    [owner] = tmp_path.rglob("*.owner")
+    for session in sessions:
+        assert session not in owner.read_text()
+        assert session not in repr(requests)
+    owner.write_text("invalid")
+    assert "Pause Agora work" in launch(sessions[winner])
+    assert sum(op == "session_start" for op, _, _ in requests) == 2
+    assert sum(bool(q.get("ack_notices")) for _, q, _ in requests) == 2

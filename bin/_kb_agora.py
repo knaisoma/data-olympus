@@ -205,7 +205,44 @@ def notice_summary(notices):
     return " Stop work on these hand-overs " + ", ".join(ids) + "." if ids else ""
 
 
-def attend(client, status, parent):
+def claim_attendance(state, parent, conversation, locks):
+    """Serialize automatic resume through confirmation. A watcher can exit
+    during an outage, so ownership follows the agent process, not the watcher.
+    """
+    if parent <= 1:
+        return False
+    os.kill(parent, 0)
+    # Use a separate lock from the long-running desktop listener. The lock
+    # inode stays put while the owner record is replaced atomically.
+    lock = locks.enter_context(state.with_suffix(".claim").open("a"))
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    owner = state.with_suffix(".owner")
+    try:
+        pid, identity = owner.read_text().split()
+        previous = int(pid)
+        if not 1 < previous < 2**31 or not re.fullmatch("[0-9a-f]{64}", identity):
+            return False
+    except FileNotFoundError:
+        previous = None
+    if previous == parent:
+        return identity == conversation
+    if previous is not None:
+        try:
+            os.kill(previous, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            return False
+    with tempfile.NamedTemporaryFile(dir=state.parent, delete=False, mode="w") as f:
+        f.write(f"{parent} {conversation}")
+    os.replace(f.name, owner)
+    return True
+
+
+def attend(client, status, parent, conversation, locks):
     config = CONFIG / "agora.toml"
     scope = status["scope"]
     if not client.remote or not scope or not parent:
@@ -225,6 +262,11 @@ def attend(client, status, parent):
         return
     client.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if policy != "notify":
+        status["attending"] = False
+        status["attendance_busy"] = True
+        if not claim_attendance(client.state, parent, conversation, locks):
+            return
+        status["attendance_busy"] = False
         status["notices"] = client.start(scope, mode)
         status["attending"] = True
         status["reply"] = mode == "reply"
@@ -248,7 +290,10 @@ def show_status(args):
 
     signal.signal(signal.SIGALRM, expired)
     signal.setitimer(signal.ITIMER_REAL, 1.55)
-    with contextlib.suppress(*FAILURES, subprocess.TimeoutExpired):
+    # A launcher can host several conversations. Keep the local identifier
+    # out of subprocess environments, server requests and saved state.
+    conversation = hashlib.sha256(os.environ.pop("KB_AGORA_HOOK_SESSION", "").encode()).hexdigest()
+    with contextlib.ExitStack() as locks, contextlib.suppress(*FAILURES, subprocess.TimeoutExpired):
         client = Client(args.agent)
         status = client.status(args.session or client.saved())
         scope = status.get("scope")
@@ -256,10 +301,14 @@ def show_status(args):
             return
         if args.attend:
             with contextlib.suppress(*FAILURES):
-                attend(client, status, args.parent)
+                attend(client, status, args.parent, conversation, locks)
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
-        if status.get("onboarding") and not status.get("watching"):
+        if status.get("attendance_busy"):
+            note += (" Pause Agora work. Another worker may be using this workspace session."
+                     " Do not continue its assignments here. Use a separate worktree or"
+                     " check ownership, stop the original worker and restart the launcher.")
+        elif status.get("onboarding") and not status.get("watching"):
             note += (" Briefly offer Agora setup once in Data Olympus > Agora > Preferences "
                      "(/agora/?view=preferences). Alerts, automatic attendance and discussion "
                      "replies are optional. Keep setup out of drafts and team messages. "

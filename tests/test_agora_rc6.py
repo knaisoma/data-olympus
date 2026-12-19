@@ -588,3 +588,20 @@ def test_background_renewal_restores_lease_without_consuming_notice(world):
     assert event.type == "takeover_cancelled" and event.reason == "holder_back"
     assert after.holder == actor.name and not after.stalled
     assert not after.payload["pending_takeover"]
+
+
+def test_block_inherited_member_refreshes_agent_inbox(world):
+    from data_olympus.agora.views import notifications
+
+    t = world.handover("ben-claude")
+    agent = world.ben_claude
+    assert t.id in notifications(world.agora, agent, "csrf", activity_id="browser")
+    for _ in range(2):
+        cursor = world.store.max_event_seq()
+        world.core.membership(world.ana, action="block", project=SCOPE, participant=agent.name)
+        [signal] = world.events.list_for(agent, after_seq=cursor)
+        assert signal.private and not signal.scope and not signal.thread_id
+        assert signal.reason == "refresh"
+        assert not any(e.private for e in world.events.list_for(world.carol, after_seq=cursor))
+        assert t.id not in notifications(world.agora, agent, "csrf", activity_id="browser")
+        world.core.membership(world.ana, action="unblock", project=SCOPE, participant=agent.name)

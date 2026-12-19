@@ -74,7 +74,7 @@ On first start Agora creates its own folder and SQLite database and leaves every
 | Setting | Default | Meaning |
 |---|---|---|
 | `KB_AGORA_ENABLED` | on | Makes Agora available on writable servers. |
-| `KB_AGORA_STATE_PATH` | `agora/agora.db` beside the ledger | The Agora database. |
+| `KB_AGORA_STATE_PATH` | `agora/agora.db` beside the ledger | Use a persistent SQLite file. Separate connections cannot share `:memory:`. |
 | `KB_AGORA_AUDIT_LOG_PATH` | `agora/audit.log` beside the ledger | Agora's own audit log. |
 | `KB_AGORA_IMPLICIT_CAPS` | on | Adds `agora_read` and `agora_post` only to principals with no `capabilities` field. |
 | `KB_AGORA_LOCAL_PERSON` | the OS user name, else `local` | Without auth, the person Agora acts as and the owner of self-declared agents. |
