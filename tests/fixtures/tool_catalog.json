@@ -1165,6 +1165,17 @@
     "agora_session_heartbeat": {
       "additionalProperties": false,
       "properties": {
+        "ack_notices": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "agent_identity": {
           "default": "",
           "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
@@ -1201,6 +1212,10 @@
             }
           ],
           "default": null
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
         },
         "host": {
           "type": "string"

@@ -9,21 +9,30 @@ Rules (design 6.3):
   when its owner is, and it loses access the moment its owner is removed or
   blocked, in the project or instance-wide. Its own membership grants nothing,
   though blocking the agent itself still cuts it;
-- a direct conversation is visible to its two ends, their owners and admins;
+- a direct conversation is visible to its two original ends and their original owners;
 - with auth off (one trusted local user) membership is not checked.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
-from data_olympus.agora.models import INSTANCE, EventSpec, Membership, Scope
+from data_olympus.agora.models import (
+    INSTANCE,
+    EventSpec,
+    Membership,
+    Participant,
+    Scope,
+    SessionNotice,
+    ThreadWrite,
+)
 from data_olympus.agora.scopes import ScopeRef, parse_scope
 
 if TYPE_CHECKING:
     from data_olympus.agora.context import AgoraContext
-    from data_olympus.agora.models import Participant, Thread
+    from data_olympus.agora.models import Thread
     from data_olympus.rate_limit import SlidingWindowLimiter
 
 
@@ -162,15 +171,64 @@ class Access:
             return False
         if not self.can_read_scope(actor, scope):
             return False
-        if thread.audience_type != "participant" or actor.admin:
+        if thread.audience_type != "participant":
             return True
-        ends = {thread.originator, thread.audience_value}
-        allowed = set(ends)
-        for end in ends:
-            rec = self.ctx.known(end)
-            if rec is not None and rec.owner:
-                allowed.add(rec.owner)
-        return actor.name in allowed
+        reader = self.direct_for(actor)
+        if not reader:
+            return False
+        for snapshot in (thread.source, thread.payload.get("_recipient")):
+            if not isinstance(snapshot, dict):
+                continue
+            if (snapshot == reader.source
+                    or (reader.kind == "person" and reader.name == snapshot.get("person"))):
+                return True
+        return False
+
+    def current_parties(self, thread: Thread) -> bool:
+        if thread.audience_type != "participant":
+            return True
+        # Older previews did not capture the recipient. Never infer historical
+        # ownership from the live directory, even when a name still exists.
+        recipient = thread.payload.get("_recipient")
+        return bool(thread.state != "archived" and thread.source and recipient
+                    and thread.source == self.ctx.source(thread.originator)
+                    and recipient == self.ctx.source(thread.audience_value))
+
+    def archive_reassigned(self) -> None:
+        """The authenticated registry changes at restart. Never reopen on transfer back."""
+        if not self.ctx.settings.auth_on:
+            return
+
+        def identity(name: str) -> dict[str, str | None] | None:
+            # Temporarily removing a capability does not transfer ownership.
+            p = self.ctx.principal_lookup(name)
+            return Participant(p.name, p.kind, p.owner, True).source if p else None
+
+        def archive(t: Thread) -> ThreadWrite | None:
+            if t.state == "archived":
+                return None
+            now = self.ctx.clock()
+            notices: tuple[SessionNotice, ...] = ()
+            if t.state == "in_progress" and t.holding_session:
+                notices = (SessionNotice(t.holding_session, t.id, "ended", now),)
+            after = replace(t, state="archived", updated_at=now, holding_session=None,
+                            payload={**t.payload, "_prior_state": t.state})
+            return ThreadWrite(after, None, None, EventSpec("thread_state", "system"), notices)
+
+        for tid, sender, target, source, recipient in self.ctx.store.direct_parties():
+            # Missing records alone cannot prove a transfer. They block
+            # further writes at access time without altering stored history.
+            previous = ((source, identity(sender)), (recipient, identity(target)))
+            if not any(old and new and old != new for old, new in previous):
+                continue
+            # A later failure must not undo an archive already in the durable log.
+            with self.ctx.store.audited():
+                if self.ctx.store.update_thread_if(tid, archive):
+                    self.ctx.record("thread.archive", None, thread=tid)
+
+    def require_current_parties(self, thread: Thread) -> None:
+        self.require(self.current_parties(thread),
+                     "Ownership changed or is unknown. Start a new thread.")
 
     def contact_ok(self, sender: Participant, recipient: str) -> bool:
         """True when auth is off, when both answer to the same person, or when
@@ -191,7 +249,8 @@ class Access:
         replies, options, recommendations and votes from that side. The
         recipient's side (the addressee or its owner) can always answer.
         Withdrawal and takeover recovery without new text stay available."""
-        if thread.audience_type != "participant" or actor.admin:
+        self.require_current_parties(thread)
+        if thread.audience_type != "participant":
             return
         recipient = thread.audience_value
         rec = self.ctx.known(recipient)
@@ -201,17 +260,13 @@ class Access:
             raise AgoraError("contact_required",
                              f"{recipient} no longer accepts you as a contact")
 
-    def direct_for(self, actor: Participant) -> set[str] | None:
-        """The names whose direct conversations ``actor`` may read: itself and,
-        for a person, its agents (the person owns one end). None for an admin,
-        who reads them all. Stores apply it in SQL so visibility comes before
-        any limit; ``can_read_thread`` stays the final check."""
-        if actor.admin:
-            return None
-        names = {actor.name}
-        if actor.kind == "person":
-            names |= set(self.ctx.agents_of(actor.name))
-        return names
+    def direct_for(self, actor: Participant) -> Participant | tuple[()]:
+        """Recheck the reader before applying snapshot visibility in SQL."""
+        if self.ctx.settings.auth_on:
+            current = self.ctx.participant_for(actor.name)
+            if current is None or current.source != actor.source:
+                return ()
+        return actor
 
     @staticmethod
     def require(cond: bool, message: str) -> None:

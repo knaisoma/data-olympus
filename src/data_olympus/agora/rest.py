@@ -93,9 +93,18 @@ def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> b
     # Only identify the parties in addressed or private notices and readable threads.
     sender = (agora.ctx.source(event.actor) if thread or event.private
               or actor.name in event.addressed or actor.name == event.actor else None)
+    recorded = (thread.party_source(event.actor, opening=event.type == "thread_opened")
+                if thread else None)
+    sender = recorded or sender
+    if event.type == "membership" and event.reason == "refresh":
+        sender = None
+    basis = "recorded" if recorded else "current_directory"
     payload = envelope(seq=event.seq, type=event.type, scope=event.scope,
                        thread_id=event.thread_id, kind=thread.kind if thread else None,
-                       title=title, source=thread.source if thread else sender, sender=sender)
+                       title=title, source=thread.source if thread else sender, sender=sender,
+                       sender_basis=basis if sender else None,
+                       source_basis=("recorded" if thread.source else None) if thread
+                       else ("current_directory" if sender else None))
     return f"id: {event.seq}\ndata: {json.dumps(payload)}\n\n".encode()
 
 

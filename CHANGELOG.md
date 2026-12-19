@@ -28,6 +28,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+* Python callers that pass a loaded configuration with writable Agora enabled and omit the ledger argument now persist consultation records at the configured ledger path. Review its access and retention settings before upgrading. Failed loads omit file paths and field values from warnings.
+
 * Private audit records identify participants, actions and affected work for accountability. Keep these records separate from operational logs. If you enable OpenID Connect, the browser redirects to your identity provider. Data Olympus exchanges an authorization code with that provider and uses signed identity claims to match the person and display their name. The universal directory shows participant names and agent ownership to other Agora participants. Opting out retains history and identifiable audit records. Review [audit access and retention](docs/agora.md#audit-access-and-retention) before inviting testers. Automatic attendance uses the generic host label `local`. Scope members and authorized handover readers can see the label and tool. Session records remain after exit, including any workstation names supplied by older clients. Resuming keeps the original label. Include these records in the trial disposal policy. Installed session hooks send the workspace Git origin without credentials, query or fragment to Data Olympus for project matching. Optional desktop watchers and client channels can display event details outside the web interface. Review notification destinations before enabling them (#492).
 
 * Preview databases migrate accepted handovers to `in_progress`. The migration moves `accepted_by` from the payload into `holder`, records `started_at`, adds `offered_at` and changes historical `handover_accepted` highlights to `handover_started`. Startup detaches missing, wrong-holder or cross-project session links from work in progress. These handovers remain stalled with their checkpoints and pending takeovers intact. To roll back, stop writers and restore the database and audit log together from the same pre-upgrade snapshot. See the [upgrade guide](docs/agora.md#upgrading) (#492).
@@ -45,11 +47,15 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* Direct Agora conversations stay with their original participants and owners. A confirmed transfer archives the conversation, ends its active lease and requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
+* Opening requests and direct conversations with both owner snapshots preserve recorded identities. Later public activity and replies in earlier previews label current ownership explicitly. For direct decisions, the recipient must accept contact with the default human decider as well as the originating agent, subject to the same-owner rule.
+* Writable Agora servers reject storage conflicts with the KB index, its rebuild files and SQLite sidecars, and the consultation ledger before opening the database.
+
 * Write audit events now accept only registered scanner rule names and literal boolean override flags. For custom rules the audit log records only the generated rule ID, such as `custom_1`. Captures rejected by the credential scanner use a fixed audit reason. The response still identifies the matching rule. When resolving a proposal, omit `override_secret_scan` or pass a boolean. REST, MCP and Python reject strings, numbers and null for this option.
 * In 0.12.3 and earlier Agora previews, REST could treat nonempty strings as approval to override the scanner. Operators should review REST resolutions with `secret_scan_override` set to `true` in the audit log and confirm each override was intentional.
-* Except for the ARM64 preview of 0.13.0-rc.5, container builds require Alpine busybox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.54.1-r1 or later. This retires the SQLite scanner exception from #584. The Python 3.15.3 runtime keeps SQLite full-text search and excludes the SQLite shell.
-* **ARM64 preview warning for 0.13.0-rc.5 only.** Alpine's ARM64 repository may still supply BusyBox 1.37.0-r32 and sqlite-libs 3.54.1-r0. Scans of the RC5 preview build with these package versions report 13 High and 3 Medium matches across CVE-2026-119586 in sqlite-libs and CVE-2025-60876, CVE-2026-124747, CVE-2026-38753, CVE-2026-38754 and CVE-2026-38755 in the three BusyBox packages. Use AMD64 for testing. Keep the ARM64 preview isolated from sensitive data and untrusted input. Do not promote this candidate to stable. Later builds require the updated packages on both architectures.
-
+* **Do not use the published ARM64 image of 0.13.0-rc.5.** It contains BusyBox 1.37.0-r32 and sqlite-libs 3.54.1-r0. Its scan reported 13 High and 3 Medium matches across CVE-2026-119586, CVE-2025-60876, CVE-2026-124747, CVE-2026-38753, CVE-2026-38754 and CVE-2026-38755. Keep the affected image isolated from sensitive data and untrusted input. Do not promote it.
+* **ARM64 preview warning for 0.13.0-rc.6.** The current Alpine ARM64 repository still supplies the four affected packages. Only this ARM64 preview allows BusyBox, busybox-binsh and ssl_client at 1.37.0-r32 and sqlite-libs at 3.54.1-r0. These versions have 13 High and 3 Medium scanner matches across the six CVEs listed above. Use isolated environments with synthetic data only. Keep the image away from sensitive data, untrusted input and public networks. Do not promote this candidate to stable. The runtime excludes the SQLite shell.
+* The AMD64 image and builds outside this ARM64 preview require BusyBox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.54.1-r1 or later. Both platforms install available Alpine upgrades.
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
@@ -60,6 +66,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
+
+* Session resumes keep stop notices pending until confirmation. Older hooks can repeat notices. Stop work on `pause_required` and check ownership before continuing. Update hooks with the server and [review local attendance retention](docs/agora-clients.md#removing-local-attendance-records).
+* Browser inboxes refresh when access is removed and can alert on requests that arrive as the board connects. Decisions check the default decider's availability and overdue requests leave open listings.
 
 * `kb enforce install --all` now reports failure when the OpenCode plugin cannot be installed because its version is unknown. Set `KB_OPENCODE_MAJOR=1` or `2` when installing for a system without the executable (#492).
 

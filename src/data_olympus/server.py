@@ -6,7 +6,10 @@ import contextlib
 import contextvars
 import dataclasses
 import logging
+import os
+import stat
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp import FastMCP
@@ -15,7 +18,6 @@ from pydantic import Field
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     import mcp.types as mt
     from fastmcp.server.middleware import MiddlewareContext
@@ -34,6 +36,7 @@ from data_olympus.config import (
     corpus_path_problem,
     load_agora_settings,
     load_config,
+    storage_file,
 )
 from data_olympus.cooccurrence import (
     DEFAULT_MAX_TERMS,
@@ -481,6 +484,66 @@ class ServerState:
             return None
 
 
+def _bind_storage(config: Config) -> Config:
+    """Anchor writable paths together and revalidate them at server startup."""
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        raise ValueError("Cannot determine the working directory for storage") from None
+
+    def anchor(value: str, *, private: bool = False) -> str:
+        if not value:
+            return value
+        try:
+            file = Path(cwd) / value
+            # Non-strict resolution must not turn a dangling link (for
+            # example, an unmounted volume) into a new writable directory.
+            # Check even components hidden behind a missing directory and ..
+            for part in (*reversed(file.parents), file):
+                path = storage_file(part)
+                try:
+                    mode = path.stat().st_mode
+                except FileNotFoundError:
+                    if path.is_symlink():
+                        raise
+                    continue
+                if part != file and not stat.S_ISDIR(mode):
+                    raise NotADirectoryError
+            bound = storage_file(file)
+            # Both private writers open with O_NOFOLLOW. Reject an existing
+            # final link before the index or database can be initialized.
+            if private and bound.is_symlink():
+                raise ValueError("Private Agora storage requires regular files without final links")
+            if private and (value == config.agora_state_path or not bound.exists()):
+                # Check the directory that would have to create the first
+                # missing component, including SQLite journal files.
+                for parent in bound.parents:
+                    try:
+                        parent.stat()
+                    except FileNotFoundError:
+                        continue
+                    if not os.access(parent, os.W_OK | os.X_OK):
+                        raise ValueError("Private Agora storage needs a writable directory")
+                    break
+            return str(bound)
+        except (OSError, RuntimeError):
+            raise ValueError("Cannot resolve the configured storage directory") from None
+
+    # Check the original ancestors before collapsing any missing/.. components.
+    # Initial reads must see the same existing files as later writes, even
+    # before any parent directories are created. Recheck the bound paths too.
+    config.validate_storage()
+    return dataclasses.replace(
+        config,
+        kb_index_path=Path(anchor(str(config.kb_index_path))),
+        ledger_path=anchor(config.ledger_path),
+        audit_log_path=anchor(config.audit_log_path),
+        agora_state_path=(":memory:" if config.agora_state_path == ":memory:"
+                          else anchor(config.agora_state_path, private=True)),
+        agora_audit_log_path=anchor(config.agora_audit_log_path, private=True),
+    )
+
+
 def build_app(
     *,
     classifier: IntentClassifier | None = None,
@@ -614,6 +677,13 @@ def build_app(
         config = loaded_config
         if audit_log_path is not None and audit_log_path != config.audit_log_path:
             raise ValueError("KB_AUDIT_LOG_PATH conflicts with the supplied configuration")
+        if config.agora_enabled and not config.read_only:
+            if kb_index_path != config.kb_index_path:
+                raise ValueError("KB_INDEX_PATH conflicts with the supplied configuration")
+            if ledger_path is None:
+                ledger_path = config.ledger_path
+            elif ledger_path != config.ledger_path:
+                raise ValueError("KB_LEDGER_PATH conflicts with the supplied configuration")
         if auth_required and not config.auth_required:
             config = dataclasses.replace(config, auth_required=True)
     # Validate the same snapshot used for both transports, before starting
@@ -658,6 +728,18 @@ def build_app(
             model_name=config.embeddings_model, weight=config.embeddings_weight
         )
         embedder = build_embedder(emb_config)
+    if config.agora_enabled and not config.read_only:
+        config = _bind_storage(config)
+        kb_index_path = config.kb_index_path
+        if ledger_path is not None:
+            ledger_path = config.ledger_path
+    # retention_sec = the consult TTL: an entry older than that can never be
+    # fresh, so it is safe to evict and keeps the ledger bounded (see
+    # ConsultationLedger). is_fresh is always called with this same ttl.
+    ledger = ConsultationLedger(
+        path=ledger_path, retention_sec=float(config.consult_ttl_sec),
+        strict_io=config.agora_enabled and not config.read_only,
+    )
     idx = Index(
         kb_index_path,
         trigram_fallback=config.trigram_fallback_enabled,
@@ -737,12 +819,6 @@ def build_app(
     git = GitOps(kb_main_path, branch=config.kb_git_branch,
                  claim_guard=_claims_at_risk,
                  serializer=write_serializer)
-    # retention_sec = the consult TTL: an entry older than that can never be
-    # fresh, so it is safe to evict and keeps the ledger bounded (see
-    # ConsultationLedger). is_fresh is always called with this same ttl.
-    ledger = ConsultationLedger(
-        path=ledger_path, retention_sec=float(config.consult_ttl_sec)
-    )
     state = ServerState(idx=idx, git=git, config=config, ledger=ledger,
                         write_serializer=write_serializer,
                         classifier=classifier)

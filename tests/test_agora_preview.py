@@ -827,7 +827,7 @@ def test_historic_owner(world):  # noqa: F811
                            kind="question", title="Hello", body="First")
     world.reassign_owner("ana-claude", "carol")
     page = thread(world.agora, world.ben, "test", {"thread_id": t.id}, None)
-    assert "owned by ana" in page and "currently owned by carol" in page
+    assert "owned by ana" in page and "currently owned by carol" not in page
 
 
 @pytest.mark.asyncio

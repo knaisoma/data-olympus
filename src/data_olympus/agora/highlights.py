@@ -205,6 +205,9 @@ class HighlightService:
     def expire(self, thread_id: str) -> Thread | None:
         """Expire an overdue decision through the store's transactional
         read-check-write; racing callers produce one headline."""
+        thread = self.ctx.store.get_thread(thread_id)
+        if thread is None or not self.access.current_parties(thread):
+            return None
         now = self.ctx.clock()
 
         def build(fresh: Thread) -> tuple[Message, Highlight | None, EventSpec]:
@@ -260,6 +263,11 @@ class HighlightService:
             else None
         if h is None or not self.visible(actor, h):
             raise AgoraError("not_found", "no such headline")
+        if h.thread_id:
+            thread = self.ctx.store.get_thread(h.thread_id)
+            if thread is None:
+                raise AgoraError("not_found", "no such thread")
+            self.access.require_current_parties(thread)
         if h.pinned_by is None:
             raise AgoraError("conflict", "the headline is not pinned")
         from data_olympus.agora.access import project_of

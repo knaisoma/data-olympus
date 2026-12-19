@@ -130,6 +130,10 @@ class DecisionService:
         if actor.is_autonomous:
             raise AgoraError("forbidden", "an agent without an owner cannot open a "
                              "decision request; a person must close it")
+        if d.approver is None and (
+                not self.ctx.can_post(actor.accountable)
+                or self.ctx.store.preferences(actor.accountable).get("") == "off"):
+            raise AgoraError("forbidden", "The default decider is unavailable.")
         timeout = d.timeout_sec if d.timeout_sec is not None else \
             self.ctx.settings.decision_timeout_sec
         if (not isinstance(timeout, int) or isinstance(timeout, bool)
@@ -186,6 +190,9 @@ class DecisionService:
         if self.highlights is not None:
             result: Thread | None = self.highlights.expire(thread_id)
             return result
+        thread = self.ctx.store.get_thread(thread_id)
+        if thread is None or not self.access.current_parties(thread):
+            return None
 
         def build(fresh: Thread) -> tuple[Message, None, EventSpec]:
             line = fit_headline(fresh.title, TIMEOUT_SUFFIX)
@@ -377,6 +384,7 @@ class DecisionService:
                  *, session: str | None = None) -> Thread:
         line = short_text(outcome, field="outcome", max_chars=200)
         thread = self._load(actor, thread_id, kinds=("decision", "handover"))
+        self.access.require_current_parties(thread)
         if line:
             self.access.require_direct_write(actor, thread)
         if thread.kind == "handover":

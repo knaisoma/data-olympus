@@ -267,8 +267,9 @@ class ConsultationLedger:
 
     With no ``path`` it is purely in-memory (the slice-1 behavior). With a
     ``path`` it loads an existing JSON file on construction and rewrites it on
-    every ``record`` so consultations survive a server restart. A corrupt or
-    unreadable file degrades to empty with a logged warning and never crashes."""
+    every ``record`` so consultations survive a server restart. Malformed
+    contents degrade to empty with a logged warning. Writable Agora requires
+    successful reads of existing files before allowing replacement."""
 
     def __init__(
         self,
@@ -276,6 +277,7 @@ class ConsultationLedger:
         *,
         retention_sec: float = 3600.0,
         max_entries: int = 50_000,
+        strict_io: bool = False,
     ) -> None:
         self._path = path
         self._entries: dict[tuple[str, str], LedgerEntry] = {}
@@ -297,17 +299,23 @@ class ConsultationLedger:
         # methods take the lock; _save()/_evict() do not (called only while held).
         self._lock = threading.Lock()
         if path:
-            self._load()
+            self._load(strict_io=strict_io)
             # A ledger persisted by the previous unbounded implementation can be
             # arbitrarily large; cap it on load so an oversized /state/ledger.json
             # is not held in memory until the first record() prunes it. TTL
             # eviction still runs on the first record() (it needs a caller "now").
             self._enforce_cap()
 
-    def _load(self) -> None:
-        if not self._path or not os.path.exists(self._path):
+    def _load(self, *, strict_io: bool) -> None:
+        if not self._path:
             return
         try:
+            # Only a missing directory entry is a new ledger. Once observed,
+            # even a disappearance during open/read is a storage failure.
+            try:
+                os.lstat(self._path)
+            except FileNotFoundError:
+                return
             with open(self._path, encoding="utf-8") as f:
                 rows = json.load(f)
             for row in rows:
@@ -331,9 +339,11 @@ class ConsultationLedger:
                     explicit_at=None if explicit_at is None else float(explicit_at),
                     explicit_signals=explicit_signals,
                 )
-        except Exception as exc:  # noqa: BLE001 - corrupt file -> empty, never crash
-            log.warning("consultation ledger at %s unreadable, starting empty: %s",
-                        self._path, exc)
+        except Exception as exc:  # noqa: BLE001 - preserve malformed ledger fallback
+            if strict_io and isinstance(exc, OSError):
+                raise ValueError("Cannot read KB_LEDGER_PATH during startup") from None
+            # Paths and conversion errors can contain private identifiers or values.
+            log.warning("consultation ledger unreadable, starting empty")
             self._entries = {}
 
     def _save(self) -> None:
@@ -350,7 +360,10 @@ class ConsultationLedger:
         # Atomic write: serialize to a temp file in the same directory, then
         # os.replace() over the target so a crash/full-disk mid-write cannot
         # truncate or corrupt the existing ledger.
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".ledger-", suffix=".tmp")
+        # mkstemp collapses ".." lexically. Follow symlinks first so its
+        # directory matches both the storage reservation and os.replace.
+        parent = os.path.realpath(d, strict=True)
+        fd, tmp = tempfile.mkstemp(dir=parent, prefix=".ledger-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(rows, f)

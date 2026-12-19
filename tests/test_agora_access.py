@@ -150,17 +150,18 @@ def test_can_read_thread_direct_audience(svc: AgoraService, ana: Participant,
                                          admin: Participant) -> None:
     svc.access.resolve_scope(ana, "universal", claim=False)
     th = Thread("th_1", "universal", "participant", "ben", "question", "Q", "ana",
-                "open", (), {}, 1.0, 1.0, None)
+                "open", (), {"_source": ana.source, "_recipient": ben.source},
+                1.0, 1.0, None)
     assert svc.access.can_read_thread(ana, th)
     assert svc.access.can_read_thread(ben, th)
-    # Only the two ends, their owners and admins: the originator's own agent
+    # Only the two ends and their original owners: the originator's own agent
     # is neither an end nor an owner.
     assert not svc.access.can_read_thread(ana_claude, th)
-    assert svc.access.can_read_thread(admin, th)
+    assert not svc.access.can_read_thread(admin, th)
     assert not svc.access.can_read_thread(carol, th)
     to_agent = Thread("th_2", "universal", "participant", "ben-claude", "question", "Q",
                       "ana", "open", (), {}, 1.0, 1.0, None)
-    assert svc.access.can_read_thread(ben, to_agent)  # the addressee's owner
+    assert not svc.access.can_read_thread(ben, to_agent)  # no recipient snapshot
 
 
 def test_unknown_scope_not_found_and_person_can_create(svc: AgoraService,

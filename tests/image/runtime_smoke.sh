@@ -52,18 +52,11 @@ arch=$(run_once apk --print-arch) || fail "cannot read Alpine architecture"
 dist=$(run_once /app/.venv/bin/python -I -c \
     'from importlib.metadata import version; print(version("data-olympus"))') \
     || fail "cannot read installed distribution version"
-sqlite_min=3.54.1-r1
-busybox_min=1.37.0-r35
-if [ "$arch:$dist" = "aarch64:0.13.0rc5" ]; then
-    sqlite_min=3.54.1-r0
-    busybox_min=1.37.0-r32
-    echo "ARM64 RC5 preview only. Check security findings before use. Do not promote." >&2
-fi
-for spec in "sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" \
-            "busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"; do
-    run_once apk --no-network info -e "$spec" >/dev/null \
-        || fail "missing required runtime package $spec"
-done
+# Apply the host checkout's policy to the image, independently of its copy.
+policy="$(dirname "$0")/../../deploy/docker/check-runtime-packages.sh"
+docker run --rm -i ${platform:+--platform "$platform"} --network none --cap-drop ALL \
+    --security-opt no-new-privileges --entrypoint sh "$image" -s "$dist" < "$policy" \
+    || fail "unapproved runtime package inventory for $arch $dist"
 run_once sh /check-sqlite.sh || fail "could not verify a library-only SQLite installation"
 run_once /app/.venv/bin/python -I -c 'import sqlite3; sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(body)")' \
     || fail "the SQLite library must support FTS5"

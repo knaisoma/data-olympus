@@ -302,7 +302,10 @@ class AgoraService:
         refuses it when the row is no longer ``expected`` (the state this
         decision was made on), so a stale accept cannot undo a block, and when
         it would leave the project without an active owner."""
-        event = EventSpec("membership", actor.name, addressed=(m.participant,),
+        addressed: tuple[str, ...] = (m.participant,)
+        if expected and expected.state == "active" and m.state in ("removed", "blocked"):
+            addressed += tuple(self.ctx.agents_of(m.participant))
+        event = EventSpec("membership", actor.name, addressed=addressed,
                           private=m.state == "invited" or (
                               verb is None and expected is not None
                               and expected.state == "invited"))

@@ -96,7 +96,7 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         assert finished["thread"]["state"] == "done"
         for _ in range(2):
             renewal = await post(AGENT, "session_heartbeat", session=sid, renew_only=True)
-            assert not renewal["session_notices"]
+            assert not renewal["session_notices"] and "pause_required" not in renewal
         explicit = await post(AGENT, "session_heartbeat", session=sid)
         notices = [(n["thread_id"], n["reason"]) for n in explicit["session_notices"]]
         assert notices == ([(tid, "ended")] if owner else [])
@@ -105,3 +105,86 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         assert invalid.status_code == 400 and "bad-input-private" not in invalid.text
         assert (await c.get(ROOT + "events", headers={**ANA, "Last-Event-ID": "-1"})
                 ).status_code == 400
+
+
+async def test_resume_large_holdings_does_not_drop_stop_notices(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200, (operation, response.text[:128])
+            assert len(response.content) < 2**20
+            return response.json()
+
+        scope = "project:trial"
+        await post(ANA, "scope_create", scope=scope)
+        await post(ANA, "membership", action="invite", participant="ben", project=scope)
+        await post(BEN, "membership", action="accept", participant="ben", project=scope)
+        args = dict(scope=scope, host="local", tool="codex")
+        sid = (await post(AGENT, "session_start", **args))["session"]["id"]
+        tids = []
+        text = "work " * 6500
+        for _ in range(6):
+            thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
+                                 title="Test", handover=dict.fromkeys(
+                                     ("summary", "done", "left", "verify"), text)))["thread"]
+            tid = thread["id"]
+            tids.append(tid)
+            await post(AGENT, "handover_respond", thread_id=tid, action="claim", session=sid)
+            await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
+            await post(AGENT, "handover_respond", thread_id=tid, action="progress", session=sid,
+                       checkpoint={"done": text, "left": text}, note="Progress")
+        await post(ANA, "handover_respond", thread_id=tid, action="release", outcome="Stop")
+        await post(BEN, "handover_respond", thread_id=tid, action="claim")
+        for _ in range(2):
+            resumed = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+            assert resumed["held"] == [] and resumed["notices"][0]["thread_id"] == tid
+        await post(ANA, "handover_respond", thread_id=tids[0], action="done", outcome="Done")
+        stale = await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                           ack_notices=resumed["notice_receipt"])
+        assert stale["acknowledged"] is False and stale["pause_required"]
+        second = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+        assert {n["thread_id"] for n in second["notices"]} == {tid, tids[0]}
+        invalid = await c.post(ROOT + "session_heartbeat", headers=AGENT, json={
+            "session": sid, "ack_notices": second["notice_receipt"]})
+        assert invalid.status_code == 400
+        ack = await post(AGENT, "session_heartbeat", session=sid, renew_only=True,
+                         ack_notices=second["notice_receipt"])
+        assert ack["acknowledged"] is True and not ack["more_notices"] and not ack["pause_required"]
+        assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]
+
+
+async def test_same_session_reclaim_clears_stop_notice(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200 and response.json()["ok"]
+            return response.json()
+
+        scope = "project:trial"
+        await post(ANA, "scope_create", scope=scope)
+        args = dict(scope=scope, host="local", tool="codex")
+        sid = (await post(AGENT, "session_start", **args))["session"]["id"]
+        thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
+                             title="Handover", handover={"summary": "Check the build"}))["thread"]
+        tid = thread["id"]
+        for attempt in range(2):
+            await post(AGENT, "handover_respond", thread_id=tid, action="claim", session=sid)
+            result = await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
+            assert result["thread"]["holding_session"] == sid
+            if attempt == 0:
+                await post(ANA, "handover_respond", thread_id=tid, action="release", outcome="Stop")
+                pending = await post(AGENT, "session_start", **args, resume=sid, compact=True)
+                assert [n["reason"] for n in pending["notices"]] == ["released"]
+        for compact in (True, False):
+            result = await post(AGENT, "session_start", **args, resume=sid, compact=compact)
+            assert not result["notices"] and not result["pause_required"]
+            assert len(result["held"]) == (0 if compact else 1)
+        for finish in (False, True):
+            if finish:
+                done = await post(AGENT, "handover_respond", thread_id=tid, session=sid,
+                                  action="done", outcome="Done")
+                assert not done["session_notices"]
+            beat = await post(AGENT, "session_heartbeat", session=sid)
+            assert not beat["session_notices"] and not beat["pause_required"]

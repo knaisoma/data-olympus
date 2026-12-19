@@ -4,6 +4,7 @@ import re
 import subprocess
 import tarfile
 import zipfile
+from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
 
@@ -172,5 +173,9 @@ async def test_stateless_http_discovery_and_resource_access(tmp_kb, tmp_index_pa
         read = await rpc("resources/read", uri=uri)
         assert read["result"]["contents"][0]["text"].startswith("---")
         assert (await rpc("skills/list", auth=False))["result"]["skills"] == []
-        refused = await rpc("resources/read", auth=False, expected=400, uri=uri)
+        # MCP 2.4 delivers handler errors in HTTP 200 responses. The locked
+        # 2.3 transport maps invalid params to 400 even for a valid envelope.
+        expected = 400 if version("mcp").startswith("2.3.") else 200
+        refused = await rpc("resources/read", auth=False, expected=expected, uri=uri)
+        assert refused["id"] == 1 and "contents" not in str(refused)
         assert refused["error"]["code"] == -32602 and "result" not in refused

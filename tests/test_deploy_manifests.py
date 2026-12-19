@@ -144,9 +144,9 @@ RUNTIME_MINIMUMS = (
     "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
-RC5_ARM_MINIMUMS = (
-    "sqlite-libs>=3.54.1-r0", "busybox>=1.37.0-r32",
-    "busybox-binsh>=1.37.0-r32", "ssl_client>=1.37.0-r32",
+RC6_ARM_EXACT = (
+    "sqlite-libs=3.54.1-r0", "busybox=1.37.0-r32",
+    "busybox-binsh=1.37.0-r32", "ssl_client=1.37.0-r32",
 )
 
 
@@ -154,7 +154,7 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     _check_dockerfile((DOCKER_DIR / "Dockerfile").read_text())
 
 
-@pytest.mark.parametrize("end", ["apk upgrade --no-cache", '"ssl_client>=$busybox_min"'])
+@pytest.mark.parametrize("end", ["apk upgrade --no-cache", "busybox-binsh ssl_client"])
 def test_dockerfile_rejects_untrusted_apk(end: str) -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
     assert text.count(end) == 1
@@ -195,25 +195,22 @@ def _check_dockerfile(text: str) -> None:
     # that disable signature verification or substitute the trusted keys.
     commands = [" ".join(cmd.split()) for cmd in re.findall(r"\bapk\b[^;&|\n)]*", install)]
     assert commands == [
-        "apk --print-arch",
         "apk upgrade --no-cache",
-        'apk add --no-cache git openssh-client ca-certificates tini '
-        '"sqlite-libs>=$sqlite_min" "busybox>=$busybox_min" '
-        '"busybox-binsh>=$busybox_min" "ssl_client>=$busybox_min"',
+        "apk add --no-cache git openssh-client ca-certificates tini "
+        "sqlite-libs busybox busybox-binsh ssl_client",
     ], f"unexpected apk command: {commands}"
     install = " ".join(install.split())
     assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
-    assert 'arch="$(apk --print-arch)"' in install
     assert '["project"]["version"]' in install
-    assert 'if [ "$arch:$version" = "aarch64:0.13.0rc5" ]; then' in install
-    assert "sqlite_min=3.54.1-r1; busybox_min=1.37.0-r35;" in install
-    assert "sqlite_min=3.54.1-r0; busybox_min=1.37.0-r32; fi;" in install
+    assert "COPY deploy/docker/check-runtime-packages.sh /check-runtime-packages.sh" in install
+    assert 'ssl_client && sh /check-runtime-packages.sh "$version"' in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
     assert 'test -z "$shells"' in runtime_directives
     assert "&& sh /check-sqlite.sh" in runtime_directives
     smoke = (DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh").read_text()
+    assert '--entrypoint sh "$image" -s "$dist" < "$policy"' in smoke
     assert "run_once sh /check-sqlite.sh" in smoke
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
@@ -233,32 +230,35 @@ def _check_dockerfile(text: str) -> None:
         assert "gosu" not in stripped, f"gosu referenced in directive: {line}"
 
 
-@pytest.mark.parametrize(("platform", "version", "minimums"), [
-    ("linux/amd64", "0.13.0rc5", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc5", RC5_ARM_MINIMUMS),
-    ("linux/arm64", "0.13.0", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc3", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc4", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.13.0rc6", RUNTIME_MINIMUMS),
-    ("linux/arm64", "0.0.0+unreleased", RUNTIME_MINIMUMS),
-])
-@pytest.mark.parametrize("index", range(4))
-def test_runtime_smoke_rejects_missing_package(
-    tmp_path: Path, platform: str, version: str, minimums: tuple[str, ...], index: int,
-) -> None:
-    """Run the real smoke script with only the selected apk query failing."""
-    missing = minimums[index]
+def _runtime_packages(
+    tmp_path: Path, arch: str, dist: str, inventory: tuple[str, ...],
+) -> bool:
+    """Exercise the shipped smoke test up to the next independent SQLite check."""
+    apk = tmp_path / "apk"
+    apk.write_text("""#!/bin/sh
+if [ "$1" = --print-arch ]; then echo "$ARCH"; exit 0; fi
+[ "$1 $2 $3" = "--no-network info -e" ] || exit 99
+shift 3
+for spec do
+    case " $SPECS " in
+        *" $spec "*) ;;
+        *) exit 1 ;;
+    esac
+done
+""")
+    apk.chmod(0o755)
     docker = tmp_path / "docker"
     docker.write_text("""#!/bin/sh
 case "$*" in
     "rm -f "*) exit 0 ;;
     *"--entrypoint python image --version") echo "Python 3.15.3" ;;
     *"--entrypoint python image -I -c "*) exit 0 ;;
-    *"--entrypoint apk image --print-arch") echo "$ARCH" ;;
     *"--entrypoint /app/.venv/bin/python image -I -c "*"importlib.metadata"*) echo "$DIST" ;;
-    *"--platform $RUNTIME_SMOKE_PLATFORM "*"--entrypoint apk image --no-network info -e "*)
-        for arg do last=$arg; done
-        test "$last" != "$MISSING" ;;
+    *"--entrypoint apk image "*)
+        while [ "$1" != image ]; do shift; done
+        shift; exec apk "$@" ;;
+    *"--entrypoint sh image -s $DIST") exec /bin/sh -s "$DIST" ;;
+    *"--entrypoint sh image /check-sqlite.sh") echo packages-accepted >&2; exit 1 ;;
     *) echo "unexpected docker arguments" >&2; exit 99 ;;
 esac
 """)
@@ -266,14 +266,58 @@ esac
     smoke = DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh"
     result = subprocess.run(
         ["/bin/sh", str(smoke), "image"], capture_output=True, text=True, timeout=10,
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNTIME_SMOKE_PLATFORM": platform,
-             "MISSING": missing, "DIST": version,
-             "ARCH": "aarch64" if platform == "linux/arm64" else "x86_64"},
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "DIST": dist, "ARCH": arch,
+             "SPECS": " ".join(inventory)},
     )
     assert result.returncode == 1
     assert "unexpected docker arguments" not in result.stderr
-    assert ("ARM64 RC5 preview only" in result.stderr) == (minimums == RC5_ARM_MINIMUMS)
-    assert result.stderr.splitlines()[-1] == f"FAIL: missing required runtime package {missing}"
+    if "packages-accepted" in result.stderr:
+        return True
+    assert "runtime package" in result.stderr
+    return False
+
+
+@pytest.mark.parametrize("arch", ["aarch64", "x86_64"])
+@pytest.mark.parametrize("version", [
+    "0.13.0rc3", "0.13.0rc4", "0.13.0rc5", "0.13.0rc6", "0.13.0rc7",
+    "0.13.0rc60", "0.13.0", "0.0.0+unreleased",
+])
+def test_runtime_package_scope(tmp_path: Path, arch: str, version: str) -> None:
+    assert _runtime_packages(tmp_path, arch, version, RUNTIME_MINIMUMS)
+    legacy = tuple(s.replace("=", ">=") for s in RC6_ARM_EXACT) + RC6_ARM_EXACT
+    assert _runtime_packages(tmp_path, arch, version, legacy) == (
+        arch == "aarch64" and version == "0.13.0rc6"
+    )
+
+
+@pytest.mark.parametrize("inventory", [RUNTIME_MINIMUMS, RC6_ARM_EXACT])
+@pytest.mark.parametrize("index", range(4))
+def test_runtime_smoke_rejects_missing_package(
+    tmp_path: Path, inventory: tuple[str, ...], index: int,
+) -> None:
+    incomplete = inventory[:index] + inventory[index + 1:]
+    assert not _runtime_packages(tmp_path, "aarch64", "0.13.0rc6", incomplete)
+    assert not _runtime_packages(tmp_path, "x86_64", "0.13.0rc6", incomplete)
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_runtime_packages_reject_mixed_inventory(tmp_path: Path, index: int) -> None:
+    mixed = list(RC6_ARM_EXACT)
+    mixed[index] = RUNTIME_MINIMUMS[index]
+    assert not _runtime_packages(tmp_path, "aarch64", "0.13.0rc6", tuple(mixed))
+
+
+@pytest.mark.parametrize("revision", ["r33", "r34"])
+@pytest.mark.parametrize("index", [1, 2, 3])
+def test_runtime_packages_reject_intermediate_busybox(
+    tmp_path: Path, revision: str, index: int,
+) -> None:
+    # Each intermediate revision satisfies the old lower bound but neither
+    # the exact exception nor the patched floor. Vary one package at a time.
+    matches = [s.replace("=", ">=") for s in RC6_ARM_EXACT]
+    matches.extend(s.replace("r32", revision) if i == index else s
+                   for i, s in enumerate(RC6_ARM_EXACT))
+    assert not _runtime_packages(tmp_path, "aarch64", "0.13.0rc6", tuple(matches))
 
 
 @pytest.mark.parametrize(("inventory", "code", "allowed"), [

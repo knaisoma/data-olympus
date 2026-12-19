@@ -72,7 +72,14 @@ if (alertSession && alerts && window.Notification && window.isSecureContext) {
   };
 }
 
-let seen;
+function requestIds(panel) {
+  return [...panel.querySelectorAll("[data-request]")].map(el => el.dataset.request);
+}
+
+// Compare the first live response against what was actually rendered. A
+// request can arrive before EventSource opens or while the page is loading.
+const rendered = document.getElementById("requests");
+let seen = rendered ? new Set(requestIds(rendered)) : null;
 let updating = false;
 let pending = false;
 let retry;
@@ -104,7 +111,7 @@ async function updateInbox() {
       statusLabel.textContent = "Session changed";
       return;
     }
-    const keys = [...panel.querySelectorAll("[data-request]")].map(el => el.dataset.request);
+    const keys = requestIds(panel);
     const added = seen && keys.some(key => !seen.has(key));
     seen = new Set(keys);
     inbox.textContent = (scope ? "In scope" : "Needs you") + " (" + keys.length + ")";

@@ -91,7 +91,7 @@ class EventService:
             if self.access.can_read_scope(actor, self.access.scope_record("universal")):
                 scopes.update(("universal", ""))  # contacts have no scope
         direct_for = self.access.direct_for(actor)
-        names = self._identities(actor) if direct_for is None else direct_for
+        names = self._identities(actor)
         # A revocation after the SQL read can shorten a page. Resume past
         # rejected rows so a short page always means the cursor caught up.
         bound = self.ctx.store.max_event_seq()

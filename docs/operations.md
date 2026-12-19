@@ -112,7 +112,42 @@ when case and Unicode normalization differ between filesystems. The startup
 check uses case folding and canonical Unicode decomposition even on
 case-sensitive systems. It does not create probe files. Keep directory
 ownership and links stable while the server is running.
+Keep each SQLite database separate from its journal, write-ahead log and
+shared-memory file. Each must have its own storage, including when using
+symbolic or hard links. Startup also checks existing audit segments, ledger
+temporary files and index rebuild files for aliases with their own writer.
+Reserve the KB index, its SQLite sidecars and temporary rebuild namespace
+and the consultation ledger with its temporary files (`.ledger-*.tmp`)
+separately from all Agora and audit files.
 Python callers supplying a loaded configuration must use its KB audit path.
+When Agora is writable, use the configured index and ledger paths too.
+Omitting the ledger argument uses the configured ledger in this case.
+A missing ledger starts empty. If reading an existing ledger fails, writable
+Agora stops startup to protect previous consultations. Restore access and
+restart. Malformed contents still trigger a warning and an empty ledger.
+Restore a damaged ledger from backup before recording new consultations.
+With writable Agora, the server binds these storage paths to the working
+directory at startup and checks them again before opening storage.
+Use regular files for storage. A dangling link in a configured path prevents
+startup. Parent directories can be symbolic links, but the private Agora
+database and private audit file must be writable regular files. Give the
+service write and traversal permission on the directories where it creates
+these files, subdirectories and SQLite journals.
+Grant the service permission to list the audit, ledger and index directories
+and read all existing files, including rotated logs. Keep the spelling and
+case of each log name consistent across rotations. Audit readers stop if
+they cannot enumerate history or find an ambiguous segment name, even
+with Agora disabled.
+The server resolves each parent directory before the first read and keeps
+the configured filename. This preserves existing audit history and
+consultations even when a path passes
+through a symbolic link followed by a missing directory and `..`. Later
+working directory changes leave these destinations fixed. Prefer absolute
+paths without parent traversal.
+The index needs a file for atomic rebuilds. Avoid `:memory:` for the index
+and temporary filenames for the ledger itself. The ledger creates temporary
+files in its resolved parent directory, even when a symbolic link precedes
+a parent traversal.
 Read-only replicas and servers with Agora disabled skip Agora storage checks.
 Record the version, paths and whether the audit chain
 uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in

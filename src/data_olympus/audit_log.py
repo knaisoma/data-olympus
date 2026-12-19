@@ -23,14 +23,15 @@ rotated out of the live file.
 """
 from __future__ import annotations
 
-import glob
 import hashlib
 import hmac
 import json
 import os
 import threading
 import time
+import unicodedata
 import uuid
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -40,10 +41,62 @@ GENESIS = ""
 
 
 def rotated_paths(log_path: str) -> list[str]:
-    """Return all segments covered by this log's rotation namespace."""
-    stem, suffix = os.path.splitext(log_path)
-    pattern = f"{glob.escape(stem)}-*{glob.escape(suffix)}"
-    return sorted(p for p in glob.glob(pattern) if p != log_path)
+    """List the literal rotation namespace. Only an absent directory is empty."""
+    directory, name = os.path.split(log_path)
+    stem, suffix = os.path.splitext(name)
+    prefix = stem + "-"
+    def portable(value: str) -> str:
+        return unicodedata.normalize("NFD", value.casefold())
+
+    # Reject ambiguous segment names rather than omitting history when
+    # a log is moved between volumes with different filename semantics.
+    start, end = portable(prefix), portable(suffix)
+    # glob suppresses listing errors. Missing even one segment can reset
+    # the chain at startup or conceal an alias during storage validation.
+    try:
+        try:
+            entries = os.scandir(directory or ".")
+        except FileNotFoundError:
+            return []
+        paths = []
+        with entries:
+            for entry in entries:
+                if (entry.name.startswith(prefix) and entry.name.endswith(suffix)
+                        and len(entry.name) >= len(prefix) + len(suffix)):
+                    if not entry.is_file():
+                        raise OSError
+                    paths.append(os.path.join(directory, entry.name))
+                else:
+                    key = portable(entry.name)
+                    if key.startswith(start) and key.endswith(end):
+                        raise OSError
+        return sorted(paths)
+    except OSError:
+        raise OSError("Cannot inspect the audit log directory") from None
+
+
+
+@contextmanager
+def _private_read_errors() -> Iterator[None]:
+    """A file can become inaccessible between validation and a later read."""
+    try:
+        yield
+    except OSError:
+        raise OSError("Cannot read audit history") from None
+
+
+def _live_exists(path: str) -> bool:
+    # exists() also returns False for permission errors. Only a missing
+    # live file can legitimately be skipped when replaying the chain.
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        if os.path.islink(path):
+            raise OSError("Cannot inspect the live audit file") from None
+        return False
+    except OSError:
+        raise OSError("Cannot inspect the live audit file") from None
+    return True
 
 
 class AuditLog:
@@ -90,9 +143,9 @@ class AuditLog:
         """
         last = GENESIS
         for path in [*self._rotated_paths(), self._path]:
-            if not os.path.exists(path):
+            if path == self._path and not _live_exists(path):
                 continue
-            with open(path, encoding="utf-8") as f:
+            with _private_read_errors(), open(path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if not line:
@@ -110,7 +163,7 @@ class AuditLog:
         """Rotated segment paths, oldest-first.
 
         Rotated files are named ``<stem>-<UTC-timestamp><suffix>`` next to the
-        live file. Sorting the glob lexically orders them chronologically because
+        live file. Sorting the filenames lexically orders them chronologically because
         the timestamp is fixed-width ``YYYYmmddTHHMMSSffffff``. The live file
         itself is excluded (its name has no timestamp segment)."""
         return rotated_paths(self._path)
@@ -245,9 +298,9 @@ class AuditLog:
         with self._lock:
             segments: list[list[str]] = []
             for path in [*self._rotated_paths(), self._path]:
-                if not os.path.exists(path):
+                if path == self._path and not _live_exists(path):
                     continue
-                with open(path, encoding="utf-8") as f:
+                with _private_read_errors(), open(path, encoding="utf-8") as f:
                     segments.append(f.readlines())
         prev = GENESIS
         seen_hashed = False
@@ -284,7 +337,7 @@ class AuditLog:
         """
         lines: list[str] = []
         fragments: list[bytes] = []
-        with open(path, "rb") as stream:
+        with _private_read_errors(), open(path, "rb") as stream:
             position = stream.seek(0, os.SEEK_END)
             while position > 0 and len(lines) < limit:
                 size = min(position, 65536)
@@ -336,7 +389,7 @@ class AuditLog:
         if include_rotated:
             paths.extend(reversed(self._rotated_paths()))
         for path in paths:
-            if not os.path.exists(path):
+            if path == self._path and not _live_exists(path):
                 continue
             # Read under the lock so we never see a torn append, then yield from
             # the in-memory snapshot (holding the lock across yields would block
@@ -347,7 +400,7 @@ class AuditLog:
                 with self._lock:
                     lines = self._recent_lines(path, max_scan_events - scanned)
             else:
-                with self._lock, open(path, encoding="utf-8") as f:
+                with self._lock, _private_read_errors(), open(path, encoding="utf-8") as f:
                     lines = f.readlines()
                 lines.reverse()
             for line in lines:

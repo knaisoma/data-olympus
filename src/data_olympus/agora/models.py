@@ -158,6 +158,23 @@ class Thread:
         # Snapshot ownership when the request opens. Old rows have no snapshot.
         return self.payload.get("_source")
 
+    def party_source(self, name: str, *, opening: bool = False) -> dict[str, str | None] | None:
+        """Only direct threads with both snapshots bind later actions.
+
+        Earlier previews allowed reassigned agents to write after a transfer.
+        The opening snapshot alone cannot establish who owned later activity.
+        """
+        if opening and name == self.originator:
+            return self.source
+        recipient: dict[str, str | None] | None = self.payload.get("_recipient")
+        if self.audience_type != "participant" or not self.source or not recipient:
+            return None
+        if name == self.originator:
+            return self.source
+        if name == self.audience_value:
+            return recipient
+        return None
+
     @property
     def waiting_for(self) -> str | None:
         if self.state != "open":
@@ -234,6 +251,10 @@ class Highlight:
     weight: int
     pinned_by: str | None
     created_at: float
+
+    @property
+    def opens_thread(self) -> bool:
+        return self.action in ("decision_opened", "handover_offered")
 
 
 @dataclass(frozen=True, slots=True)

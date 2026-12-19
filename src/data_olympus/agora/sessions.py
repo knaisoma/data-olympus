@@ -37,6 +37,16 @@ class SessionStart:
     session: AgentSession
     held: list[HeldItem]
     notices: list[SessionNotice]
+    notice_receipt: str | None
+    more_notices: bool
+    pause_required: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeConfirmation:
+    acknowledged: bool
+    more_notices: bool
+    pause_required: bool
 
 
 class SessionService:
@@ -51,7 +61,7 @@ class SessionService:
     @audited
     def start(self, actor: Participant, *, scope: str, tool: str, host: str,
               skills: Sequence[str] = (), autonomy: str | None = None,
-              resume: str | None = None) -> SessionStart:
+              resume: str | None = None, compact: bool = False) -> SessionStart:
         if not parse_scope(scope).project:
             raise AgoraError("invalid", "a session attends a project or component")
         record = self.access.resolve_scope(actor, scope, claim=False)
@@ -71,11 +81,12 @@ class SessionService:
             if old.scope != scope:
                 raise AgoraError("invalid", "a session attends one scope; end it and start another")
             session = self._renew(actor, old, autonomy)
-            if self.handovers:
+            if self.handovers and not compact:
                 held = [item for item in self.handovers.held_items(session.id)
                         if item.thread.holder == actor.name
                         and project_of(item.thread.scope) == project_of(session.scope)
-                        and self.access.can_read_thread(actor, item.thread)]
+                        and self.access.can_read_thread(actor, item.thread)
+                        and self.access.current_parties(item.thread)]
             self.ctx.record("session.resume", actor, session=session.id, scope=scope)
         else:
             now = self.ctx.clock()
@@ -83,7 +94,18 @@ class SessionService:
                                    cast("Autonomy", autonomy or "notify"), "active", now, now)
             self.ctx.store.create_session(session, limit=MAX_SESSIONS_PER_PARTICIPANT)
             self.ctx.record("session.start", actor, session=session.id, scope=scope)
-        return SessionStart(session, held, self.notices(session.id))
+        batch, receipt, more, withheld = self.ctx.store.notice_batch(
+            session.id, visible=lambda n: self._visible(actor, session, n))
+        pause = more or withheld or (resume is not None and self._blocked_handover(actor, session))
+        return SessionStart(session, held, batch, receipt, more, pause)
+
+    def _blocked_handover(self, actor: Participant, session: AgentSession) -> bool:
+        # A missing identity or legacy snapshot freezes the direct thread
+        # without an archive event. Pause even compact clients without
+        # revealing the thread ID or permanently ending a recoverable lease.
+        return any(not self.access.current_parties(t)
+                   or not self.access.can_read_thread(actor, t)
+                   for t in self.ctx.store.list_held(session.id, direct_only=True))
 
     def _owned(self, actor: Participant, session_id: str) -> AgentSession:
         s = self.ctx.store.get_session(session_id)
@@ -131,15 +153,37 @@ class SessionService:
                 self.ctx.record("session.expire", None, session=s.id, scope=s.scope)
         return changes
 
+    @audited
+    def acknowledge(self, actor: Participant, session_id: str,
+                    receipt: str) -> NoticeConfirmation:
+        session = self._owned(actor, session_id)
+        # Another page may have arrived without changing the first 100
+        # visible rows. Report the backlog from the acknowledgement transaction.
+        batch, expected, more, withheld = self.ctx.store.notice_batch(
+            session.id, ack=receipt, visible=lambda n: self._visible(actor, session, n))
+        accepted = expected is not None and expected == receipt
+        pending = more or (bool(batch) and not accepted)
+        pause = not accepted or pending or withheld or self._blocked_handover(actor, session)
+        return NoticeConfirmation(accepted, pending, pause)
+
     def notices(self, session_id: str) -> list[SessionNotice]:
+        return self.deliver(session_id)[0]
+
+    @audited
+    def deliver(self, session_id: str) -> tuple[list[SessionNotice], bool]:
         session = self.ctx.store.get_session(session_id)
         if session is None:
-            return []
+            return [], False
         actor = self.ctx.participant_for(session.participant)
         if actor is None:
-            return []
-        return [notice for notice in self.ctx.store.take_notices(session_id)
-                if (thread := self.ctx.store.get_thread(notice.thread_id)) is not None
-                and not (thread.state == "in_progress" and thread.holding_session == session_id)
+            return [], True
+        batch, _, more, withheld = self.ctx.store.notice_batch(
+            session.id, consume=True, visible=lambda n: self._visible(actor, session, n))
+        return batch, more or withheld or self._blocked_handover(actor, session)
+
+    def _visible(self, actor: Participant, session: AgentSession, notice: SessionNotice) -> bool:
+        thread = self.ctx.store.get_thread(notice.thread_id)
+        return (thread is not None
+                and not (thread.state == "in_progress" and thread.holding_session == session.id)
                 and project_of(thread.scope) == project_of(session.scope)
-                and self.access.can_read_thread(actor, thread)]
+                and self.access.can_read_thread(actor, thread))
