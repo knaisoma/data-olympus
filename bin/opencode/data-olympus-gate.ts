@@ -1,4 +1,4 @@
-// data-olympus-enforce (managed) v2 -- installed by `kb enforce install --agent opencode`.
+// data-olympus-enforce (managed) v3 -- installed by `kb enforce install --agent opencode`.
 // Gates file-mutating tools through the data-olympus gate. Remove via
 // `kb enforce uninstall --agent opencode`.
 import { execFile, execFileSync } from "node:child_process"
@@ -52,27 +52,63 @@ export function resolveWorkspace(dir: string): string {
 
 function createHooks(directory: string, worktree?: string) {
   const workspace = resolveWorkspace(worktree ?? directory)
-  const started = new Set<string>()
+  // A title request can race the working request. Share one startup, then
+  // retain only a safety reminder, never stale permissions, counts or IDs.
+  const reminders = new Map<string, Promise<string>>()
+  const completed = new Set<string>()
   return {
     "experimental.chat.system.transform": async (input: { sessionID?: string }, output) => {
       const session = input.sessionID
-      if (!session || started.has(session) || !AGORA_CLI.startsWith("/")) return
-      if (started.size >= 256) started.delete(started.values().next().value!)
-      started.add(session)
+      if (!session || !AGORA_CLI.startsWith("/")) return
+      const prior = reminders.get(session)
+      if (prior) {
+        const reminder = await prior
+        if (reminder && !output.system.includes(reminder)) output.system.push(reminder)
+        return
+      }
+      if (reminders.size >= 256) {
+        // Only a completed check with no safety reminder may be forgotten.
+        const oldest = completed.values().next()
+        if (oldest.done) {
+          output.system.push("Pause Agora work. Check ownership and restart OpenCode before joining.")
+          return
+        }
+        completed.delete(oldest.value)
+        reminders.delete(oldest.value)
+      }
       // Use the same time-bounded status and consent logic as the other clients.
-      const status = await new Promise<string>((resolve) => {
+      const startup = new Promise<string>((resolve) => {
         execFile(AGORA_CLI, ["agora", "status", "--agent", "opencode", "--attend",
-          "--parent", String(process.pid)], { cwd: directory, timeout: 1900, maxBuffer: 16384 },
+          "--parent", String(process.pid)], {
+            cwd: directory, timeout: 1900, maxBuffer: 16384,
+            env: { ...process.env, KB_AGORA_HOOK_SESSION: session },
+          },
           (err, stdout) => {
             // The CLI flushes stop instructions before confirming them. It can
             // be interrupted while waiting for the confirmation response.
             const line = stdout.trim()
-            if (!err) return resolve(line)
-            if (!line.startsWith("Agora is on for ") || /[\r\n]/.test(line)) return resolve("")
-            resolve(line + " Pause work and verify the session notices before continuing.")
+            if (err) {
+              if (!line.startsWith("Agora is on for ") || /[\r\n]/.test(line)) return resolve("")
+              resolve(line + " Pause work and verify the session notices before continuing.")
+            } else {
+              // Preserve successful output exactly. Ordinary checks can be
+              // evicted, while a real stop instruction keeps its reminder.
+              resolve(line)
+            }
           })
       })
-      if (status.startsWith("Agora is on for ") && !status.includes("\n")) output.system.push(status)
+      reminders.set(session, startup.then(line => {
+        if (line.includes("Pause Agora work")) {
+          return "Pause Agora work. Another worker may own this session. Do not act on its assignments."
+        }
+        if (/Pause (all )?work|Stop work on these hand-overs/.test(line)) {
+          return "Pause work until you verify current Agora notices and handover ownership."
+        }
+        completed.add(session)
+        return ""
+      }))
+      const status = await startup
+      if (status.startsWith("Agora is on for ") && !/[\r\n]/.test(status)) output.system.push(status)
     },
     "tool.execute.before": async (input, output) => {
       if (!GATED.has(input.tool)) return

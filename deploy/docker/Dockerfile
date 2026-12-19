@@ -80,7 +80,7 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
-# Only the ARM64 preview of 0.13.0rc6 may use the older Alpine packages.
+# Only 0.13.x ARM64 release candidates may use the older Alpine packages.
 # Read the actual distribution version from the release build context. Keep
 # upgrading on both architectures even while the aarch64 mirror catches up.
 COPY deploy/docker/check-runtime-packages.sh /check-runtime-packages.sh

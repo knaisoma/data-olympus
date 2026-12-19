@@ -291,6 +291,8 @@ def _check_agora_storage(config: Config) -> None:
     # interpret the destination as a private in-memory database.
     if str(config.kb_index_path) == ":memory:":
         raise ValueError("KB_INDEX_PATH requires a file for atomic rebuilds")
+    if str(config.agora_state_path) == ":memory:":
+        raise ValueError("KB_AGORA_STATE_PATH requires a file shared by SQLite connections")
     destinations = {
         "KB_AUDIT_LOG_PATH": config.audit_log_path,
         "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,

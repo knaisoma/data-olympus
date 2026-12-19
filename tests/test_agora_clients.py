@@ -218,6 +218,61 @@ def test_shell_refuses_unrecognized_interrupted_output(tmp_path, line):
     assert not run(hook, "session-start", "--agent", "codex")
 
 
+@pytest.mark.parametrize("marker", [
+    '        self.resumed = result["session"]["id"]',
+    '        status["reply"] = mode == "reply"',
+])
+def test_setup_deadline_leaves_stop_notices_pending(peer, tmp_path, marker):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    assert cli.count(marker) == 1
+    # Deliver the alarm during resume or while preparing the watcher.
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, marker + '\n        os.kill(os.getpid(), signal.SIGALRM)'))
+    output = run(hook, "session-start", "--agent", "codex")
+    assert "Pause Agora work" in output and "session notices" in output
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert not any(args.get("ack_notices") for _, args, _ in requests)
+
+
+@pytest.mark.parametrize(("marker", "delay"), [
+    ('            note += " Pause work and check session notices and ownership before continuing."',
+     "os.kill(os.getpid(), signal.SIGALRM)"),
+    ("def notice_summary(notices):", "time.sleep(3)"),
+    ('                if not status["attending"]:', "os.kill(os.getpid(), signal.SIGALRM)"),
+])
+def test_deadline_before_first_flush_always_pauses(peer, tmp_path, marker, delay):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="d" * 64)
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    shutil.copy(KB, tmp_path / "kb")
+    cli = (BIN / "_kb_agora.py").read_text()
+    assert cli.count(marker) == 1
+    if marker.startswith("def"):
+        # Exercise the actual CLI timer while formatting the stop identifiers.
+        replacement = marker + "\n    " + delay
+    elif marker.endswith(":"):
+        replies["session_start"] = 503
+        replacement = marker + "\n                    " + delay
+    else:
+        replacement = marker + "\n            " + delay
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(marker, replacement))
+    output = run(hook, "session-start", "--agent", "codex")
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert len(output.splitlines()) == 1 and output.startswith("Agora is on for ")
+    assert "Pause Agora work" in output and "session notices" in output
+    assert not any(args.get("ack_notices") for _, args, _ in requests)
+
+
 @pytest.mark.parametrize("reply", [None, 503, {"ok": True, "acknowledged": True,
                                               "more_notices": True, "pause_required": True}])
 def test_confirmation_deadline_failure_or_backlog_requires_pause(peer, reply):
@@ -453,9 +508,16 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
           if (!hooks["tool.execute.before"]) throw new Error("Missing legacy gate")
         }
         const output = { system: [] }
-        for (const sessionID of ["one", "one", "two"]) {
-          await hooks["experimental.chat.system.transform"]({sessionID}, output)
+        async function legacyRun() {
+          const call = async (sessionID) => {
+            const out = {system: []}
+            await hooks["experimental.chat.system.transform"]({sessionID}, out)
+            return out.system
+          }
+          const pair = await Promise.all([call("one"), call("one")])
+          output.system.push(...pair.flat(), ...await call("one"), ...await call("two"))
         }
+        if (!process.env.CURRENT_FIRST) await legacyRun()
         let transform, gate
         await plugin.setup({
           location: {directory: process.cwd()},
@@ -470,10 +532,15 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         } catch (error) {
           if (!String(error).includes("BLOCKED by data-olympus")) throw error
         }
-        const context = {sessionID: "current", system: []}
-        await transform(context)
-        await transform(context)
-        console.log(JSON.stringify([...output.system, ...context.system.map(s => s.text)]))
+        async function current() {
+          const context = {sessionID: "current", system: []}
+          await transform(context)
+          return context.system.map(s => s.text)
+        }
+        const pair = await Promise.all([current(), current()])
+        const lines = [...pair.flat(), ...await current()]
+        if (process.env.CURRENT_FIRST) await legacyRun()
+        console.log(JSON.stringify([...output.system, ...lines]))
     """)
     result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
                             timeout=8, check=True)
@@ -484,8 +551,8 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     assert requests[4][1]["session_id"] == "current"
     assert requests[0][1]["agent_identity"] == ["opencode"]
 
-    # Both installed adapters must preserve the stop instruction and changed
-    # batch warning in the same context line.
+    # One launcher hosts three conversations. Only the first may confirm
+    # stop notices. Exercise both adapter generations as the first caller.
     replies["status"].update(automatic="join", onboarding=False)
     replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
                                     notice_receipt="b" * 64)
@@ -493,14 +560,21 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
         replies["session_heartbeat"]["acknowledged"] = accepted
         prior = len(requests)
         result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                env={**os.environ, "CURRENT_FIRST": "1" if accepted else ""},
                                 timeout=8, check=True)
         lines = json.loads(result.stdout)
-        assert len(lines) == 3
+        assert len(lines) == 7
+        assert sum(op == "session_start" for op, _, _ in requests[prior:]) == 1
+        for index in (1, 2, 5, 6):
+            assert "Pause" in lines[index]
+            assert "thr_123" not in lines[index] and "items for you" not in lines[index]
+        lines = [lines[0], lines[3], lines[4]]
         assert sum(op == "session_heartbeat" and args.get("ack_notices") == "b" * 64
-                   for op, args, _ in requests[prior:]) == 3
-        for line in lines:
-            assert "thr_123" in line and "Pause work" in line
-            assert ("Retrieve the changed session notices." in line) == (not accepted)
+                   for op, args, _ in requests[prior:]) == 1
+        first = lines.pop(2 if accepted else 0)
+        assert "thr_123" in first and "Pause work" in first
+        assert ("Retrieve the changed session notices." in first) == (not accepted)
+        assert all("Pause Agora work" in line and "thr_123" not in line for line in lines)
 
     # Simulate termination while waiting for confirmation after the CLI has
     # already flushed a valid notice. Run both installed adapters.
@@ -516,7 +590,27 @@ def test_installed_opencode_intro_once_per_session(peer, tmp_path):
     result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
                             timeout=8, check=True)
     lines = json.loads(result.stdout)
-    assert len(lines) == 3 and all("thr_123" in line and "Pause work" in line for line in lines)
+    assert len(lines) == 7 and all("Pause work" in line for line in lines)
+    assert sum("thr_123" in line for line in lines) == 3
+
+    # Expiry before the first flush must leave a reminder, even if the
+    # adapter would ordinarily cache a successful empty result.
+    shutil.copy(KB, killed)
+    cli = (BIN / "_kb_agora.py").read_text()
+    marker = "def notice_summary(notices):"
+    assert cli.count(marker) == 1
+    (tmp_path / "_kb_agora.py").write_text(cli.replace(
+        marker, marker + "\n    os.kill(os.getpid(), signal.SIGALRM)"))
+    for current in ("", "1"):
+        prior = len(requests)
+        result = subprocess.run(["bun", "run", str(script)], text=True, capture_output=True,
+                                env={**os.environ, "CURRENT_FIRST": current},
+                                timeout=8, check=True)
+        lines = json.loads(result.stdout)
+        assert len(lines) == 7 and all("Pause Agora work" in line for line in lines)
+        assert "session notices" in lines[4 if current else 0]
+        assert sum(op == "session_start" for op, _, _ in requests[prior:]) == 1
+        assert not any(args.get("ack_notices") for _, args, _ in requests[prior:])
 
 
 
@@ -750,3 +844,330 @@ def test_quiet_poll_does_not_consume_agent_notices(peer, local_listener, discard
     [beat] = [q for route, q, _ in requests if route == "session_heartbeat"]
     assert beat.get("renew_only") is True
     assert (not sent) if discard else ("2 events" in sent[0])
+
+
+@pytest.mark.parametrize("delivery", ["hook", "heartbeat"])
+def test_concurrent_parents_cannot_confirm_another_workers_stop(peer, tmp_path, delivery):
+    from dataclasses import asdict
+
+    from fastmcp import FastMCP
+
+    from data_olympus.agora.tools import register_agora_tools
+    from tests.agora_world import World
+
+    requests, replies, _ = peer
+    world = World(tmp_path)
+    actor = world.ben_claude
+    replies["status"].update(automatic="join", scope="project:alpha")
+
+    def start():
+        fields = next(q for op, q, _ in reversed(requests) if op == "session_start")
+        batch = world.sessions.start(actor, scope=fields["scope"], tool="codex", host="local",
+                                     resume=fields.get("resume"), compact=True)
+        return dict(ok=True, session={"id": batch.session.id}, notice_receipt=batch.notice_receipt,
+                    notices=[asdict(n) for n in batch.notices])
+
+    def heartbeat():
+        fields = next(q for op, q, _ in reversed(requests) if op == "session_heartbeat")
+        if "ack_notices" not in fields:
+            return dict(ok=True)
+        result = world.sessions.acknowledge(actor, fields["session"], fields["ack_notices"])
+        return dict(ok=True, acknowledged=result.acknowledged)
+
+    replies.update(session_start=start, session_heartbeat=heartbeat)
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent")
+    with subprocess.Popen(["sleep", "25"]) as first:
+        try:
+            assert ", attending." in run(*args, str(first.pid))
+            [state] = tmp_path.rglob("*.session")
+            sid = state.read_text()
+            t = world.pool_handover()
+            respond = world.lifecycle.respond
+            respond(actor, t.id, "claim", session=sid)
+            respond(world.ben, t.id, "approve_claim")
+            respond(world.ben, t.id, "release", outcome="Stop")
+            assert respond(world.carol, t.id, "claim").holder == world.carol.name
+            other = run(*args, str(os.getpid()))
+            assert not any(op == "session_heartbeat" and q.get("ack_notices")
+                           for op, q, _ in requests)
+            assert "Pause" in other and t.id not in other
+            assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
+            ops = register_agora_tools(
+                FastMCP("concurrent"), world.agora, limiter=None,
+                get_principal=lambda: world.ctx.principal_lookup(actor.name))
+            beat = ops["agora_session_heartbeat"]
+            assert beat(session=sid, renew_only=True)["session_notices"] == []
+            assert [n.thread_id for n in world.store.notice_batch(sid)[0]] == [t.id]
+            if delivery == "hook":
+                assert t.id in run(*args, str(first.pid))
+            else:
+                result = beat(session=sid)
+                assert [n["thread_id"] for n in result["session_notices"]] == [t.id]
+                assert result["session_notices"][0]["reason"] == "released"
+            assert not beat(session=sid)["session_notices"]
+            assert t.id not in run(*args, str(first.pid))
+            assert not world.store.notice_batch(sid)[0]
+        finally:
+            first.terminate()
+    assert ", attending." in run(*args, str(os.getpid()))
+    assert state.read_text() == sid
+
+
+def test_busy_attendance_lock_does_not_start_or_confirm(peer, tmp_path):
+    import fcntl
+
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent", str(os.getpid()))
+    assert ", attending." in run(*args)
+    [state] = tmp_path.rglob("*.session")
+    [owner] = state.parent.glob("*.owner")
+    assert owner.stat().st_mode & 0o777 == 0o600
+    with owner.with_suffix(".claim").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "Pause Agora work" in run(*args)
+    assert len([1 for op, _, _ in requests if op == "session_start"]) == 1
+    assert ", attending." in run(*args)
+    assert len([1 for op, _, _ in requests if op == "session_start"]) == 2
+
+
+def test_concurrent_hook_conversations_in_one_launcher(peer, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+
+    def launch(session):
+        return subprocess.run([HOOK, "session-start", "--agent", "codex"],
+                              input=json.dumps({"cwd": os.getcwd(), "session_id": session}),
+                              text=True, capture_output=True, timeout=4, check=True).stdout
+
+    sessions = ["first-private-id", "second-private-id"]
+    with ThreadPoolExecutor(2) as pool:
+        lines = list(pool.map(launch, sessions))
+    [winner] = [i for i, line in enumerate(lines) if "thr_123" in line]
+    assert "Pause Agora work" in lines[1 - winner]
+    assert "Pause Agora work" in launch(sessions[1 - winner])
+    assert "thr_123" in launch(sessions[winner])
+    [owner] = tmp_path.rglob("*.owner")
+    for session in sessions:
+        assert session not in owner.read_text()
+        assert session not in repr(requests)
+    owner.write_text("invalid")
+    assert "Pause Agora work" in launch(sessions[winner])
+    assert sum(op == "session_start" for op, _, _ in requests) == 2
+    assert sum(bool(q.get("ack_notices")) for _, q, _ in requests) == 2
+
+
+@pytest.mark.parametrize("alias", ["endpoint", "remote"])
+def test_reservation_survives_aliases(peer, tmp_path, monkeypatch, alias):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    args = (KB, "agora", "status", "--agent", "codex", "--attend", "--parent")
+    assert ", attending." in run(*args, str(os.getpid()))
+    [saved] = tmp_path.rglob("*.session")
+    replies["session_start"].update(notices=[dict(reason="moved", thread_id="thr_123")],
+                                    notice_receipt="b" * 64)
+    old = os.environ["KB_ENDPOINT"]
+    if alias == "endpoint":
+        monkeypatch.setenv("KB_ENDPOINT", old + "/")
+    else:
+        subprocess.run(["git", "remote", "set-url", "origin", "git@host:one.git"], check=True)
+    with subprocess.Popen(["sleep", "15"]) as rival:
+        try:
+            paused = run(*args, str(rival.pid))
+            assert "Pause Agora work" in paused and "not attending" in paused
+            assert "thr_123" not in paused
+        finally:
+            rival.terminate()
+    assert sum(op == "session_start" for op, _, _ in requests) == 1
+    assert not any(q.get("ack_notices") for _, q, _ in requests)
+    assert list(tmp_path.rglob("*.session")) == [saved]
+    monkeypatch.setenv("KB_ENDPOINT", old)
+    subprocess.run(["git", "remote", "set-url", "origin", "https://host/one.git"], check=True)
+    assert "thr_123" in run(*args, str(os.getpid()))
+    assert [q.get("resume") for op, q, _ in requests if op == "session_start"] == [None, "test-id"]
+
+
+def test_invalid_local_settings_never_imply_attendance(peer, tmp_path):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    config = tmp_path / ".config/kb/agora.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("invalid[")
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert "not attending" in line and "Pause Agora work" in line
+    assert all(op == "status" for op, _, _ in requests)
+
+
+def test_unupgraded_opencode_hook_cannot_attend(peer):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    line = run(KB, "agora", "status", "--agent", "opencode", "--attend",
+               "--parent", str(os.getpid()))
+    assert "not attending" in line and "Pause Agora work" in line
+    assert all(op == "status" for op, _, _ in requests)
+
+
+@pytest.mark.parametrize("error", [OSError, SystemExit])
+@pytest.mark.usefixtures("peer")
+def test_interrupted_owner_replacement_cleans_private_record(local_listener, monkeypatch,
+                                                            error):
+    from contextlib import ExitStack
+
+    cli, client, _ = local_listener
+    client.reservation = client.state.with_suffix("")
+    owner = client.reservation.with_suffix(".owner")
+
+    def fail(*_args):
+        raise error()
+
+    monkeypatch.setattr(cli.os, "replace", fail)
+    before = set(owner.parent.iterdir())
+    with ExitStack() as locks, pytest.raises(error):
+        cli.claim_attendance(client, os.getpid(), "private", locks)
+    assert set(owner.parent.iterdir()) - before == {owner.with_suffix(".claim")}
+
+
+@pytest.mark.usefixtures("peer")
+def test_quick_restart_waits_for_previous_listener(local_listener, monkeypatch):
+    import fcntl
+
+    cli, client, args = local_listener
+    args.parent = os.getpid()
+    args.agent, args.stdout, args.batch, args.quiet_hours = "codex", True, 0, None
+    monkeypatch.setattr(cli, "Client", lambda _: client)
+    started = threading.Event()
+    monkeypatch.setattr(cli, "listen", lambda *_a, **_k: started.set())
+    with client.state.with_suffix(".lock").open("a") as prior:
+        fcntl.flock(prior, fcntl.LOCK_EX)
+        unlock = threading.Timer(2.25, fcntl.flock, (prior, fcntl.LOCK_UN))
+        unlock.start()
+        try:
+            with pytest.raises(ValueError, match="listener failed"):
+                cli.watch(args)
+        finally:
+            unlock.join()
+    assert started.is_set()
+
+
+def test_launcher_lost_during_resume_leaves_stop_notice_unconfirmed(peer):
+    requests, replies, _ = peer
+    replies["status"]["automatic"] = "join"
+    response = replies["session_start"]
+    response.update(notices=[dict(reason="moved", thread_id="thr_123")], notice_receipt="b" * 64)
+    with subprocess.Popen(["sleep", "15"]) as parent:
+        def finish():
+            parent.terminate()
+            parent.wait()
+            return response
+
+        replies["session_start"] = finish
+        try:
+            line = run(KB, "agora", "status", "--agent", "codex", "--attend",
+                       "--parent", str(parent.pid))
+        finally:
+            if parent.poll() is None:
+                parent.terminate()
+    assert "thr_123" in line and "Pause work" in line
+    assert not any(q.get("ack_notices") for _, q, _ in requests)
+
+
+def test_automatic_resume_timeout_pauses_without_confirmation(peer):
+    requests, replies, _ = peer
+    replies["status"].update(automatic="join", attending=True)
+    replies["session_start"] = None
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert "not attending" in line and "Pause Agora work" in line
+    assert any(op == "session_start" for op, _, _ in requests)
+    assert not any(op == "session_heartbeat" for op, _, _ in requests)
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="requires Bun")
+@pytest.mark.parametrize("major", ["1", "2"])
+@pytest.mark.parametrize("cache", ["protected", "mixed"])
+def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major, cache):
+    dest = tmp_path / "plugin"
+    subprocess.run([KB, "enforce", "install", "--agent", "opencode",
+                    "--settings", str(dest)], check=True,
+                   env={**os.environ, "KB_OPENCODE_MAJOR": major})
+    plugin = dest / "data-olympus-gate.ts"
+    plugin.write_text(plugin.read_text().replace('"node:child_process"', '"./fake.ts"'))
+    (dest / "fake.ts").write_text("""
+        export const execFileSync = () => ""
+        export let calls = 0
+        export let finish
+        export function execFile(_, args, options, done) {
+          calls++
+          if (calls === 1) finish = done
+          else if (process.env.CACHE_CASE === "mixed" &&
+                   options.env.KB_AGORA_HOOK_SESSION !== "other0")
+            done(null, "Agora is on for project:demo. Ready.")
+          else done(null, "Agora is on for project:demo. Pause Agora work.")
+        }
+    """)
+    script = tmp_path / "pressure.ts"
+    script.write_text("""
+        import {calls, finish} from "./plugin/fake.ts"
+        const mod = await import("./plugin/data-olympus-gate.ts")
+        let invoke
+        if (mod.default) {
+          let transform
+          await mod.default.setup({
+            location: {directory: process.cwd()},
+            session: {hook: (key, fn) => { if (key === "context") transform = fn }},
+            tool: {hook: () => {}},
+          })
+          invoke = async sessionID => {
+            const input = {sessionID, system: []}
+            await transform(input)
+            return input.system.map(s => s.text).join(" ")
+          }
+        } else {
+          const hooks = await mod.DataOlympusGate({directory: process.cwd()})
+          invoke = async sessionID => {
+            const out = {system: []}
+            await hooks["experimental.chat.system.transform"]({sessionID}, out)
+            return out.system.join(" ")
+          }
+        }
+        const mixed = process.env.CACHE_CASE === "mixed"
+        async function add(i) {
+          const line = await invoke("other" + i)
+          if (mixed && i > 0) {
+            if (line !== "Agora is on for project:demo. Ready.")
+              throw Error("ordinary startup changed: " + line)
+          } else if (!line.includes("Pause")) {
+            throw Error("missing pause " + i)
+          }
+          const count = mixed ? i + 2 : Math.min(i + 2, 256)
+          if (calls !== count) throw Error("unexpected startup count " + calls)
+        }
+        const original = invoke("owner")
+        for (let i=0; i<256; i++) await add(i)
+        let early = false
+        const overlapping = invoke("owner").then(line => { early=true; return line })
+        await Bun.sleep(5)
+        if (early) throw Error("owner check was evicted")
+        finish(null, "Agora is on for project:x. Pause work. Stop work on these hand-overs thr_1.")
+        if (!(await original).includes("thr_1")) throw Error("original missed stop")
+        if (!(await overlapping).includes("Pause work")) throw Error("overlap missed stop")
+        for (let i=256; i<520; i++) await add(i)
+        const before = calls
+        const later = await invoke("owner")
+        if (!later.includes("Pause work") || later.includes("thr_1") || calls !== before)
+          throw Error("acknowledged pause was evicted")
+        if (!(await invoke("other0")).includes("Pause Agora work") || calls !== before)
+          throw Error("rival pause was evicted")
+        if (mixed) {
+          if ((await invoke("other519")) !== "" || calls !== before)
+            throw Error("most recent completion was evicted")
+          if ((await invoke("other1")) !== "Agora is on for project:demo. Ready."
+              || calls !== before + 1)
+            throw Error("oldest ordinary completion was not evicted")
+        }
+    """)
+    subprocess.run(["bun", "run", str(script)], cwd=tmp_path, check=True, timeout=8,
+                   env={**os.environ, "CACHE_CASE": cache})

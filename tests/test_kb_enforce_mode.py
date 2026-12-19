@@ -52,3 +52,18 @@ def test_opencode_status_detects_stale(tmp_path):
         "// data-olympus-enforce (managed) v0\nexport const x = 1\n")
     r = _run("status", "--agent", "opencode", "--settings", str(plugdir))
     assert "stale" in r.stdout.lower()
+
+
+def test_opencode_upgrade_from_rc6_requires_session_forwarding(tmp_path, monkeypatch):
+    for major in ("1", "2"):
+        monkeypatch.setenv("KB_OPENCODE_MAJOR", major)
+        dest = tmp_path / major
+        dest.mkdir()
+        plugin = dest / "data-olympus-gate.ts"
+        plugin.write_text(f"// data-olympus-enforce (managed) v2 (opencode {major})\n")
+        args = ("--agent", "opencode", "--settings", str(dest))
+        assert "stale" in _run("status", *args).stdout
+        assert "stale" in _run("doctor", *args).stdout
+        assert _run("install", *args).returncode == 0
+        assert "stale" not in _run("status", *args).stdout
+        assert "KB_AGORA_HOOK_SESSION: session" in plugin.read_text()

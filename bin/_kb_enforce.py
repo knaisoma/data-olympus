@@ -23,7 +23,7 @@ SHIM_VERSION = "1"
 HOOK_BIN = str(Path(__file__).resolve().parent / "kb-enforce-hook")
 PLUGIN_SRC = Path(__file__).resolve().parent / "opencode" / "data-olympus-gate.ts"
 PLUGIN_NAME = "data-olympus-gate.ts"
-PLUGIN_VERSION = "2"
+PLUGIN_VERSION = "3"
 
 
 def _home() -> str:
@@ -333,8 +333,8 @@ class OpenCodeProvider:
             plugin = shared.partition("export const DataOlympusGate:")[0] + marker + modern
         else:
             plugin = shared
-        dest.write_text(plugin.replace("(managed) v2", f"(managed) v{PLUGIN_VERSION} "
-                                       f"(opencode {major})", 1))
+        marker = f"(managed) v{PLUGIN_VERSION}"
+        dest.write_text(plugin.replace(marker, f"{marker} (opencode {major})", 1))
         print(
             f"installed data-olympus enforcement (v{PLUGIN_VERSION}) into {dest} "
             f"[opencode, tier=hard]"

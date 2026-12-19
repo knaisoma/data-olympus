@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from data_olympus.agora.access import project_of
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import (
+    INSTANCE,
     AgentSession,
     CommitResult,
     Contact,
@@ -753,9 +754,15 @@ class SQLiteAgoraStore:
                 self._store_thread(conn, stored, stored.version)
             if membership is not None:
                 self._put_membership(conn, membership)
-                if (isinstance(expected_membership, Membership)
-                        and expected_membership.state in ("invited", "active")
-                        and membership.state in ("removed", "blocked")):
+                # An agent can inherit membership without a row, including
+                # after an unblock. A project block must refresh its inbox too.
+                prior = (expected_membership.state
+                         if isinstance(expected_membership, Membership) else None)
+                loses_access = (prior in ("active", "invited")
+                                and membership.state in ("removed", "blocked"))
+                blocks_project = (membership.state == "blocked" and prior != "blocked"
+                                  and membership.project != INSTANCE)
+                if loses_access or blocks_project:
                     # Former members cannot read the scoped event. Send only a
                     # refresh signal to the affected inboxes in this transaction.
                     self._insert_event(conn, EventSpec(

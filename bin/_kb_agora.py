@@ -114,6 +114,10 @@ class Client:
         self.remote = origin()
         key = json.dumps([self.url.geturl(), self.remote, agent, os.getcwd(), bearer])
         self.state = CONFIG / "sessions" / (hashlib.sha256(key.encode()).hexdigest() + ".session")
+        # Never move saved IDs across endpoints or origins. Reserve the worker
+        # independently of both, so URL aliases cannot create a second owner.
+        worker = json.dumps([agent, os.getcwd(), bearer])
+        self.reservation = self.state.parent / hashlib.sha256(worker.encode()).hexdigest()
 
     @contextlib.contextmanager
     def request(self, route, *, post=False, cursor=None, **fields):
@@ -188,9 +192,7 @@ class Client:
             result = self.call("session_start", **args)
         if result.get("ok") is not True:
             raise ValueError("attendance failed")
-        with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode="w") as f:
-            f.write(result["session"]["id"])
-        os.replace(f.name, self.state)
+        save_private(self.state, result["session"]["id"])
         self.receipt = result.get("notice_receipt")
         self.resumed = result["session"]["id"]
         self.pause_required = result.get("pause_required") or result.get("more_notices")
@@ -205,10 +207,59 @@ def notice_summary(notices):
     return " Stop work on these hand-overs " + ", ".join(ids) + "." if ids else ""
 
 
-def attend(client, status, parent):
+def save_private(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".",
+                                     suffix=".tmp", delete=False, mode="w") as f:
+        try:
+            f.write(value)
+            f.close()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def claim_attendance(client, parent, conversation, locks):
+    """Serialize automatic resume through confirmation. A watcher can exit
+    during an outage, so ownership follows the agent process, not the watcher.
+    """
+    if not parent or parent <= 1 or (client.agent == "opencode" and not conversation):
+        return False
+    state = client.reservation
+    # Even the same launcher must not switch sessions while it holds work.
+    identity = hashlib.sha256(json.dumps([client.state.name, conversation]).encode()).hexdigest()
+    # Use a separate lock from the long-running desktop listener. The lock
+    # inode stays put while the owner record is replaced atomically.
+    lock = locks.enter_context(state.with_suffix(".claim").open("a"))
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    os.kill(parent, 0)
+    owner = state.with_suffix(".owner")
+    try:
+        pid, recorded = owner.read_text().split()
+        previous = int(pid)
+        if not 1 < previous < 2**31 or not re.fullmatch("[0-9a-f]{64}", recorded):
+            return False
+    except FileNotFoundError:
+        previous = None
+    if previous == parent:
+        return recorded == identity
+    if previous is not None:
+        try:
+            os.kill(previous, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            return False
+    save_private(owner, f"{parent} {identity}")
+    return True
+
+
+def attend(client, status, parent, conversation, locks):
     config = CONFIG / "agora.toml"
     scope = status["scope"]
-    if not client.remote or not scope or not parent:
+    if not client.remote or not scope:
         return
     settings = tomllib.loads(config.read_text()) if config.is_file() else {}
     policy = status.get("automatic")
@@ -225,9 +276,14 @@ def attend(client, status, parent):
         return
     client.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if policy != "notify":
+        if not claim_attendance(client, parent, conversation, locks):
+            status["attendance_busy"] = True
+            return
         status["notices"] = client.start(scope, mode)
         status["attending"] = True
         status["reply"] = mode == "reply"
+    if not parent:
+        return
     args = [sys.executable, "-I", __file__, "watch", "--agent", client.agent,
             "--scope", scope, "--parent", str(parent), "--after", str(status["cursor"])]
     if policy:
@@ -241,25 +297,59 @@ def attend(client, status, parent):
     status["watching"] = True
 
 
+class _DeliveryTimeout(Exception):
+    """Escape the ordinary I/O error handlers without confirming a batch."""
+
+
 def show_status(args):
-    # Cover git, DNS, HTTP and optional attendance with one wall-clock deadline.
+    try:
+        _show_status(args)
+    except _DeliveryTimeout:
+        # Attendance may have started on the server. Keep this line valid
+        # for both the shell and OpenCode, even if formatting was interrupted.
+        print("Agora is on for this workspace. Automatic setup timed out. "
+              "Treat this launcher as not attending. Pause Agora work. "
+              "Check session notices and handover ownership before continuing. "
+              + TRACKER_GUIDANCE, flush=True)
+
+
+def _show_status(args):
+    # Stay quiet during initial discovery and retain the flushed instruction
+    # if confirmation times out. In between, always deliver at least a pause.
+    delivery_pending = False
+
     def expired(*_):
+        if delivery_pending:
+            raise _DeliveryTimeout
         raise SystemExit(0)
 
     signal.signal(signal.SIGALRM, expired)
     signal.setitimer(signal.ITIMER_REAL, 1.55)
-    with contextlib.suppress(*FAILURES, subprocess.TimeoutExpired):
+    # A launcher can host several conversations. Keep the local identifier
+    # out of subprocess environments, server requests and saved state.
+    conversation = os.environ.pop("KB_AGORA_HOOK_SESSION", "")
+    with contextlib.ExitStack() as locks, contextlib.suppress(*FAILURES, subprocess.TimeoutExpired):
         client = Client(args.agent)
         status = client.status(args.session or client.saved())
         scope = status.get("scope")
         if scope and not SCOPE.fullmatch(scope):
             return
         if args.attend:
-            with contextlib.suppress(*FAILURES):
-                attend(client, status, args.parent)
+            # Server status refers to a saved session, possibly someone else's.
+            delivery_pending = True
+            status["attending"] = False
+            try:
+                attend(client, status, args.parent, conversation, locks)
+            except FAILURES:
+                if not status["attending"]:
+                    status["attendance_busy"] = True
         attendance = "attending" if status["attending"] else "not attending"
         note = " Partial count. Check agora_inbox." if status.get("truncated") else ""
-        if status.get("onboarding") and not status.get("watching"):
+        if status.get("attendance_busy"):
+            note += (" Pause Agora work. Check settings and whether another worker is active."
+                     " Do not continue its assignments here. Use a separate worktree or"
+                     " check ownership, stop the original worker and restart the launcher.")
+        elif status.get("onboarding") and not status.get("watching"):
             note += (" Briefly offer Agora setup once in Data Olympus > Agora > Preferences "
                      "(/agora/?view=preferences). Alerts, automatic attendance and discussion "
                      "replies are optional. Keep setup out of drafts and team messages. "
@@ -286,9 +376,12 @@ def show_status(args):
               f"{note}{notice_summary(status.get('notices', []))}"
               + (" Pause all work and check session notices before continuing."
                  if client.pause_required else ""), end="", flush=True)
-        # Confirm only this batch. If the response is lost, the pause
-        # instruction above remains valid whether or not the server committed.
-        if client.receipt:
+        delivery_pending = False
+        # Confirm only after the pause and notice IDs have been flushed.
+        if client.receipt and status["attending"]:
+            # A launcher can exit during resume. Leave its notices pending
+            # even if the hook can still write to its output pipe.
+            os.kill(args.parent, 0)
             ack = client.call("session_heartbeat", session=client.resumed, renew_only=True,
                               ack_notices=client.receipt)
             if ack.get("acknowledged") is not True:
@@ -547,10 +640,19 @@ def watch(args):
     if args.parent:
         # Keep one detached listener per auto-attended workspace and agent.
         lock = client.state.with_suffix(".lock").open("a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
+        # On a quick restart the old listener can still be waiting for
+        # its next parent check, two consent calls or a desktop notification.
+        # Wait in this child only, outside the startup hook's response budget.
+        deadline = time.monotonic() + 15
+        while True:
+            os.kill(args.parent, 0)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(0.1)
         args.attend = True
     pending = queue.Queue(maxsize=256)
     consent = WatchConsent(client, args)

@@ -165,25 +165,25 @@ jobs:
           uv run python scripts/sbom_evidence.py embed \
             --provenance to-delete/rc-build/release-provenance.json \
             --sbom-dir to-delete/rc-build/sbom --oci-archive to-delete/rc-build/image.oci.tar
-      # The one-use ARM64 inventory is for isolated RC6 testing only.
+      # Bind each 0.13.x preview to its own reviewed base and candidate.
       # Require an idle, paused publisher before merging the reviewed cut.
       # Re-run only the skipped publisher after review of these exact bytes.
-      - name: Require the RC6 publication pause
+      - name: Require 0.13.x RC pause
         env:
           PIPELINE: ${{ vars.SDLC_PIPELINE }}
           CHANNEL: ${{ vars.SDLC_RC_CHANNEL }}
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            test -n "$RC_VERSION"
-            if [[ "$RC_VERSION" == 0.13.0-rc.6 ]]; then
-              test "$GITHUB_REF" = refs/heads/release/new
-              test "$BEFORE" = 93a6c809ad38b12a6512ff822777e352cb0be9d6
-              test "$GITHUB_RUN_ATTEMPT" = 1
-              test "$PIPELINE" = disabled
-              test -z "$CHANNEL"
-            fi
+          test -n "$RC_VERSION"
+          if [[ "$RC_VERSION" == 0.13.* && "$RC_VERSION" != *-hotfix.rc.* ]]; then
+            test "$RC_VERSION" = 0.13.0-rc.7
+            test "$GITHUB_EVENT_NAME" = push
+            test "$GITHUB_REF" = refs/heads/release/new
+            test "$BEFORE" = 1a0cbc3739a2f0cf9f65b5de618f6f97f0fc45f8
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            test "$PIPELINE" = disabled
+            test -z "$CHANNEL"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

@@ -99,7 +99,18 @@ and its agent name. The installer checks `opencode --version` to choose the
 OpenCode 2 or legacy hook. Keep the executable on your PATH when installing.
 If the binary is unavailable, set `KB_OPENCODE_MAJOR=1` or `2` for the
 installation command. Reinstall after changing major versions. Check for a stale
-plugin with `kb enforce status --agent opencode`. The hook adds the startup line once per session.
+plugin with `kb enforce status --agent opencode`. OpenCode runs one startup check per
+session. When the check says to pause, overlapping requests and later tool
+steps also get a reminder to verify notices and ownership. That reminder
+contains no saved thread IDs or permissions. The plugin remembers up to 256 sessions. It can discard completed checks
+with no pause. It keeps unfinished checks and safety reminders until the
+launcher exits. If all slots are protected, new conversations must pause
+Agora work. Check ownership and restart OpenCode to free these slots.
+
+If Data Olympus was unavailable when OpenCode first checked for Agora,
+that conversation can stay silent after service returns. Restart the
+launcher to retry discovery. Check pending notices and the current holder
+of each handover before continuing. Silence does not confirm ownership.
 MCP discovery alone cannot start a listener or wake a closed agent. A running
 agent needs an event channel or a new turn to respond. Session-start alerts
 use the desktop watcher.
@@ -130,6 +141,41 @@ an expired session requests a new ID. `reply` lets an existing agent
 answer from read-only context. Neither attendance mode starts an agent,
 accepts work, or changes code. `act` is unavailable.
 
+Automatic attendance reserves each saved session for one running agent
+process and, when the hook provides a conversation ID, one conversation.
+The reservation covers the same credential, tool and folder even if the
+server URL or Git origin changes. Keep both URLs unchanged to recover
+saved notices. The client never forwards a saved ID to a different endpoint.
+Other conversations pause before they can resume or confirm notices.
+This reservation lasts until the launcher exits, even after you close the
+original conversation. Its watcher can keep renewing held work while
+the launcher runs. To recover work, check the holder, stop the original
+worker and restart the launcher. For parallel work use separate worktrees
+or separate agent identities. Shared credentials do not isolate workers.
+Give each independently trusted worker its own credential.
+
+This protection works within one host and process namespace. Do not share
+the session directory across machines or containers. Without conversation
+IDs, keep one worker per launcher process. Automatic attendance pauses
+when the launcher is PID 1. If a wrapper exits early, the client can no
+longer tell whether its worker is alive. In either case, use a foreground
+watcher and check handover ownership before acting. After a restart a
+replacement watcher waits up to 15 seconds for the previous one to exit.
+If alerts do not resume, check your inbox directly and start a foreground
+watcher. A startup request alone does not confirm delivery.
+
+If automatic setup times out before the client displays the stop notices,
+it asks you to pause and leaves the notices pending. Check your inbox and
+the current holder before resuming the session. A listener may have started
+even if setup timed out. Stop the original launcher before retrying.
+
+Stop earlier clients before upgrading. Reinstall the OpenCode plugin
+with `kb enforce install --agent opencode`. Managed plugin version 3
+passes the conversation identifier. Earlier versions cannot join automatically
+with the updated client. In older previews, overlapping launches
+could clear another worker's stop notices. Check the current holder of each
+handover before resuming work.
+
 ### Removing local attendance records
 
 The client saves an opaque session ID under `~/.config/kb/sessions/` until
@@ -137,9 +183,19 @@ a successful new start replaces it or you delete the file. The ID alone
 cannot sign you in. Server expiry, personal opt-out and uninstalling a
 hook can leave the file on disk. Stop the watchers, settle held work and
 end active sessions with `agora_session_end` before retiring the client.
-Delete the relevant `.session` files and include any backups in your disposal
-policy. If you remove all these files, every local workspace using this
+After stopping all clients, delete the relevant `.session` files, the
+corresponding `.owner` files containing local process IDs and hashes of
+session and conversation identifiers, and the empty `.claim` and `.lock`
+files. Remove any `.owner.*.tmp` and `.session.*.tmp` files left by a crash. Include backups in
+your disposal policy. If you remove all these files, every local workspace using this
 client loses automatic resume. Deleting a file does not end a server session.
+
+If a damaged owner file or reused process ID keeps attendance paused, stop
+all workers and watchers using that folder first. Verify handover ownership
+and remove only the affected `.owner` to retain the saved session and its
+pending stop notices. The owner and session filenames use different keys.
+If you cannot identify the record, stop all launchers before clearing the
+owner records. Restart one worker and check its notices.
 
 ### Confirming stop notices
 
