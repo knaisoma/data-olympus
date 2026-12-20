@@ -25,6 +25,19 @@ It governs *decisions*, not code. When an agent is about to make a choice (a lib
 - **Queryable by status, tier, and type.** Filter by `status: accepted`, `tier: T1`, or `type: decision` without post-processing. The `supersedes` chain makes it possible to trace decision history across the graph.
 - **Tested with official OKF tooling.** CI pins an exact Google OKF revision and proves both consumption directions over committed fixtures. The pin, fixture checksum, and Apache 2.0 license provenance live in `tests/okf/reference.json`.
 
+## Works with
+
+Select an agent for setup instructions or its enforcement tier for details on what it can block.
+
+| Coding agent | Enforcement tier |
+|---|---|
+| [Claude Code](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
+| [Codex](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
+| [Gemini](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
+| [OpenCode](docs/adoption.md#manual-per-agent-registration) | [hard (with caveat)](docs/enforcement.md#per-agent-providers) |
+| [Copilot CLI](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |
+| [Copilot IDE](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |
+
 ## Quickstart
 
 Requires Python 3.13+ and [`uv`](https://docs.astral.sh/uv/). Run the stable CLI

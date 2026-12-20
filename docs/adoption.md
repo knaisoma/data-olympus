@@ -463,6 +463,18 @@ top-level `mcp` key in `~/.config/opencode/opencode.json`):
 Restart each agent's session after registering. Verify by asking it to call
 `kb_search`.
 
+**Copilot CLI** and **Copilot IDE** use advisory instructions. Run the command
+for your agent from the repository root. The CLI instructions apply to your
+user account. The IDE instructions apply only to the current repository.
+
+```bash
+./bin/kb enforce install --agent copilot-cli
+./bin/kb enforce install --agent copilot-ide
+```
+
+These commands install instructions only. They do not register an MCP server
+or block edits.
+
 The `kb` CLI in `bin/kb` is a thin client for the same HTTP API. Set
 `KB_ENDPOINT` and use it from the shell or from agent-invoked scripts:
 
