@@ -1,9 +1,16 @@
 """Browser surface of Agora. Exercise the real FastMCP routes and store."""
+import asyncio
 import re
+import threading
 
 import httpx
 import pytest
 
+from data_olympus.agora import rest, web
+from data_olympus.agora.rest import _frame
+from data_olympus.agora.sqlite_store import SQLiteAgoraStore
+from data_olympus.agora.threads import ThreadService
+from data_olympus.index import Index
 from tests.test_agora_mcp import PRINCIPALS, _app
 from tests.test_agora_rest import ANA, ROOT
 
@@ -30,6 +37,178 @@ async def login(c, token="t-ana"):
     board = await c.get(UI)
     assert "Catch-up board" in board.text
     return board
+
+
+async def test_board_read_budget_with_linked_agents_and_projects(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch,
+):
+    principals = [PRINCIPALS[0]] + [
+        {"name": f"agent-{i}", "token": f"sample-{i}", "owner": "ana"} for i in range(13)
+    ]
+    categories = {f"project:example-{i}" for i in range(13)}
+    categories.update(f"stack:example-{i}" for i in range(5))
+    monkeypatch.setattr(Index, "list_categories", lambda _self: categories)
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    connect = SQLiteAgoraStore._connect
+    opened = 0
+    reads = 0
+    scans = 0
+    collect = ThreadService._collect_inbox
+
+    def scan(*args, **kwargs):
+        nonlocal scans
+        scans += 1
+        return collect(*args, **kwargs)
+
+    def trace(sql):
+        nonlocal reads
+        if sql.lstrip().upper().startswith(("SELECT", "WITH")):
+            reads += 1
+
+    def counted(store):
+        nonlocal opened
+        opened += 1
+        conn = connect(store)
+        conn.set_trace_callback(trace)
+        return conn
+
+    monkeypatch.setattr(SQLiteAgoraStore, "_connect", counted)
+    monkeypatch.setattr(ThreadService, "_collect_inbox", scan)
+    agora = app._dolympus_state.agora
+    owner = agora.ctx.participant_for("ana")
+    for project in sorted(categories):
+        if project.startswith("project:"):
+            agora.access.resolve_scope(owner, project, claim=True)
+    async with client(app) as c:
+        await login(c)
+        # Exercise all three readers. Count work, independent of CI speed.
+        for url, headers in ((UI, {}), (UI + "notifications", {}), (ROOT + "status", ANA)):
+            opened = reads = scans = 0
+            assert (await c.get(url, headers=headers)).status_code == 200
+            assert opened < 40
+            assert scans == 1
+            assert reads < 700
+
+        cursor = agora.ctx.store.max_event_seq()
+        for i in range(20):
+            agent = agora.ctx.participant_for(f"agent-{i % 13}")
+            agora.threads.post(agent, scope="universal", kind="question", audience="everyone",
+                               title=f"Public question {i}", body="Any ideas?")
+        opened = reads = scans = 0
+        board = await c.get(UI)
+        assert "Public question 19" in board.text.split("<h2>Unseen activity</h2>")[1]
+        assert scans == 1
+        assert reads < 850
+
+        opened = 0
+        events = agora.events.list_for(owner, after_seq=cursor)
+        assert len(events) == 20
+        assert opened < 10
+        opened = 0
+        assert all(_frame(agora, owner, event, set()) for event in events)
+        assert opened == len(events)
+
+
+@pytest.mark.parametrize("local", [False, True])
+async def test_busy_readers_leave_logout_available_and_recheck_queued_sessions(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, local,
+):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=None if local else PRINCIPALS)
+    async with client(app) as c:
+        if local:
+            c.base_url = "http://127.0.0.1"
+        page = await c.get(UI) if local else await login(c)
+        assert "Catch-up board" in page.text
+        headers = {} if local else ANA
+        busy = asyncio.Event()
+        release = asyncio.Event()
+        started = []
+        offload = web._offload
+
+        async def hold(fn, *args, **kwargs):
+            if fn in (web.views.render, web.views.notifications, rest.status):
+                started.append(fn)
+                if len(started) == 2:
+                    busy.set()
+                await release.wait()
+            return await offload(fn, *args, **kwargs)
+
+        monkeypatch.setattr(web, "_offload", hold)
+        monkeypatch.setattr(rest, "_offload", hold)
+        active = asyncio.gather(c.get(UI), c.get(ROOT + "status", headers=headers))
+        await asyncio.wait_for(busy.wait(), 5)
+        with monkeypatch.context() as short:
+            short.setattr(rest, "READ_WAIT_SECONDS", 0.02)
+            overloaded = await asyncio.wait_for(asyncio.gather(
+                c.get(UI), c.get(UI + "notifications"), c.get(ROOT + "status", headers=headers)), 2)
+            for response in overloaded:
+                assert response.status_code == 503
+                assert int(response.headers["Retry-After"]) > 0
+            assert overloaded[-1].json()["error"] == "unavailable"
+        waiting = asyncio.Queue()
+        acquire = asyncio.Semaphore.acquire
+
+        async def observe(slots):
+            if slots.locked():
+                waiting.put_nowait(slots)
+            return await acquire(slots)
+
+        monkeypatch.setattr(asyncio.Semaphore, "acquire", observe)
+        queued = asyncio.gather(c.get(UI), c.get(UI + "notifications"))
+        try:
+            first = await asyncio.wait_for(waiting.get(), 2)
+            assert await asyncio.wait_for(waiting.get(), 2) is first
+            assert not queued.done()
+            data = {"action": "logout", "csrf": csrf(page)}
+            assert (await asyncio.wait_for(c.post(UI, data=data), 5)).status_code == 303
+        finally:
+            release.set()
+        in_flight, status = await active
+        assert in_flight.status_code == 403
+        assert status.status_code == 200
+        board, alerts = await asyncio.wait_for(queued, 5)
+        assert len(started) == 2
+        assert board.status_code == alerts.status_code == 403
+        assert (await c.get(ROOT + "status", headers=headers)).status_code == 200
+
+
+async def test_cancelled_browser_request_holds_slot_until_render_finishes(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch,
+):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with client(app) as c:
+        await login(c)
+        loop = asyncio.get_running_loop()
+        started = asyncio.Queue()
+        release = threading.Event()
+        finished = asyncio.Queue()
+
+        def render(*_args, **_kwargs):
+            loop.call_soon_threadsafe(started.put_nowait, True)
+            try:
+                assert release.wait(5)
+                return "done"
+            finally:
+                loop.call_soon_threadsafe(finished.put_nowait, True)
+
+        monkeypatch.setattr(web.views, "render", render)
+        first = asyncio.create_task(c.get(UI))
+        second = asyncio.create_task(c.get(UI))
+        try:
+            for _ in range(2):
+                await asyncio.wait_for(started.get(), 2)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(first, 1)
+            monkeypatch.setattr(rest, "READ_WAIT_SECONDS", 0.05)
+            response = await asyncio.wait_for(c.get(ROOT + "status", headers=ANA), 2)
+            assert response.status_code == 503
+        finally:
+            release.set()
+            await asyncio.gather(first, second, return_exceptions=True)
+        for _ in range(2):
+            await asyncio.wait_for(finished.get(), 2)
+        assert (await c.get(UI)).text == "done"
 
 
 @pytest.mark.parametrize("settings", [{"agora_enabled": False}, {"read_only": True}])

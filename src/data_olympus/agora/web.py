@@ -29,11 +29,17 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from data_olympus.agora.bundle import Agora
+    from data_olympus.agora.rest import ReadSlots
     from data_olympus.index import Index
     from data_olympus.principals import PrincipalRegistry
     from data_olympus.ui import Shell
 
 ROOT = views.SECTION.root
+
+
+def _busy() -> HTMLResponse:
+    return HTMLResponse(views.problem("Agora is busy. Please retry in a few seconds."),
+                        status_code=503, headers={**HEADERS, "Retry-After": "2"})
 
 
 async def _form(request: Request, session: Session | None, limit: int) -> dict[str, str]:
@@ -94,7 +100,7 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                  operations: dict[str, Callable[..., dict[str, Any]]], idx: Index,
                  connections: Counter[str], max_body_bytes: int, shell: Shell,
                  oidc_config: str = "", client_secret: str = "", *,
-                 limiter: SlidingWindowLimiter | None) -> None:
+                 limiter: SlidingWindowLimiter | None, read_slots: ReadSlots) -> None:
     from data_olympus.server import _current_principal
 
     shell.sections.append(views.SECTION)
@@ -199,14 +205,27 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             if request.method == "POST":
                 return await submit(request, sid, session)
             pending = Response()
+            existing = session is not None
             if session is None:
                 session = sessions.issue(pending, None if auth else registry.resolve(None))
             if session.principal:
-                actor = participant(agora, session.principal, "")
-                page = await _offload(views.render, agora, actor, session.csrf,
-                                      dict(request.query_params), auth,
-                                      idx if session.principal.has(CAP_READ) else None, shell,
-                                      session.display_name, activity_id=session.activity_id)
+                principal = session.principal
+                actor = participant(agora, principal, "")
+
+                async def render_page() -> str:
+                    if existing and sessions.get(sid) is not session:
+                        raise AgoraError("forbidden", "Session changed. Reload the page.")
+                    result: str = await _offload(
+                        views.render, agora, actor, session.csrf, dict(request.query_params),
+                        auth, idx if principal.has(CAP_READ) else None, shell,
+                        session.display_name, activity_id=session.activity_id)
+                    return result
+
+                page = await read_slots.run(render_page)
+                if page is None:
+                    return _busy()
+                if existing and sessions.get(sid) is not session:
+                    raise AgoraError("forbidden", "Session changed. Reload the page.")
             else:
                 page = views.login(session.csrf, request.query_params.get("view") == "preferences",
                                    bool(oidc_config), allow_token)
@@ -220,17 +239,26 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
 
     @app.custom_route(ROOT + "notifications", methods=["GET"])
     async def notifications(request: Request) -> Response:
-        session = sessions.get(request.cookies.get(sessions.key, ""))
+        sid = request.cookies.get(sessions.key, "")
+        session = sessions.get(sid)
         if (not trusted_transport(request) or not session or not session.principal
                 or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
             return Response(status_code=403, headers=HEADERS)
         actor = participant(agora, session.principal, "")
         try:
-            if await _offload(disabled, agora, actor):
+            async def render_notifications() -> str:
+                if sessions.get(sid) is not session or await _offload(disabled, agora, actor):
+                    raise AgoraError("forbidden")
+                result: str = await _offload(views.notifications, agora, actor, session.csrf,
+                                            request.query_params.get("scope", ""),
+                                            activity_id=session.activity_id)
+                return result
+
+            content = await read_slots.run(render_notifications)
+            if content is None:
+                return _busy()
+            if sessions.get(sid) is not session:
                 raise AgoraError("forbidden")
-            content = await _offload(views.notifications, agora, actor, session.csrf,
-                                     request.query_params.get("scope", ""),
-                                     activity_id=session.activity_id)
             return HTMLResponse(content, headers=HEADERS)
         except AgoraError:
             return Response(status_code=403, headers=HEADERS)

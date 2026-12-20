@@ -122,23 +122,39 @@ class Access:
     def require_active(self, actor: Participant) -> None:
         self.require(not self.excluded(actor), "Agora access is blocked")
 
-    def is_effective_member(self, project: str, name: str) -> bool:
+    def _membership_holder(self, name: str) -> str | None:
+        """Whose active projects count for this participant, subject to local blocks."""
         rec = self.ctx.known(name)
-        if rec is None:
-            return False
-        if self.instance_blocked(name) or self._blocked(project, name):
-            return False
+        if rec is None or self.instance_blocked(name):
+            return None
         if rec.kind == "agent" and rec.owner:
             owner = rec.owner
-            if self.instance_blocked(owner) or self._blocked(project, owner):
-                return False
+            if self.instance_blocked(owner):
+                return None
             owner_rec = self.ctx.known(owner)
             if owner_rec is None or owner_rec.kind != "person":
-                return False
-            m = self._membership(project, owner)
-            return m is not None and m.state == "active"
-        m = self._membership(project, name)
+                return None
+            return owner
+        return name
+
+    def is_effective_member(self, project: str, name: str) -> bool:
+        holder = self._membership_holder(name)
+        if holder is None or (holder != name and self._blocked(project, name)):
+            return False
+        m = self._membership(project, holder)
         return m is not None and m.state == "active"
+
+    def effective_projects(self, name: str) -> set[str]:
+        """Bulk counterpart of is_effective_member for one scope listing."""
+        holder = self._membership_holder(name)
+        if holder is None:
+            return set()
+        memberships = self.ctx.store.list_memberships
+        active = {m.project for m in memberships(participant=holder) if m.state == "active"}
+        if holder != name:
+            active.difference_update(m.project for m in memberships(participant=name)
+                                     if m.state == "blocked")
+        return active
 
     def is_project_owner(self, actor: Participant, project: str) -> bool:
         """An admin, or a person holding an active owner membership."""
@@ -150,6 +166,21 @@ class Access:
         return m is not None and m.state == "active" and m.role == "owner"
 
     # --- visibility ---------------------------------------------------------
+    def readable_scopes(self, actor: Participant, scopes: list[Scope]) -> list[Scope]:
+        """Filter a listing in bulk. Thread reads still recheck current access."""
+        if self.excluded(actor):
+            return []
+        if not self.ctx.settings.auth_on or actor.admin:
+            return scopes
+        projects = self.effective_projects(actor.name)
+        return [s for s in scopes if s.tier in ("T1", "T2") or project_of(s.id) in projects]
+
+    def readable_stored_ids(self, actor: Participant) -> set[str]:
+        """Stored scopes for event and headline queries, including universal."""
+        with self.ctx.store.read_batch():
+            self.scope_record("universal")  # seed before listing on a new store
+            return {s.id for s in self.readable_scopes(actor, self.ctx.store.list_scopes())}
+
     def can_read_scope(self, actor: Participant, scope: Scope) -> bool:
         if self.excluded(actor):
             return False

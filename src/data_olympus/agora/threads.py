@@ -627,6 +627,11 @@ class ThreadService:
             invites = self.invitations(actor)
             return invites[offset:end], len(invites) > end
         self.handovers.run_timers()
+        with self.ctx.store.read_batch():
+            return self._collect_inbox(actor, offset, end)
+
+    def _collect_inbox(self, actor: Participant, offset: int,
+                       end: int) -> tuple[builtins.list[InboxItem], bool]:
         names = [actor.name]
         if actor.kind == "person":
             names += [n for n in self.ctx.agents_of(actor.name) if n != actor.name]
@@ -721,6 +726,13 @@ class ThreadService:
                 truncated = True
             for t in recent[:_FETCH]:
                 threads.setdefault(t.id, t)
+        if name != actor.name:
+            # Keep the original scan bounds, but skip general activity that
+            # can never create an action for a linked agent or its owner.
+            threads = {tid: t for tid, t in threads.items()
+                       if t.kind in ("decision", "handover")
+                       or (t.kind == "question" and t.state == "open"
+                           and self._addressed_to(t, name, skills))}
         if self.decisions is not None:
             threads = {tid: self.decisions.apply_timeout(t) for tid, t in threads.items()}
         visible = [t for t in threads.values()

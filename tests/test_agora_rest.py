@@ -76,6 +76,7 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         thread = (await post(ANA, "post", scope=scope, kind="handover", audience="everyone",
                              title="Verify rollout", handover={"summary": "Check logs"}))["thread"]
         tid = thread["id"]
+        assert "activity" not in await post(ANA, "catch_up")
         claimed = await post(AGENT, "handover_respond", thread_id=tid, action="claim",
                              session=sid, agent_identity="ana")
         assert claimed["thread"]["state"] == "claim_pending"

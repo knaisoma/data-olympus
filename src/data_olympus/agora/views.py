@@ -254,8 +254,8 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
     content += panel(headlines, "No new headlines for these filters.")
     if not feed.complete and feed.ack is None:
         content += "<p>More headlines available. Clear filters to advance the board.</p>"
-    activity = "".join(request_row(agora, actor, i, csrf) for i in agora.threads.inbox(actor)
-                       if i.reason == "activity" and i.unseen and (not scope or i.scope == scope))
+    activity = "".join(request_row(agora, actor, i, csrf) for i in feed.activity
+                       if i.unseen and (not scope or i.scope == scope))
     content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
     if scope.startswith(("project:", "component:")):
         people = (f'<small>{e(scope)}</small>' + directory(agora, actor, scope, active_only=True)
@@ -578,8 +578,9 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     scope = area or ("universal" if not scopes or "universal" in scopes else scopes[0])
     title = NAV.get(view, "Thread")
     if view == "board":
-        body = ("" if prefs else welcome(csrf)) + board(
-            agora, actor, csrf, q, area, activity_id=activity_id)
+        with agora.ctx.store.read_batch():
+            body = ("" if prefs else welcome(csrf)) + board(
+                agora, actor, csrf, q, area, activity_id=activity_id)
     elif view == "preferences":
         projects = sorted(s for s in scopes if s.startswith("project:"))
         if area and area not in projects:

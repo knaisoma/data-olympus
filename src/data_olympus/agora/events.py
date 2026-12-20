@@ -74,6 +74,11 @@ class EventService:
     def list_for(self, actor: Participant, *, after_seq: int = 0, limit: int = 200,
                  scope: str | None = None, types: Sequence[str] = (),
                  needs_me: bool = False) -> list[Event]:
+        with self.ctx.store.read_batch():
+            return self._list_for(actor, after_seq, limit, scope, types, needs_me)
+
+    def _list_for(self, actor: Participant, after_seq: int, limit: int,
+                  scope: str | None, types: Sequence[str], needs_me: bool) -> list[Event]:
         current = self._reader(actor)
         if current is None:
             return []
@@ -86,10 +91,9 @@ class EventService:
                                 "you cannot read this scope")
             scopes = {record.id}
         else:
-            scopes = {s.id for s in self.ctx.store.list_scopes()
-                      if self.access.can_read_scope(actor, s)}
-            if self.access.can_read_scope(actor, self.access.scope_record("universal")):
-                scopes.update(("universal", ""))  # contacts have no scope
+            scopes = self.access.readable_stored_ids(actor)
+            if "universal" in scopes:
+                scopes.add("")  # contacts have no scope
         direct_for = self.access.direct_for(actor)
         names = self._identities(actor)
         # A revocation after the SQL read can shorten a page. Resume past
