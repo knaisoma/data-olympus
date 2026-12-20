@@ -92,6 +92,46 @@ applies_when:
 Add it to every `standard` and `decision` document you expect an agent to hit
 mid-task, phrased as that moment, not as a topic label.
 
+### Dating a rule: the `validity` block
+
+A document leaves force in exactly three ways: a successor retires it through
+`supersedes` (see Cross-links below), its `status` is retired
+(`deprecated` or `superseded`), or its `validity.valid_until` date passes.
+Age alone changes nothing: a document with no `validity` block stays in
+force however long it has stood, and no tooling derives staleness from
+`generated.at` or a file's modification time. The full semantics live in
+`SPEC.md` section 4.2.
+
+Add a `validity` block when a rule is time-bounded or wants a periodic
+confirmation:
+
+```yaml
+validity:
+  valid_until: "2027-06-30"
+  recheck_by: "2027-01-15"
+  last_verified: "2026-12-01"
+  verification_source: "Q4 platform review"
+```
+
+The two deadline fields do opposite jobs, and choosing between them is the
+main authoring decision:
+
+- `valid_until` is a hard expiry. The day itself is still in force; the day
+  after, the document drops out of default `kb_search` results entirely, not
+  just downranked, because an expired rule has no named successor to outrank
+  it and left visible it could incorrectly govern. `kb_get` by id always
+  resolves it, and `include_expired=true` (or the `validity_state` facet)
+  brings it back for audit queries.
+- `recheck_by` is a soft deadline. A past date keeps the document in force
+  and visible: search hits carry a `stale` freshness marker and `kb lint`
+  warns, so the confirmation is scheduled while the guidance still governs.
+  Use `recheck_by` when you expect the rule to still hold and want a nudge
+  to re-verify it; use `valid_until` when the rule truly expires, for
+  example guidance tied to a tool version that reaches end of life.
+
+`last_verified` and `verification_source` record when and how the rule was
+last confirmed. They are advisory: no filter reads them.
+
 ### Reserved files
 
 Three filenames have special meaning and must not carry concept frontmatter:
