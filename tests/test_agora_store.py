@@ -40,6 +40,36 @@ def _store(tmp_path: Path) -> SQLiteAgoraStore:
     return s
 
 
+def test_read_batch_observes_commits_and_preserves_audited_rollback(tmp_path: Path) -> None:
+    import sqlite3
+
+    import pytest
+
+    store = _store(tmp_path)
+    other = _store(tmp_path)
+    active = Membership("project:a", "ana", "owner", "active", None, 1.0)
+    blocked = replace(active, state="blocked", updated_at=2.0)
+    with pytest.raises(RuntimeError, match="abort batch"), store.read_batch():
+        with store._read() as reader:
+            assert store.get_membership("project:a", "ana") is None
+        other.put_membership(active, event=MEMBER)
+        with store.read_batch(), store._read() as nested:
+            assert nested is reader
+            assert store.get_membership("project:a", "ana") == active
+        with pytest.raises(RuntimeError, match="abort write"), store.audited():
+            store.put_membership(blocked, event=MEMBER)
+            assert store.get_membership("project:a", "ana") == blocked
+            assert other.get_membership("project:a", "ana") == active
+            raise RuntimeError("abort write")
+        assert store.get_membership("project:a", "ana") == active
+        other.put_membership(blocked, event=MEMBER)
+        assert store.get_membership("project:a", "ana") == blocked
+        raise RuntimeError("abort batch")
+    with pytest.raises(sqlite3.ProgrammingError):
+        reader.execute("SELECT 1")
+    assert store.get_membership("project:a", "ana") == blocked
+
+
 def _thread(tid: str, *, scope: str = "universal", kind: str = "discussion",
             state: str = "open", audience: tuple[str, str] = ("everyone", ""),
             updated: float = 1.0, originator: str = "ana") -> Thread:

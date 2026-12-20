@@ -21,7 +21,7 @@ from data_olympus.rest_api import _authorize, _offload, _read_json_capped
 
 if TYPE_CHECKING:
     from collections import Counter
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Coroutine
 
     from fastmcp import FastMCP
     from starlette.requests import Request
@@ -41,6 +41,38 @@ HTTP_ERRORS = {
 }
 HEARTBEAT_SECONDS = 25
 PAGE_SIZE = 256
+READ_WAIT_SECONDS = 5
+
+
+class ReadSlots:
+    """Limit heavy reads per server, including workers whose clients disconnected."""
+
+    def __init__(self) -> None:
+        self._slots = asyncio.Semaphore(2)
+        self._running: set[asyncio.Task[Any]] = set()
+
+    async def run[T](self, read: Callable[[], Coroutine[Any, Any, T]]) -> T | None:
+        try:
+            async with asyncio.timeout(READ_WAIT_SECONDS):
+                await self._slots.acquire()
+        except TimeoutError:
+            return None
+        # Cancelling the HTTP task cannot stop a synchronous SQLite worker.
+        # Its shielded task owns the slot until the worker actually finishes.
+        try:
+            task = asyncio.create_task(read())
+        except BaseException:
+            self._slots.release()
+            raise
+        self._running.add(task)
+        task.add_done_callback(self._finished)
+        return await asyncio.shield(task)
+
+    def _finished(self, task: asyncio.Task[Any]) -> None:
+        self._running.remove(task)
+        self._slots.release()
+        if not task.cancelled():
+            task.exception()  # Observe failures even when the caller has gone.
 
 
 def _response(data: dict[str, Any]) -> JSONResponse:
@@ -74,6 +106,12 @@ class EventStream(StreamingResponse):
 
 
 def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> bytes | None:
+    # Release the reader before the stream waits on the client.
+    with agora.ctx.store.read_batch():
+        return _render_frame(agora, actor, event, kinds)
+
+
+def _render_frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> bytes | None:
     store = agora.ctx.store
     thread = store.get_thread(event.thread_id) if event.thread_id else None
     if kinds and (not thread or thread.kind not in kinds):
@@ -157,6 +195,7 @@ def register_agora_routes(
     app: FastMCP, agora: Agora, registry: PrincipalRegistry,
     operations: dict[str, Callable[..., dict[str, Any]]], idx: Index, max_body_bytes: int,
     connections: Counter[str], *, limiter: SlidingWindowLimiter | None,
+    read_slots: ReadSlots,
 ) -> None:
     from data_olympus.server import _current_principal
 
@@ -201,8 +240,12 @@ def register_agora_routes(
         q = request.query_params
         try:
             actor = participant(agora, principal, q.get("agent_identity", ""))
-            return _response(await _offload(status, agora, actor, idx, q.get("remote_url", ""),
-                                            q.get("session")))
+            result = await read_slots.run(lambda: _offload(
+                status, agora, actor, idx, q.get("remote_url", ""), q.get("session")))
+            if result is None:
+                return JSONResponse(error("unavailable", "Agora is busy. Retry shortly."),
+                                    status_code=503, headers={"Retry-After": "2"})
+            return _response(result)
         except AgoraError as exc:
             return _response(error(exc.code, exc.message))
 

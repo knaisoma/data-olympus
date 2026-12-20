@@ -102,6 +102,8 @@ class CatchUp:
     # True when the inbox scan behind needs_you reached its bound, so the
     # oldest outstanding items may be missing from needs_you.
     needs_you_truncated: bool = False
+    # The browser renders the rest of the same inbox page below the headlines.
+    activity: list[InboxItem] = field(default_factory=list)
 
 
 class HighlightService:
@@ -290,17 +292,7 @@ class HighlightService:
             self.access.require(self.access.can_read_scope(actor, record),
                                 "you cannot read this scope")
             return {record.id}
-        # universal goes through the same check as every other scope: an
-        # instance-blocked participant, or the agent of one, reads none of it,
-        # and so must not be counted any of its headlines either.
-        out: set[str] = set()
-        universal = self.access.scope_record("universal")
-        if self.access.can_read_scope(actor, universal):
-            out.add(universal.id)
-        for s in self.ctx.store.list_scopes():
-            if self.access.can_read_scope(actor, s):
-                out.add(s.id)
-        return out
+        return self.access.readable_stored_ids(actor)
 
     def _query(self, actor: Participant, *, after_seq: int, bound: int,
                scope: str | None = None, topics: Sequence[str] = (),
@@ -381,7 +373,8 @@ class HighlightService:
         needs_you = [i for i in inbox if i.reason != "activity"]
         return CatchUp(start, last_seq, complete, ack, total, needs_you,
                        self._group(taken, group_by), tally,
-                       needs_you_truncated=inbox_truncated)
+                       needs_you_truncated=inbox_truncated,
+                       activity=[i for i in inbox if i.reason == "activity"])
 
     @audited
     def mark_caught_up(self, actor: Participant, ack: int) -> int:

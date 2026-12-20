@@ -1594,7 +1594,7 @@ def build_app(
 
         from data_olympus.agora.bundle import build_agora
         from data_olympus.agora.discovery import AgoraDiscovery
-        from data_olympus.agora.rest import register_agora_routes
+        from data_olympus.agora.rest import ReadSlots, register_agora_routes
         from data_olympus.agora.skill_catalog import AgoraSkills
         from data_olympus.agora.tools import register_agora_tools
         from data_olympus.agora.web import register_web
@@ -1609,10 +1609,14 @@ def build_app(
         operations = register_agora_tools(
             app, agora, get_principal=_current_principal.get, limiter=agora_limiter)
         connections: Counter[str] = Counter()
+        # Concurrent inbox scans contend heavily in SQLite. Queue before
+        # occupying a worker, leaving writes, event streams and probes free.
+        read_slots = ReadSlots()
         register_agora_routes(app, agora, registry, operations, idx, config.max_body_bytes,
-                              connections, limiter=agora_limiter)
+                              connections, limiter=agora_limiter, read_slots=read_slots)
         register_web(app, agora, registry, operations, idx, connections, config.max_body_bytes,
-                     ui, config.oidc, config.oidc_client_secret, limiter=agora_limiter)
+                     ui, config.oidc, config.oidc_client_secret, limiter=agora_limiter,
+                     read_slots=read_slots)
     elif config.agora_enabled:
         log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
     state.agora = agora

@@ -138,6 +138,32 @@ def test_blocked_agent_alone_is_cut(svc: AgoraService, ana: Participant,
     assert svc.access.can_read_scope(ana, alpha)
 
 
+def test_scope_lists_follow_live_membership(svc, ana, ben, ana_claude, admin, rogue):
+    _alpha_owned_by(svc, ben)
+    svc.scope_create(ben, "component:alpha/api")
+    _member(svc, ben, ana)
+    svc.membership(ben, action="invite", project="project:alpha", participant="rogue")
+
+    def check():
+        candidates = svc._candidate_scopes()
+        for actor in (ana, ana_claude, admin, rogue):
+            expected = [s.id for s in candidates if svc.access.can_read_scope(actor, s)]
+            assert [s.id for s in svc.scopes(actor)] == expected
+            member = svc.access.is_effective_member("project:alpha", actor.name)
+            implicit = {"universal"}
+            if member:
+                implicit.update({"project:alpha", "component:alpha/api"})
+            assert svc.implicit_scopes(actor.name) == implicit
+
+    with svc.ctx.store.read_batch():
+        check()
+        svc.membership(ben, action="block", project="project:alpha", participant="ana-claude")
+        check()
+        svc.membership(ben, action="unblock", project="project:alpha", participant="ana-claude")
+        svc.membership(admin, action="block", project="*", participant="ana")
+        check()
+
+
 def test_instance_block_is_admin_only(svc: AgoraService, ana: Participant) -> None:
     with pytest.raises(AgoraError) as e:
         svc.membership(ana, action="block", project="*", participant="ben")

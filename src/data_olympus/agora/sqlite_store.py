@@ -222,11 +222,32 @@ class SQLiteAgoraStore:
         if (active := getattr(self._local, "connection", None)) is not None:
             yield active
             return
+        if (reader := getattr(self._local, "reader", None)) is not None:
+            yield reader
+            return
         conn = self._connect()
         try:
             yield conn
         finally:
             conn.close()
+
+    @contextlib.contextmanager
+    def read_batch(self) -> Iterator[None]:
+        """Reuse one autocommit reader for a synchronous group of lookups.
+
+        Never cache permissions or start a read transaction. Writes keep their
+        own lock and transaction, and reads inside audited writes see that
+        transaction first. Nested batches share the outer worker's reader.
+        """
+        if hasattr(self._local, "reader") or hasattr(self._local, "connection"):
+            yield
+            return
+        with self._read() as reader:
+            self._local.reader = reader
+            try:
+                yield
+            finally:
+                del self._local.reader
 
     @contextlib.contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:

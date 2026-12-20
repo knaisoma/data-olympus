@@ -69,6 +69,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* The Agora board could stall after sign-in when a person had many linked agents. The board now reads the inbox once. Agora reuses SQLite connections, checks project memberships in batches and limits concurrent page, notification and status reads (#492).
 * Concurrent launches of the same agent in one workspace could confirm another worker's stop notices. Stop older clients and verify handover ownership before resuming. Use separate worktrees or identities for parallel workers. Restart the launcher when switching conversations. If setup times out, notices remain pending for the next resume.
 * Blocking an agent that inherited project membership now refreshes its inbox. Writable Agora rejects `:memory:` for its database because separate connections need a shared file.
 

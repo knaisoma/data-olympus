@@ -187,7 +187,8 @@ class AgoraService:
         return [stored[k] for k in sorted(stored)]
 
     def scopes(self, actor: Participant) -> list[Scope]:
-        return [s for s in self._candidate_scopes() if self.access.can_read_scope(actor, s)]
+        with self.ctx.store.read_batch():
+            return self.access.readable_scopes(actor, self._candidate_scopes())
 
     @audited
     def scope_create(self, actor: Participant, raw: str, *, remote_url: str = "") -> Scope:
@@ -521,10 +522,8 @@ class AgoraService:
         candidates = [s.id for s in self._candidate_scopes() if s.tier in ("T3", "T4")]
         if not self.ctx.settings.auth_on:
             return out | set(candidates)
-        members = {
-            pid for pid in candidates
-            if pid.startswith("project:") and self.access.is_effective_member(pid, name)
-        }
+        members = self.access.effective_projects(name).intersection(
+            pid for pid in candidates if pid.startswith("project:"))
         out |= members
         for sid in candidates:
             if sid.startswith("component:"):
