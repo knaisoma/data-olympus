@@ -22,10 +22,10 @@ MODES = ("manual", "notify", "join", "reply")
 FUTURE = ("ask", "include", "exclude")
 
 
-def catalogue_id(scopes: set[str], eligible: set[str]) -> str:
+def catalogue_id(scopes: set[str], eligible: set[str], revision: str) -> str:
     """Version the choices rendered on the form, including membership eligibility."""
     rows = (("+" if s in eligible else "-") + s for s in sorted(scopes))
-    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+    return hashlib.sha256("\n".join([revision, *rows]).encode()).hexdigest()
 
 
 def inheritable(agora: Agora, actor: Participant, scopes: set[str]) -> set[str]:
@@ -52,6 +52,15 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                 agent in ctx.agents_of(actor.name) or (agent == "*" and action == "participation"),
                 "Choose one of your agents.",
             )
+            if action == "participation" or "catalogue" in data:
+                categories = ctx.categories(required=True)
+                known = {s.id for s in agora.core.scopes(actor, categories=categories)}
+                eligible = inheritable(agora, actor, known)
+                revision = store.notification_revision(actor.name, actor.name)
+                if "catalogue" in data and data["catalogue"] != catalogue_id(
+                    known, eligible, revision
+                ):
+                    raise AgoraError("conflict", "Settings changed. Refresh your selection.")
             value: dict[str, Any] | None = None
             if data.get("reset") != "1":
                 if action == "routing":
@@ -63,12 +72,7 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                     mode, future = data.get("mode", ""), data.get("future", "")
                     if mode not in MODES or future not in FUTURE:
                         raise AgoraError("invalid", "Choose participation and new scope defaults.")
-                    categories = ctx.categories(required=True)
-                    known = {s.id for s in agora.core.scopes(actor, categories=categories)}
                     selection = data.get("selection", "").strip()
-                    eligible = inheritable(agora, actor, known)
-                    if "catalogue" in data and data["catalogue"] != catalogue_id(known, eligible):
-                        raise AgoraError("conflict", "Scopes changed. Refresh your selection.")
                     if selection == "*":
                         ids = known = eligible
                     else:
@@ -121,6 +125,8 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                 raise AgoraError(
                     "conflict", "Keep legacy repository details private. Use a new project."
                 )
+            if mode == "restricted":
+                store.clear_open_alerts(project=pid)
             store.set_policy("visibility", "", pid, mode)
             ctx.record(action, actor, scope=pid, visibility=mode)
         elif action == "repository":

@@ -587,7 +587,10 @@ class HandoverService:
         pending = thread.payload.get("pending_takeover")
         primary = self._primary_approver(thread)
         if action == "request":
+            from data_olympus.agora.workspaces import check_holder
+
             self._require_candidate(actor.name, thread, session, takeover=True)
+            check_holder(self.ctx, thread, actor.name, session)
             if actor.name == thread.holder and (not session or session == thread.holding_session):
                 raise AgoraError("invalid", "the holder must use a different session")
             last = self.store.last_event_at("takeover_requested", thread_id, actor.name)

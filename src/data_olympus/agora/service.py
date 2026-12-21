@@ -329,6 +329,13 @@ class AgoraService:
             raise AgoraError("conflict", "the membership changed meanwhile, or the "
                              "change would leave the project without an owner; "
                              "read it again")
+        if m.state in ("blocked", "removed"):
+            record = self.ctx.known(m.participant)
+            owner = record.owner if record else None
+            self.ctx.store.clear_open_alerts(
+                project="" if m.project == INSTANCE else m.project,
+                person=owner or m.participant, agent=m.participant if owner else "",
+            )
 
     @audited
     def membership(
@@ -424,14 +431,6 @@ class AgoraService:
             raise AgoraError("invalid", f"unknown membership action {action!r}")
 
         self._write_membership(actor, result, verb, current)
-        if result.state in ("removed", "blocked"):
-            # A fresh invitation must not revive alerts chosen before a decline.
-            for agent, rule in self.ctx.store.policies("participation", participant).items():
-                prior = rule.get("unjoined", [])
-                remaining = [s for s in prior if project_of(s) != pid]
-                if remaining != prior:
-                    self.ctx.store.set_policy("participation", participant, agent,
-                                              dict(rule, unjoined=remaining))
         self._sync_scope_owner(pid)
         self.ctx.record(f"membership.{action}", actor, project=pid,
                         participant=participant, role=result.role, state=result.state)

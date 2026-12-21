@@ -294,6 +294,89 @@ async def test_open_never_publishes_private_audit(tmp_kb, tmp_index_path, tmp_pa
         assert "Unsubscribe" not in (await observer.get(UI, params=query)).text
 
 
+async def catalogue(c):
+    import re
+
+    form = (await c.get(UI, params={"view": "workspaces"})).text
+    return re.search('name="catalogue" value="([^"]+)"', form)[1]
+
+
+@pytest.mark.parametrize("change", ["pause", "selection", "reset"])
+async def test_stale_rule_cannot_restore_replies(tmp_kb, tmp_index_path, tmp_path, change):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+        fields = dict(agent="worker", mode="reply", future="exclude", save="selected")
+        await setup(c, page, "participation", pick=NEW, **fields)
+        previous = await catalogue(c)
+        if change == "pause":
+            await setup(c, page, "preferences", mode="manual")
+        elif change == "reset":
+            await setup(c, page, "participation", agent="worker", reset="1")
+        else:
+            await setup(c, page, "participation", pick="universal", **fields)
+        stale = await setup(
+            c, page, "participation", pick=[NEW, "universal"], catalogue=previous, **fields
+        )
+        assert stale.status_code == 409
+        mode = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert mode.json()["automatic"] not in ("join", "reply")
+
+
+@pytest.mark.parametrize("transition", ["instance", "visibility", "decline", "agent"])
+async def test_alerts_cleared_on_loss_of_access(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, transition
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c, client(app) as other:
+        page = await login(c)
+        owner = await login(other, "t-ben")
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+        fields = dict(alert=NEW, mode="notify", future="exclude", save="selected")
+        for agent in ("*", "worker"):
+            await setup(c, page, "participation", agent=agent, **fields)
+        previous = await catalogue(c)
+        if transition == "visibility":
+            for value in ("restricted", "open"):
+                r = await setup(other, owner, "visibility", project=NEW, visibility=value)
+                assert r.status_code == 303
+        elif transition == "decline":
+            await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+            await api(c, ANA, "membership", action="decline", project=NEW, participant="ana")
+            await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+        else:
+            for action in ("block", "unblock"):
+                await api(
+                    c,
+                    {"Authorization": "Bearer t-ops"},
+                    "membership",
+                    project="*",
+                    participant="worker" if transition == "agent" else "ana",
+                    action=action,
+                )
+
+        async def verify():
+            state = (
+                await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            ).json()
+            assert state["automatic"] == "manual"
+            assert NEW not in {s["scope"] for s in state["subscriptions"]}
+
+        await verify()
+        stale = await setup(c, page, "participation", agent="worker", catalogue=previous, **fields)
+        assert stale.status_code == 409
+        await setup(c, page, "participation", agent="worker", reset="1")
+        await verify()
+
+
 async def test_new_component_ready_at_launch(tmp_kb, tmp_index_path, tmp_path):
     from data_olympus.index import Index
 
@@ -1114,6 +1197,16 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
         stalled = ctx.store.get_thread(t["id"])
         assert stalled.stalled and stalled.holder == "worker"
         assert stalled.holding_session == dest
+        from data_olympus.agora.errors import AgoraError
+
+        with pytest.raises(AgoraError, match="session|workspace|peer|access"):
+            app._dolympus_state.agora.handovers.takeover(
+                ctx.participant_for("ana-claude"),
+                t["id"],
+                "request",
+                expected_version=stalled.version,
+            )
+        assert not ctx.store.get_thread(t["id"]).payload.get("pending_takeover")
         ended = await c.post(
             ROOT + "workspace_ready", headers=WORKER, json=dict(session=dest, thread_id=t["id"])
         )

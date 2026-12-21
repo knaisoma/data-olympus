@@ -14,7 +14,13 @@ if TYPE_CHECKING:
 
 
 def participation(
-    csrf: str, agent: str, scope: str, scopes: list[str], rule: dict[str, Any], inherit: set[str]
+    csrf: str,
+    agent: str,
+    scope: str,
+    scopes: list[str],
+    rule: dict[str, Any],
+    inherit: set[str],
+    catalogue: str,
 ) -> str:
     selected = set(rule.get("selected", [])) & inherit
     selected.update(rule.get("unjoined", []))
@@ -36,7 +42,15 @@ def participation(
         + "</label>"
     )
     reset = (
-        form(csrf, "participation", "Use defaults", agent=agent, scope=scope, reset="1")
+        form(
+            csrf,
+            "participation",
+            "Use defaults",
+            agent=agent,
+            scope=scope,
+            reset="1",
+            catalogue=catalogue,
+        )
         if rule
         else ""
     )
@@ -53,7 +67,7 @@ def participation(
             action="participation",
             agent=agent,
             scope=scope,
-            catalogue=catalogue_id(set(scopes), inherit),
+            catalogue=catalogue,
         )
         + fields
         + '<button name="save" value="selected">Save checked scopes</button>'
@@ -122,10 +136,12 @@ def workspace_view(
                 'name="project" placeholder="project:example" required></label>',
             )
         )
+    revision = store.notification_revision(actor.name, actor.name)
     rules = store.policies("participation", actor.name)
     routes = store.policies("routing", actor.name)
     # Never turn an unjoined open project into explicit consent on a form resave.
     inherit = inheritable(agora, actor, set(scopes))
+    catalogue = catalogue_id(set(scopes), inherit, revision)
     general = (
         "<h2>Subscriptions</h2><p>Apply to all linked agents. Individual settings "
         "override this list. Project choices in Preferences take priority. "
@@ -138,7 +154,7 @@ def workspace_view(
         "To follow an open project you have not joined, check it individually "
         "and use Save checked scopes. Losing membership stops alerts selected "
         "as a member until you join again or select the project individually.</p>"
-        + participation(csrf, "*", scope, scopes, rules.get("*", {}), inherit)
+        + participation(csrf, "*", scope, scopes, rules.get("*", {}), inherit, catalogue)
     )
     rows = ""
     for name in ctx.agents_of(actor.name):
@@ -158,15 +174,31 @@ def workspace_view(
             + "</summary><small>"
             + e(name)
             + "</small>"
-            + form(csrf, "routing", "Save routing", fields, agent=name, scope=scope)
+            + form(
+                csrf,
+                "routing",
+                "Save routing",
+                fields,
+                agent=name,
+                scope=scope,
+                catalogue=catalogue,
+            )
             + (
-                form(csrf, "routing", "Clear routing", agent=name, scope=scope, reset="1")
+                form(
+                    csrf,
+                    "routing",
+                    "Clear routing",
+                    agent=name,
+                    scope=scope,
+                    reset="1",
+                    catalogue=catalogue,
+                )
                 if route
                 else ""
             )
             + "<h3>Participation</h3>"
             + ("<p>Using shared defaults.</p>" if not rule else "<p>Individual settings.</p>")
-            + participation(csrf, name, scope, scopes, rule, inherit)
+            + participation(csrf, name, scope, scopes, rule, inherit, catalogue)
             + "</details>"
         )
     return (

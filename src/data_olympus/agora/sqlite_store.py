@@ -1115,6 +1115,28 @@ class SQLiteAgoraStore:
             else:
                 conn.execute("DELETE FROM agent_labels WHERE owner=? AND agent=?", (owner, agent))
 
+    def clear_open_alerts(self, *, project: str = "", person: str = "", agent: str = "") -> None:
+        """Withdraw nonmember consent in the transaction that removes access."""
+        if not project and not person:
+            raise ValueError("specify a project or person")
+        with self._write() as conn:
+            rules = conn.execute(
+                "SELECT subject,key,value FROM workspace_settings WHERE kind='participation' "
+                "AND (?='' OR subject=?) AND (?='' OR key IN ('*',?))",
+                (person, person, agent, agent),
+            ).fetchall()
+            for owner, key, value in rules:
+                rule = json.loads(value)
+                withdrawn = {s for s in rule.get("unjoined", [])
+                             if not project or project_of(s) == project}
+                if withdrawn:
+                    for field in ("unjoined", "selected"):
+                        rule[field] = sorted(set(rule[field]) - withdrawn)
+                    conn.execute(
+                        "UPDATE workspace_settings SET value=? WHERE kind='participation' "
+                        "AND subject=? AND key=?", (json.dumps(rule), owner, key))
+                    self._revise_notifications(conn, owner, "preferences")
+
     def repositories(self) -> dict[str, dict[str, str]]:
         result: dict[str, dict[str, str]] = {}
         with self._read() as conn:
