@@ -177,10 +177,10 @@ jobs:
           set -euo pipefail
           test -n "$RC_VERSION"
           if [[ "$RC_VERSION" == 0.13.* && "$RC_VERSION" != *-hotfix.rc.* ]]; then
-            test "$RC_VERSION" = 0.13.0-rc.11
+            test "$RC_VERSION" = 0.13.0-rc.12
             test "$GITHUB_EVENT_NAME" = push
             test "$GITHUB_REF" = refs/heads/release/new
-            test "$BEFORE" = 16b948ca5bcdd703fc1b8176edb85bb0a355b6f7
+            test "$BEFORE" = 82e19fb48a37025fac2715d3b65e24a5aacc3e99
             test "$GITHUB_RUN_ATTEMPT" = 1
             test "$PIPELINE" = disabled
             test -z "$CHANNEL"
