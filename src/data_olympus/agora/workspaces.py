@@ -90,16 +90,15 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
             return
         access.require(access.is_project_owner(actor, pid), "Only project owners can configure it.")
         access.resolve_scope(actor, scope, claim=False)
+        project = store.get_scope(pid)
+        founder = project is not None and project.owner == actor.name
         if action == "visibility":
             mode = data.get("visibility", "")
             if mode not in ("open", "restricted"):
                 raise AgoraError("invalid", "Choose open or restricted.")
             if mode == store.policies("visibility", "").get(pid):
                 return
-            if mode == "open" and (
-                store.has_history(pid)
-                or ((project := store.get_scope(pid)) is None or project.owner != actor.name)
-            ):
+            if mode == "open" and (not founder or store.has_history(pid)):
                 raise AgoraError("conflict", "Keep private history restricted. Use a new project.")
             if mode == "open" and any(
                 project_of(s.id) == pid and s.remote_url and not valid_origin(s.remote_url)
@@ -127,6 +126,10 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                     raise AgoraError("invalid", "Use up to 16 distinct repositories per scope.")
             store.set_policy("repositories", scope, alias, repos.get(alias))
             ctx.record(action, actor, scope=scope, repository=alias, removed=alias not in repos)
+        if not founder and action in ("visibility", "repository"):
+            # Retain this fact even after removal or a later ownership claim. The audit
+            # trail remains, but no repository name, origin or identity is needed here.
+            store.set_policy("history", pid, "other_editor", True)
 
 
 def selection(ctx: AgoraContext, actor: Participant) -> dict[str, Any]:

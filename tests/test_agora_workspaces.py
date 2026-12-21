@@ -57,6 +57,94 @@ async def test_unsafe_legacy_origins_stay_private(tmp_kb, tmp_index_path, tmp_pa
         assert P not in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
 
 
+@pytest.mark.parametrize(
+    ("relative", "tier", "category", "scope"),
+    [
+        ("projects/alpha.md", "T3", "", "project:alpha"),
+        ("tech-stacks/docs/README.md", "T2", "stack:infra", "stack:infra"),
+        ("projects/other/README.md", "T3", P, P),
+        ("projects/other/components/web/README.md", "T4", C, C),
+    ],
+)
+async def test_indexed_category_collision(
+    tmp_kb, tmp_index_path, tmp_path, relative, tier, category, scope
+):
+    path = tmp_kb / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    label = f"category: {category}\n" if category else ""
+    path.write_text(
+        f"---\nid: match\ntier: {tier}\n{label}git_remote_url: {URL}\n"
+        "title: Indexed origin\n---\n# Indexed origin\n"
+    )
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        if tier != "T2":
+            pid = P if scope == C else scope
+            assert (await setup(c, page, "claim_project", project=pid)).status_code == 303
+        await api(c, ANA, "scope_create", scope=NEW)
+        registered = await setup(c, page, "repository", scope=NEW, alias="app", remote=URL)
+        assert registered.status_code == 303
+        for mode in ("join", "reply"):
+            await setup(
+                c, page, "participation", agent="worker", selection=NEW, mode=mode, future="exclude"
+            )
+            result = (
+                await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            ).json()
+            assert set(result["matches"]) == {scope, NEW}
+            assert result["scope"] is None and result["automatic"] is None
+
+
+@pytest.mark.parametrize("scope", [P, C])
+@pytest.mark.parametrize("owned", [True, False])
+async def test_repository_history(tmp_kb, tmp_index_path, tmp_path, scope, owned):
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    store = app._dolympus_state.agora.ctx.store
+    async with client(app) as c, client(app) as operator:
+        page = await login(c)
+        settings = await login(operator, "t-ops")
+        if owned:
+            assert (await setup(c, page, "claim_project", project=P)).status_code == 303
+        change = dict(scope=scope, alias="app", remote=URL)
+        assert (await setup(operator, settings, "repository", **change)).status_code == 303
+        if not owned:
+            assert (await setup(c, page, "claim_project", project=P)).status_code == 403
+            assert store.get_scope(P).owner is None
+            assert URL not in str(await api(c, ANA, "scopes"))
+        assert store.has_history(P)
+        removed = await setup(operator, settings, "repository", remove="1", **change)
+        assert removed.status_code == 303 and not store.policies("repositories", scope)
+        assert store.has_history(P)
+        if not owned:
+            assert (await setup(c, page, "claim_project", project=P)).status_code == 403
+            assert (await setup(operator, settings, "claim_project", project=P)).status_code == 303
+            c, page = operator, settings
+        assert (await setup(c, page, "visibility", project=P, visibility="open")).status_code == 409
+        assert P not in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
+
+
+async def test_founder_can_open_new_project_with_own_configuration(
+    tmp_kb, tmp_index_path, tmp_path
+):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW)
+        saved = await setup(c, page, "repository", scope=NEW, alias="app", remote=URL)
+        assert saved.status_code == 303
+        assert (
+            await setup(c, page, "visibility", project=NEW, visibility="open")
+        ).status_code == 303
+        assert NEW in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
+
+
 async def test_indexed_stack_origin(tmp_kb, tmp_index_path, tmp_path):
     path = tmp_kb / "tech-stacks" / "python" / "README.md"
     path.parent.mkdir()

@@ -83,13 +83,8 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         for doc in idx.list_with_remote_url():
             if normalize_remote_url(doc["git_remote_url"]) != remote:
                 continue
-            parts = doc["path"].split("/")
-            if len(parts) >= 4 and doc["tier"] == "T4":
-                matched.add(f"component:{parts[1]}/{parts[3]}")
-            elif len(parts) >= 2 and doc["tier"] == "T3":
-                matched.add(f"project:{parts[1]}")
-            elif len(parts) >= 2 and doc["tier"] == "T2" and parts[0] == "tech-stacks":
-                matched.add("stack:" + parts[1].removesuffix(".md"))
+            # Use the same taxonomy and frontmatter overrides as scope discovery.
+            matched.add(doc["category"])
     matched.intersection_update(scopes)
     # Third-party registrations must not displace a trusted match.
     if len(matched) > 1 and agora.ctx.settings.auth_on:

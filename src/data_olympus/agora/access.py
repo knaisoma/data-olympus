@@ -83,9 +83,8 @@ class Access:
                       posting: bool = False) -> Scope:
         """The scope ``raw`` names, seeding a KB scope on first sight.
 
-        With ``claim``, auth on, a person actor and a project nobody owns yet,
-        the actor becomes its owner (design 6.3: the first person to open a
-        KB-seeded project claims it). A blocked person never claims.
+        An eligible person can claim an unused unowned project. Only admins
+        may claim one with history. Posting to an open project never claims it.
         """
         ref = parse_scope(raw)
         scope = self._ensure(ref)

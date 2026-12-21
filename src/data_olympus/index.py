@@ -2603,7 +2603,7 @@ class Index:
         conn = self._connect()
         try:
             rows = conn.execute(
-                "SELECT id, path, tier, git_remote_url FROM docs "
+                "SELECT id, path, tier, category, git_remote_url FROM docs "
                 "WHERE git_remote_url IS NOT NULL AND git_remote_url != ''"
             ).fetchall()
         except sqlite3.Error:
@@ -2612,5 +2612,5 @@ class Index:
             conn.close()
         return [{
             "id": r["id"], "path": r["path"], "tier": r["tier"] or "",
-            "git_remote_url": r["git_remote_url"],
+            "category": r["category"] or "", "git_remote_url": r["git_remote_url"],
         } for r in rows]

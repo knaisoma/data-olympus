@@ -1145,7 +1145,7 @@ class SQLiteAgoraStore:
                              (kind, subject, key, json.dumps(value)))
 
     def has_history(self, project: str) -> bool:
-        """Only the founding owner's initial membership may precede opening."""
+        """Only the founding owner's own setup may precede opening."""
         prefix = "component:" + project.removeprefix("project:") + "/"
         with self._read() as conn:
             return conn.execute("""
@@ -1155,6 +1155,7 @@ class SQLiteAgoraStore:
                     UNION ALL SELECT scope FROM agent_sessions
                     UNION ALL SELECT scope FROM highlights
                     UNION ALL SELECT scope FROM subscriptions
+                    UNION ALL SELECT subject FROM workspace_settings WHERE kind='history'
                     UNION ALL SELECT scope FROM events
                         WHERE type != 'membership' OR actor IS NOT (SELECT name FROM owner)
                     UNION ALL SELECT project FROM memberships
