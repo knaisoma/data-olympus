@@ -776,6 +776,9 @@ class Index:
         # invalidates it (the new inode has a different mtime), with no explicit
         # invalidation call needed even for a rebuild by a DIFFERENT Index object.
         # Guarded by a lock because query reads run concurrently in the threadpool.
+        self._scope_cache: tuple[
+            tuple[int, int, int, int], frozenset[tuple[str, str]]
+        ] | None = None
         self._vector_lock = threading.Lock()
         self._vector_cache: tuple[
             tuple[int, int], dict[str, builtins.list[float]]
@@ -2598,8 +2601,13 @@ class Index:
             conn.close()
         return {r["category"] for r in rows if r["category"]}
 
-    def scope_origins(self) -> set[tuple[str, str]]:
-        """Read scope categories and their origins from one index generation."""
+    def scope_origins(self) -> frozenset[tuple[str, str]]:
+        """Share one immutable scope catalogue until the atomic index swap."""
+        stat = self._db_path.stat()
+        key = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        cached = self._scope_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
         conn = self._connect()
         try:
             rows = conn.execute(
@@ -2607,7 +2615,9 @@ class Index:
                 "WHERE category = 'universal' OR category LIKE 'stack:%' "
                 "OR category LIKE 'project:%' OR category LIKE 'component:%'"
             )
-            return {(category, origin) for category, origin in rows}
+            entries = frozenset((category, origin) for category, origin in rows)
+            self._scope_cache = (key, entries)
+            return entries
         finally:
             conn.close()
 

@@ -47,7 +47,7 @@ async def test_board_read_budget_with_linked_agents_and_projects(
     ]
     categories = {f"project:example-{i}" for i in range(13)}
     categories.update(f"stack:example-{i}" for i in range(5))
-    monkeypatch.setattr(Index, "list_categories", lambda _self: categories)
+    monkeypatch.setattr(Index, "scope_origins", lambda _self: {(s, "") for s in categories})
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
     connect = SQLiteAgoraStore._connect
     opened = 0

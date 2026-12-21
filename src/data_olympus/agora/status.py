@@ -78,7 +78,7 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         # Never combine current origins with a stale category cache after an index swap.
         try:
             indexed = idx.scope_origins()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError) as exc:
             raise AgoraError("unavailable", "Scope index unavailable. Retry status.") from exc
         categories = {category for category, _ in indexed}
         matched = {category for category, url in indexed if normalize_remote_url(url) == remote}

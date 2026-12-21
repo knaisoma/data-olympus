@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Concatenate, Protocol
 
+from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import Participant, ParticipantRecord
 from data_olympus.principals import CAP_AGORA_ADMIN, CAP_AGORA_POST, CAP_AGORA_READ
 
@@ -17,9 +18,6 @@ if TYPE_CHECKING:
     from data_olympus.audit_log import AuditLog
     from data_olympus.config import Config
     from data_olympus.principals import Principal
-
-CATEGORY_CACHE_SEC = 60.0
-
 
 @dataclass(frozen=True, slots=True)
 class AgoraSettings:
@@ -84,19 +82,15 @@ class AgoraContext:
         self.principal_lookup = principal_lookup
         self.principal_list = principal_list
         self.clock = clock
-        self._categories: set[str] = set()
-        self._categories_at: float | None = None
 
-    def categories(self) -> set[str]:
-        """The KB's scope categories, cached for 60 s."""
-        now = self.clock()
-        if self._categories_at is None or now - self._categories_at >= CATEGORY_CACHE_SEC:
-            try:
-                self._categories = set(self.kb_categories())
-            except Exception:  # noqa: BLE001 - a broken index must not break Agora
-                self._categories = set()
-            self._categories_at = now
-        return set(self._categories)
+    def categories(self, *, required: bool = False) -> set[str]:
+        """Keep stored scopes available during an outage, but never save a partial selection."""
+        try:
+            return set(self.kb_categories())
+        except Exception as exc:  # noqa: BLE001 - the index is optional for stored scopes
+            if required:
+                raise AgoraError("unavailable", "Scope index unavailable. Retry later.") from exc
+            return set()
 
     def record(self, action: str, actor: Participant | None, **fields: Any) -> None:
         event: dict[str, Any] = {

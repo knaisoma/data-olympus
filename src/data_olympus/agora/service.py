@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import (
@@ -263,11 +264,19 @@ class AgoraService:
         readable = {s.id for s in self.scopes(actor)}
         if not readable or (scope and scope not in readable):
             raise AgoraError("forbidden", "Scope unavailable.")
+        # Opening a project shares discussions, never another person's audit trail.
+        shared = readable
+        if self.ctx.settings.auth_on and not actor.admin:
+            joined = self.access.effective_projects(actor.name)
+            shared = {s for s in readable if not (pid := project_of(s)) or pid in joined}
         rows: list[AuditItem] = []
         for event in self.ctx.audit.iter_filtered(max_scan_events=2000, since=since):
             name = event.get("actor", "")
             action = event.get("event", "")
             if not action.startswith("agora.") or (who and who != name):
+                continue
+            # Include historical records that predate visibility settings.
+            if name != actor.name and action in ("agora.subscribe", "agora.unsubscribe"):
                 continue
             project = event.get("project")
             if project and not self.access.is_project_owner(actor, project):
@@ -283,6 +292,8 @@ class AgoraService:
             elif not area and name != actor.name:
                 continue
             if (scope and area != scope) or (area and area not in readable):
+                continue
+            if name != actor.name and area and area not in shared:
                 continue
             rows.append(AuditItem(action, name, event["ts"], area, tid, title))
             if len(rows) == 100:
@@ -413,6 +424,14 @@ class AgoraService:
             raise AgoraError("invalid", f"unknown membership action {action!r}")
 
         self._write_membership(actor, result, verb, current)
+        if result.state in ("removed", "blocked"):
+            # A fresh invitation must not revive alerts chosen before a decline.
+            for agent, rule in self.ctx.store.policies("participation", participant).items():
+                prior = rule.get("unjoined", [])
+                remaining = [s for s in prior if project_of(s) != pid]
+                if remaining != prior:
+                    self.ctx.store.set_policy("participation", participant, agent,
+                                              dict(rule, unjoined=remaining))
         self._sync_scope_owner(pid)
         self.ctx.record(f"membership.{action}", actor, project=pid,
                         participant=participant, role=result.role, state=result.state)

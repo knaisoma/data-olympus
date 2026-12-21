@@ -270,6 +270,151 @@ async def test_blocked_sender_cannot_assign_work(tmp_kb, tmp_index_path, tmp_pat
         ).status_code == 403
 
 
+@pytest.mark.parametrize("scope", [P, C])
+async def test_open_never_publishes_private_audit(tmp_kb, tmp_index_path, tmp_path, scope):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    agora = app._dolympus_state.agora
+    async with client(app) as c, client(app) as observer:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        # Reproduce an existing audit-only record as well as a current no-op removal.
+        ana = agora.ctx.participant_for("ana")
+        agora.ctx.record("unsubscribe", ana, scope=scope)
+        await api(c, ANA, "unsubscribe", scope=scope)
+        assert not agora.ctx.store.has_history(P)
+        assert (await setup(c, page, "visibility", project=P, visibility="open")).status_code == 303
+        await login(observer, "t-ben")
+        query = {"view": "audit", "scope": scope, "who": "ana"}
+        assert "Unsubscribe" in (await c.get(UI, params=query)).text
+        assert "No matching events" in (await observer.get(UI, params=query)).text
+        ben = agora.ctx.participant_for("ben")
+        assert not [item for item in agora.core.audit_for(ben, who="ana") if item.scope == scope]
+        await api(c, ANA, "membership", action="invite", project=P, participant="ben")
+        await api(c, BEN, "membership", action="accept", project=P, participant="ben")
+        assert "Unsubscribe" not in (await observer.get(UI, params=query)).text
+
+
+async def test_new_component_ready_at_launch(tmp_kb, tmp_index_path, tmp_path):
+    from data_olympus.index import Index
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    agora = app._dolympus_state.agora
+    scope = "component:another/api"
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW)
+        await setup(c, page, "participation", agent="*", save="all", mode="reply", future="include")
+        assert scope not in agora.ctx.categories()
+        doc = tmp_kb / "projects/another/components/api/README.md"
+        doc.parent.mkdir(parents=True)
+        doc.write_text(f"---\nid: api\ntier: T4\ngit_remote_url: {URL}\ntitle: API\n---\n# API\n")
+        Index(tmp_index_path).build(tmp_kb, source_commit="updated")
+        result = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert result.json()["scope"] == scope and result.json()["automatic"] == "reply"
+        assert scope in {s["id"] for s in (await api(c, WORKER, "scopes"))["scopes"]}
+        worker = agora.ctx.participant_for("worker")
+        assert agora.events.list_for(worker, scope=scope) == []
+        await api(
+            c, WORKER, "session_start", scope=scope, tool="codex", host="local", autonomy="reply"
+        )
+
+
+async def test_catalogue_changed_while_form_open(tmp_kb, tmp_index_path, tmp_path):
+    import re
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        form = (await c.get(UI, params={"view": "workspaces"})).text
+        catalogue = re.search('name="catalogue" value="([^"]+)"', form)[1]
+        await api(c, ANA, "scope_create", scope=NEW)
+        stale = await setup(
+            c,
+            page,
+            "participation",
+            agent="worker",
+            save="all",
+            mode="reply",
+            future="include",
+            catalogue=catalogue,
+        )
+        assert stale.status_code == 409
+        assert not app._dolympus_state.agora.ctx.store.policies("participation", "ana")
+        fresh = (await c.get(UI, params={"view": "workspaces"})).text
+        current = re.search('name="catalogue" value="([^"]+)"', fresh)[1]
+        saved = await setup(
+            c,
+            page,
+            "participation",
+            agent="worker",
+            save="all",
+            mode="reply",
+            future="include",
+            catalogue=current,
+        )
+        assert saved.status_code == 303
+
+
+async def test_incomplete_catalogue_cannot_save_participation(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    store = app._dolympus_state.agora.ctx.store
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        rule = dict(agent="*", mode="reply", future="include")
+        saved = await setup(c, page, "participation", save="all", **rule)
+        assert saved.status_code == 303
+        before = store.policies("participation", "ana")
+        assert C in before["*"]["selected"]
+        backup = tmp_index_path.rename(tmp_path / "offline.db")
+        refused = await setup(c, page, "participation", save="selected", pick=P, **rule)
+        assert refused.status_code == 503
+        assert before == store.policies("participation", "ana")
+        backup.replace(tmp_index_path)
+        saved = await setup(c, page, "participation", save="selected", pick=P, **rule)
+        assert saved.status_code == 303
+        rule = store.policies("participation", "ana")["*"]
+        assert C in rule["known"] and C not in rule["selected"]
+        assert C not in {
+            s["scope"]
+            for s in (await c.get(ROOT + "status", headers=WORKER)).json()["subscriptions"]
+        }
+
+
+async def test_declining_revokes_explicit_open_alerts(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+        for agent in ("*", "worker"):
+            saved = await setup(
+                c,
+                page,
+                "participation",
+                agent=agent,
+                alert=NEW,
+                save="selected",
+                mode="reply",
+                future="include",
+            )
+            assert saved.status_code == 303
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        assert (await status())["automatic"] == "notify"
+        await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+        await api(c, ANA, "membership", action="decline", project=NEW, participant="ana")
+        await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+        assert (await status())["automatic"] == "manual"
+        assert NEW not in {s["scope"] for s in (await status())["subscriptions"]}
+        await setup(c, page, "participation", agent="worker", reset="1")
+        assert (await status())["automatic"] == "manual"
+
+
 async def test_launch_refreshes_indexed_scopes(tmp_kb, tmp_index_path, tmp_path):
     from data_olympus.index import Index
 
@@ -298,6 +443,9 @@ async def test_launch_refreshes_indexed_scopes(tmp_kb, tmp_index_path, tmp_path)
         changed = await status()
         assert set(changed["matches"]) == {NEW, "stack:infra"}
         assert changed["scope"] is None and changed["automatic"] is None
+        agora = app._dolympus_state.agora
+        worker = agora.ctx.participant_for("worker")
+        assert agora.events.list_for(worker, scope="stack:infra") == []
         doc.unlink()
         idx.build(tmp_kb, source_commit="removed")
         assert (await status())["automatic"] == "reply"

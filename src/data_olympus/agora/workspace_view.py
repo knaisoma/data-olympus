@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import project_of
 from data_olympus.agora.views import e, form, hidden, select
-from data_olympus.agora.workspaces import FUTURE, MODES, PERMISSIONS, inheritable
+from data_olympus.agora.workspaces import FUTURE, MODES, PERMISSIONS, catalogue_id, inheritable
 
 if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
@@ -48,7 +48,13 @@ def participation(
     return (
         paused
         + '<form action="/agora/" method="post">'
-        + hidden(csrf=csrf, action="participation", agent=agent, scope=scope)
+        + hidden(
+            csrf=csrf,
+            action="participation",
+            agent=agent,
+            scope=scope,
+            catalogue=catalogue_id(set(scopes), inherit),
+        )
         + fields
         + '<button name="save" value="selected">Save checked scopes</button>'
         + '<button name="save" value="all">Apply to my scopes</button></form>'

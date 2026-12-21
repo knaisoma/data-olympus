@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,12 @@ ACTIONS = {"claim_project", "visibility", "repository", "participation", "routin
 PERMISSIONS = ("discuss", "review", "implement")
 MODES = ("manual", "notify", "join", "reply")
 FUTURE = ("ask", "include", "exclude")
+
+
+def catalogue_id(scopes: set[str], eligible: set[str]) -> str:
+    """Version the choices rendered on the form, including membership eligibility."""
+    rows = (("+" if s in eligible else "-") + s for s in sorted(scopes))
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 def inheritable(agora: Agora, actor: Participant, scopes: set[str]) -> set[str]:
@@ -56,9 +63,12 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                     mode, future = data.get("mode", ""), data.get("future", "")
                     if mode not in MODES or future not in FUTURE:
                         raise AgoraError("invalid", "Choose participation and new scope defaults.")
-                    known = {s.id for s in agora.core.scopes(actor)}
+                    categories = ctx.categories(required=True)
+                    known = {s.id for s in agora.core.scopes(actor, categories=categories)}
                     selection = data.get("selection", "").strip()
                     eligible = inheritable(agora, actor, known)
+                    if "catalogue" in data and data["catalogue"] != catalogue_id(known, eligible):
+                        raise AgoraError("conflict", "Scopes changed. Refresh your selection.")
                     if selection == "*":
                         ids = known = eligible
                     else:
