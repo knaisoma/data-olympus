@@ -87,6 +87,8 @@ def test_live_inbox_open_and_removal():
       replaceWith(next) { nodes.requests = next; }
     });
     const nodes = {requests: panel(["previous"]), refresh:{}, inbox:{dataset:{session:"a"}}};
+    nodes["empty-activity"] = {textContent:"You’re up to date."};
+    nodes.refresh.hidden = true;
     const status = {dataset:{after:"42"}, classList:{add(){},remove(){}}};
     class EventSource {
       constructor(url) { assert.equal(url, "/agora/events?after=42"); stream = this; }
@@ -112,6 +114,10 @@ def test_live_inbox_open_and_removal():
       stream.onmessage({data:"refresh"});
       await new Promise(setImmediate);
       assert.equal(nodes.inbox.textContent, "Needs you (0)");
+      assert.equal(nodes["empty-activity"].textContent, "Refresh to check for new activity.");
+      assert.equal(nodes.refresh.hidden, false);
+      stream.onopen();
+      assert.equal(status.textContent, "Updates available");
       assert.equal(nodes.requests.querySelectorAll().length, 0);
       assert.equal(notices, 1);
     })().catch(e => { console.error(e); process.exitCode = 1; });

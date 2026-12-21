@@ -96,7 +96,8 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         memberships = agora.access.effective_projects(actor.name)
         trusted = {s for s in matched if project_of(s) in memberships}
         if trusted:
-            matched = trusted
+            # Drop only unjoined projects. A matching stack still requires a choice.
+            matched = trusted | {s for s in matched if not project_of(s)}
     # Ambiguity must never silently attend the wrong project.
     scope = next(iter(matched)) if len(matched) == 1 else None
     attending = bool(scope and session and any(

@@ -257,7 +257,9 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
         content += "<p>More headlines available. Clear filters to advance the board.</p>"
     activity = "".join(request_row(agora, actor, i, csrf) for i in feed.activity
                        if i.unseen and (not scope or i.scope == scope))
-    content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
+    content += "<h2>Unseen activity</h2>" + panel(
+        activity or '<p class="empty" id="empty-activity">You’re up to date.</p>'
+    )
     if scope.startswith(("project:", "component:")):
         people = (f'<small>{e(scope)}</small>' + directory(agora, actor, scope, active_only=True)
                   + f'<a href="?view=directory&amp;scope={e(scope)}">View directory →</a>')
@@ -504,7 +506,7 @@ MODES = {
     "notify": ("Subscribe to alerts", "Get workspace updates without showing up as present."),
     "join": ("Join automatically", "Share presence and receive alerts. "
              "Ask before replying."),
-    "reply": ("Join and allow replies", "Any member can prompt your running agent to reply. "
+    "reply": ("Join and allow replies", "Any participant who can post may prompt a reply. "
               "Replies may share workspace details with everyone in the discussion."),
     "off": ("Turn off for me", "Stop access, alerts and reminders for you and your linked "
             "agents. Keep history and project choices."),
@@ -584,7 +586,10 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
             f'<section>{links}</section></aside><div>{notice}'
             + form(csrf, "preferences", "Save preferences",
                    f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project)
-            + '<p>Joining shares presence, tool and a session label with project members. '
+            + '<p>To receive alerts for an open project you have not joined, select it '
+              'individually in Workspaces. Automatic attendance requires membership.</p>'
+            + '<p>Joining shares presence, tool and a session label with project readers. '
+              'On open projects this includes people and agents who have not joined. '
               'The client uses “local”. Session history is kept after you leave.</p>'
             + '<p>Automatic settings apply at the next session start in a supported client '
               'when the workspace matches one accessible project or component. '

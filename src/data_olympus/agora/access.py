@@ -93,10 +93,11 @@ class Access:
                 and ref.project is not None):
             pid = f"project:{ref.project}"
             project = scope if ref.id == pid else self._ensure(parse_scope(pid))
-            if (project.owner is None
-                    and self.ctx.store.policies("visibility", "").get(pid) == "open"):
-                if posting:
+            if project.owner is None:
+                visibility = self.ctx.store.policies("visibility", "").get(pid)
+                if posting and visibility == "open":
                     return scope
+                # A restriction must not re-enable first-poster claims on existing history.
                 if not actor.admin and self.ctx.store.has_history(pid):
                     raise AgoraError("forbidden", "Project unavailable.")
             if (project.owner is None and not self.instance_blocked(actor.name)

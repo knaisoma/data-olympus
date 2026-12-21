@@ -93,6 +93,7 @@ async def test_indexed_stack_origin(tmp_kb, tmp_index_path, tmp_path):
         )
         selected = await status()
         assert selected["scope"] == "stack:python" and selected["automatic"] == "notify"
+        await check_stack_collision(c, page, "stack:python")
 
 
 async def test_declining_open_invite_records_removal(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
@@ -184,6 +185,17 @@ async def test_stack_prompts_and_alerts_only(tmp_kb, tmp_index_path, tmp_path):
             result = await status()
             assert result["automatic"] == "notify" and not result["ask_scope"]
             assert stack in {s["scope"] for s in result["subscriptions"]}
+        await check_stack_collision(c, page, stack)
+
+
+async def check_stack_collision(c, page, stack):
+    await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+    await setup(
+        c, page, "participation", agent="worker", selection=NEW, mode="reply", future="exclude"
+    )
+    result = (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+    assert result["scope"] is None and result["automatic"] is None
+    assert set(result["matches"]) == {stack, NEW}
 
 
 async def test_open_defaults_claim_access_and_privacy(
@@ -308,6 +320,9 @@ async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path,
         short = dict(offer, handover=dict(offer["handover"], revisions={"app": SHA[:12]}))
         assert (await c.post(ROOT + "post", headers=AGENT, json=short)).status_code == 400
         t = (await api(c, AGENT, "post", **offer))["thread"]
+        # Accepting for someone else cannot supply their receiving-session proof.
+        owner = dict(action="accept", thread_id=t["id"], expected_version=t["version"])
+        assert (await c.post(ROOT + "handover_respond", headers=ANA, json=owner)).status_code == 403
         sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
             "session"
         ]["id"]
@@ -681,7 +696,34 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
         assert ended.status_code == 404 and ended.json()["error"] == "not_found"
 
 
-@pytest.mark.parametrize("history", ["empty", "invite", "removed", "project", "component", "ended"])
+async def test_admin_cannot_open_another_owners_empty_project(tmp_kb, tmp_index_path, tmp_path):
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        await api(c, ANA, "scope_create", scope=NEW)
+        page = await login(c, "t-ops")
+        assert (
+            await setup(c, page, "visibility", project=NEW, visibility="open")
+        ).status_code == 409
+        await api(
+            c, {"Authorization": "Bearer t-ops"}, "scope_create", scope="component:another/api"
+        )
+    async with client(app) as owner:
+        page = await login(owner)
+        assert (
+            await setup(owner, page, "visibility", project=NEW, visibility="open")
+        ).status_code == 409
+        assert NEW not in {s["id"] for s in (await api(owner, BEN, "scopes"))["scopes"]}
+
+
+@pytest.mark.parametrize(
+    "history", ["empty", "invite", "removed", "project", "component", "ended", "subscription"]
+)
 async def test_open_only_pristine_projects(tmp_kb, tmp_index_path, tmp_path, history):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
     async with client(app) as c:
@@ -692,6 +734,8 @@ async def test_open_only_pristine_projects(tmp_kb, tmp_index_path, tmp_path, his
             if history == "removed":
                 await api(c, BEN, "membership", action="accept", project=P, participant="ben")
                 await api(c, ANA, "membership", action="block", project=P, participant="ben")
+        elif history == "subscription":
+            await api(c, WORKER, "subscribe", scope=C, kinds=["question"])
         elif history != "empty":
             start = await api(
                 c,
@@ -708,6 +752,125 @@ async def test_open_only_pristine_projects(tmp_kb, tmp_index_path, tmp_path, his
         assert response.status_code == (303 if history == "empty" else 409)
         scopes = {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
         assert (P in scopes) == (C in scopes) == (history == "empty")
+
+
+async def test_live_blocked_owner_workspaces(tmp_kb, tmp_index_path, tmp_path):
+    import sqlite3
+
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW)
+        await api(
+            c,
+            {"Authorization": "Bearer t-ops"},
+            "membership",
+            action="block",
+            project="*",
+            participant="ana",
+        )
+
+        def snapshot():
+            with sqlite3.connect(tmp_path / "agora/agora.db") as db:
+                return [
+                    db.execute("SELECT * FROM " + table + " ORDER BY 1").fetchall()
+                    for table in ("workspace_settings", "scopes", "memberships")
+                ]
+
+        before = snapshot()
+        for action, args in [
+            ("claim_project", dict(project="project:example-project")),
+            ("repository", dict(scope=NEW, alias="app", remote=URL)),
+            ("visibility", dict(project=NEW, visibility="open")),
+            ("routing", dict(agent="worker", group="local", permission="implement")),
+            ("participation", dict(agent="*", mode="reply", save="all", future="include")),
+        ]:
+            response = await setup(c, page, action, **args)
+            assert response.status_code == 403
+            assert snapshot() == before
+
+
+async def test_open_to_restricted(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    import asyncio
+
+    from data_olympus.agora.rest import _frame, _stream
+
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    agora = app._dolympus_state.agora
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW)
+        sid = (await api(c, BEN, "session_start", scope=NEW, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        actor = agora.ctx.participant_for("ben")
+        stream = _stream(agora, actor, agora.ctx.store.max_event_seq(), sid, {NEW}, set(), False)
+        assert b"connected" in await anext(stream)
+
+        async def post(title):
+            return (
+                await api(
+                    c,
+                    ANA,
+                    "post",
+                    scope=NEW,
+                    kind="discussion",
+                    audience="everyone",
+                    title=title,
+                    body=title,
+                )
+            )["thread"]["id"]
+
+        before = await post("Before")
+        assert before.encode() in await asyncio.wait_for(anext(stream), 3)
+        prior = next(e for e in agora.events.list_for(actor, scope=NEW) if e.thread_id == before)
+        assert _frame(agora, actor, prior, set()) is not None
+        assert (
+            await setup(c, page, "visibility", project=NEW, visibility="restricted")
+        ).status_code == 303
+        after = await post("After")
+        assert _frame(agora, actor, prior, set()) is None
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(stream), 3)
+        assert (
+            await c.post(ROOT + "session_heartbeat", headers=BEN, json={"session": sid})
+        ).status_code == 403
+        assert after not in str(await api(c, BEN, "inbox"))
+
+
+async def test_unowned_history_after_restriction(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    store = app._dolympus_state.agora.ctx.store
+    async with client(app) as c, client(app) as operator:
+        page = await login(c)
+        settings = await login(operator, "t-ops")
+        msg = dict(scope=P, kind="discussion", audience="everyone", title="History", body="Before")
+        await api(c, BEN, "post", **msg)
+        assert store.get_scope(P).owner is None
+        restricted = await setup(
+            operator, settings, "visibility", project=P, visibility="restricted"
+        )
+        assert restricted.status_code == 303
+        assert (await c.post(ROOT + "post", headers=ANA, json=msg)).status_code == 403
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 403
+        assert store.get_scope(P).owner is None
+        assert P not in {s["id"] for s in (await api(c, ANA, "scopes"))["scopes"]}
+        assert (await setup(operator, settings, "claim_project", project=P)).status_code == 303
+        assert store.get_scope(P).owner == "ops"
 
 
 async def test_protect_public_history(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
@@ -831,7 +994,12 @@ async def test_instance_block_overrides_active_membership(
             project="*",
             participant=blocked,
         )
+        agora = app._dolympus_state.agora
+        scope = agora.ctx.store.get_scope(NEW)
         for user in (ANA, WORKER) if blocked == "ana" else (WORKER,):
+            actor = agora.ctx.participant_for("ana" if user == ANA else "worker")
+            assert not agora.access.can_read_scope(actor, scope)
+            assert not agora.access.readable_scopes(actor, [scope])
             for op, args in (
                 ("scopes", {}),
                 ("thread_get", {"thread_id": post["id"]}),
