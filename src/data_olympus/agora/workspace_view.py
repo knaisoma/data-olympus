@@ -16,11 +16,12 @@ if TYPE_CHECKING:
 def participation(
     csrf: str, agent: str, scope: str, scopes: list[str], rule: dict[str, Any], inherit: set[str]
 ) -> str:
-    selected = set(rule.get("selected", []))
+    selected = set(rule.get("selected", [])) & inherit
+    selected.update(rule.get("unjoined", []))
     if rule.get("future") == "include":
         selected.update(inherit - set(rule["known"]))
     items = "".join(
-        f'<label><input type="checkbox" name="pick" value="{e(s)}"'
+        f'<label><input type="checkbox" name="{"pick" if s in inherit else "alert"}" value="{e(s)}"'
         + (" checked" if s in selected else "")
         + f">{e(s)}</label>"
         for s in scopes
@@ -129,7 +130,8 @@ def workspace_view(
         "Apply to my scopes replaces the selection with universal, stacks, "
         "joined projects and their components. "
         "To follow an open project you have not joined, check it individually "
-        "and use Save checked scopes.</p>"
+        "and use Save checked scopes. Losing membership stops alerts selected "
+        "as a member until you join again or select the project individually.</p>"
         + participation(csrf, "*", scope, scopes, rules.get("*", {}), inherit)
     )
     rows = ""

@@ -91,8 +91,13 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         memberships = agora.access.effective_projects(actor.name)
         trusted = {s for s in matched if project_of(s) in memberships}
         if trusted:
-            # Drop only unjoined projects. A matching stack still requires a choice.
-            matched = trusted | {s for s in matched if not project_of(s)}
+            # Only unjoined open projects can be introduced by unrelated owners.
+            visibility = store.policies("visibility", "")
+            matched = trusted | {
+                s for s in matched
+                if not (project := project_of(s))
+                or visibility.get(project, agora.ctx.settings.project_visibility) != "open"
+            }
     # Ambiguity must never silently attend the wrong project.
     scope = next(iter(matched)) if len(matched) == 1 else None
     attending = bool(scope and session and any(
@@ -122,7 +127,7 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     # Only deliberate alert selections may start a listener without membership.
     if (scope and agora.ctx.settings.auth_on and (pid := project_of(scope))
             and not agora.access.is_effective_member(pid, actor.name)):
-        if mode in ("notify", "join", "reply") and policy and scope in policy["selected"]:
+        if mode in ("notify", "join", "reply") and policy and scope in policy["unjoined"]:
             mode = "notify"
         else:
             ask = ask or mode in ("notify", "join", "reply")

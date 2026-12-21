@@ -61,16 +61,20 @@ async def _form(request: Request, session: Session | None, limit: int) -> dict[s
     except ValueError:
         raise AgoraError("invalid") from None
     if ("action", "participation") not in pairs and (
-            len(pairs) > 16 or any(k == "pick" for k, _ in pairs)):
+            len(pairs) > 16 or any(k in ("pick", "alert") for k, _ in pairs)):
         raise AgoraError("invalid")
     picks = [v for k, v in pairs if k == "pick"]
-    pairs = [(k, v) for k, v in pairs if k != "pick"]
+    alerts = [v for k, v in pairs if k == "alert"]
+    pairs = [(k, v) for k, v in pairs if k not in ("pick", "alert")]
     data = dict(pairs)
     if len(data) != len(pairs) or not secrets.compare_digest(
             data.pop("csrf", "").encode(), session.csrf.encode()):
         raise AgoraError("forbidden")
     if data.get("action") == "participation" and "selection" not in data:
-        data["selection"] = "*" if data.get("save") == "all" else " ".join(picks)
+        data["selection"] = "*" if data.get("save") == "all" else " ".join(picks + alerts)
+        if data.get("save") == "selected":
+            # A stale checked membership must not become consent for open-project alerts.
+            data["alert_picks"] = " ".join(alerts)
     return data
 
 

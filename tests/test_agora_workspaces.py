@@ -145,6 +145,127 @@ async def test_founder_can_open_new_project_with_own_configuration(
         assert NEW in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
 
 
+async def test_admin_matches_two_restricted_projects(tmp_kb, tmp_index_path, tmp_path):
+    caps = ["agora_admin", "agora_read", "agora_post"]
+    users = [*PRINCIPALS, dict(USERS[-1], capabilities=caps)]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=users)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, BEN, "scope_create", scope="project:private", remote_url=URL)
+        await check_stack_collision(c, page, "project:private")
+
+
+@pytest.mark.parametrize("agent", ["*", "worker"])
+@pytest.mark.parametrize("future", ["include", "exclude", "ask"])
+async def test_bulk_does_not_follow_pending_reinvite(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, agent, future
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+
+        async def change(action):
+            await api(
+                c,
+                ANA if action == "accept" else BEN,
+                "membership",
+                action=action,
+                project=NEW,
+                participant="ana",
+            )
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        await change("invite")
+        await change("accept")
+        rule = dict(agent=agent, mode="reply", future=future)
+        await setup(c, page, "participation", save="all", **rule)
+        assert (await status())["automatic"] == "reply"
+        await change("remove")
+        assert (await status())["scope"] is None
+        await change("invite")
+        post = await api(
+            c,
+            BEN,
+            "post",
+            scope=NEW,
+            audience="everyone",
+            kind="discussion",
+            title="Pending",
+            body="For subscribers",
+        )
+        pending = await status()
+        assert pending["automatic"] == "manual"
+        settings = await c.get(UI, params={"view": "preferences", "scope": NEW})
+        assert "worker · Use manually" in settings.text
+        assert NEW not in {s["scope"] for s in pending["subscriptions"]}
+        assert post["thread"]["id"] not in str(await api(c, WORKER, "inbox"))
+        form = (await c.get(UI, params={"view": "workspaces"})).text
+        assert f'name="alert" value="{NEW}" checked' not in form
+        assert f'name="pick" value="{NEW}" checked' not in form
+        stale = await setup(c, page, "participation", save="selected", pick=NEW, **rule)
+        assert stale.status_code == 409
+        assert (await status())["automatic"] == "manual"
+        chosen = await setup(c, page, "participation", save="selected", alert=NEW, **rule)
+        assert chosen.status_code == 303 and (await status())["automatic"] == "notify"
+        assert post["thread"]["id"] in str(await api(c, WORKER, "inbox"))
+        await change("accept")
+        assert (await status())["automatic"] == "reply"
+
+
+@pytest.mark.parametrize("project", ["*", P])
+async def test_blocked_sender_cannot_assign_work(tmp_kb, tmp_index_path, tmp_path, project):
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        for agent in ("ana-claude", "worker"):
+            await setup(c, page, "routing", agent=agent, group="local", permission="review")
+        offer = await api(
+            c,
+            AGENT,
+            "post",
+            scope=P,
+            audience="participant:worker",
+            kind="handover",
+            title="Check",
+            handover={"summary": "Review", "intent": "review", "revisions": {"app": SHA}},
+        )
+        t = offer["thread"]
+        sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        check = dict(thread_id=t["id"], session=sid, revisions={"app": SHA})
+        await api(c, WORKER, "workspace_ready", **check)
+        await api(
+            c,
+            {"Authorization": "Bearer t-ops"},
+            "membership",
+            action="block",
+            project=project,
+            participant="ana-claude",
+        )
+        assert (
+            await c.post(ROOT + "workspace_ready", headers=WORKER, json=check)
+        ).status_code == 403
+        accept = dict(
+            action="accept", thread_id=t["id"], session=sid, expected_version=t["version"]
+        )
+        assert (
+            await c.post(ROOT + "handover_respond", headers=WORKER, json=accept)
+        ).status_code == 403
+
+
 async def test_indexed_stack_origin(tmp_kb, tmp_index_path, tmp_path):
     path = tmp_kb / "tech-stacks" / "python" / "README.md"
     path.parent.mkdir()

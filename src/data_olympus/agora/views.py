@@ -550,7 +550,7 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
                 if not agora.ctx.can_post(name):
                     mode = "manual"
                 elif not member and mode in ("notify", "join", "reply"):
-                    mode = "notify" if rule and project in rule["selected"] else "manual"
+                    mode = "notify" if rule and project in rule.get("unjoined", ()) else "manual"
                 label = MODES[mode][0] if mode in MODES else "Ask before joining"
                 labels.append(f"{e(name)} · {label}")
             inherit = ("Use workspace rules and defaults", "<br>".join(labels)

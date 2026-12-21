@@ -58,15 +58,19 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                         raise AgoraError("invalid", "Choose participation and new scope defaults.")
                     known = {s.id for s in agora.core.scopes(actor)}
                     selection = data.get("selection", "").strip()
+                    eligible = inheritable(agora, actor, known)
                     if selection == "*":
-                        known = inheritable(agora, actor, known)
-                        ids = known
+                        ids = known = eligible
                     else:
                         ids = set(selection.replace(",", " ").split())
                     if not ids <= known:
                         raise AgoraError("invalid", "Choose only accessible scopes.")
+                    unjoined = ids - eligible
+                    if "alert_picks" in data and set(data["alert_picks"].split()) != unjoined:
+                        raise AgoraError("conflict", "Membership changed. Refresh your selection.")
                     value = {
                         "known": sorted(known),
+                        "unjoined": sorted(unjoined),
                         "selected": sorted(ids),
                         "mode": mode,
                         "future": future,
@@ -138,7 +142,11 @@ def selection(ctx: AgoraContext, actor: Participant) -> dict[str, Any]:
     policies = ctx.store.policies("participation", actor.accountable)
     policy = dict(policies.get(actor.name, policies.get("*", {})))
     if policy:
-        policy.update(known=set(policy["known"]), selected=set(policy["selected"]))
+        policy.update(
+            known=set(policy["known"]),
+            selected=set(policy["selected"]),
+            unjoined=set(policy.get("unjoined", [])),
+        )
     return policy
 
 
@@ -162,7 +170,7 @@ def followed(ctx: AgoraContext, actor: Participant, scopes: set[str]) -> set[str
         s
         for s in scopes
         if (
-            s in policy["selected"]
+            s in policy["unjoined"]
             or members is None
             or not project_of(s)
             or project_of(s) in members
@@ -231,6 +239,11 @@ def check_holder(
         return
     if thread.source != ctx.source(thread.originator):
         raise AgoraError("forbidden", "The sender changed. Request a new handover.")
+    access = Access(ctx)
+    for participant in (thread.originator, name):
+        actor = ctx.participant_for(participant)
+        if not actor or not ctx.can_post(participant) or not access.can_read_thread(actor, thread):
+            raise AgoraError("forbidden", "Workspace participants must still have access.")
     check_route(ctx, thread.originator, name, work["intent"])
     attending = ctx.store.get_session(session) if session else None
     repos = ctx.store.policies("repositories", thread.scope)
