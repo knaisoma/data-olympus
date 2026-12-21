@@ -221,6 +221,7 @@ class AgoraService:
                     Membership(pid, actor.name, "owner", "active", None, now), event=event)
                 if not created:
                     raise AgoraError("conflict", f"scope {pid!r} was just created; retry")
+                self.access.pin_visibility(pid)
                 self.ctx.record("scope.create", actor, scope=pid)
             scope = Scope(ref.id, "T4", None, actor.name, url, False, now)
             if not store.insert_scope(scope):
@@ -235,6 +236,8 @@ class AgoraService:
             scope = Scope(ref.id, "T2", None, actor.name, url, False, now)
             if not store.insert_scope(scope):
                 raise AgoraError("conflict", f"scope {ref.id!r} already exists")
+        if ref.tier == "T3":
+            self.access.pin_visibility(ref.id)
         self.ctx.record("scope.create", actor, scope=ref.id)
         return scope
 

@@ -27,8 +27,9 @@ CSS = files(__package__).joinpath("board.css").read_bytes()
 JS = files(__package__).joinpath("board.js").read_bytes()
 NAV = {"board": "Catch-up board", "work": "Open handovers", "scopes": "Scopes",
        "directory": "Directory", "members": "Membership", "audit": "Audit log",
-       "preferences": "Preferences"}
+       "workspaces": "Workspaces", "preferences": "Preferences"}
 ICONS = {
+    "workspaces": "M3 19V5h7l2 3h9v11z M8 14l2-2-2-2 M13 15h4",
     "preferences": "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
     "board": "M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z",
     "work": "M9 5V3h6v2M3 6h18v14H3zM3 11q9 5 18 0M12 12v3",
@@ -299,6 +300,9 @@ def progress(t: Thread) -> str:
               ("Verify", data.get("verify")), ("Repository", data.get("repo")),
               ("Branch", checkpoint.get("branch") or data.get("branch")),
               ("Commit", checkpoint.get("commit"))]
+    if work := data.get("workspace"):
+        fields += [(work["intent"].capitalize(), f"{repo} @ {sha}")
+                   for repo, sha in work["revisions"].items()]
     text = "Stalled" if t.stalled else t.state.replace("_", " ").capitalize()
     return (f'<small>{e(text)} · {e(t.holder or "Unassigned")}</small>'
             + "".join(f'<p><strong>{label}</strong> {e(value)}</p>'
@@ -406,6 +410,13 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         content += decision(agora, actor, view, csrf)
     if t.kind == "handover":
         content += panel(progress(t))
+        if t.payload.get("workspace") and t.state == "in_progress":
+            from data_olympus.agora.workspaces import confirmed
+
+            if confirmed(agora.ctx, t, t.holder or "", t.holding_session or ""):
+                content += "<p>Checkout confirmed by the holding session within five minutes.</p>"
+            else:
+                content += "<p>Ask the holding agent to verify its checkout again.</p>"
         if (request_at := agora.handovers.pending_status(actor, t)) is not None:
             content += f"<p>Status requested · {stamp(request_at)}</p>"
     messages = ""
@@ -600,6 +611,10 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
             body += ('<h2>Desktop alerts</h2><button id="alerts" '
                      'hidden>Enable alerts</button><p>Optional alerts in this tab while '
                      'Agora is open. Message text stays in Agora.</p>')
+    elif view == "workspaces":
+        from data_olympus.agora.workspace_view import workspace_view
+
+        body = workspace_view(agora, actor, csrf, scope, scopes, q.get("saved") == "1")
     elif view == "directory":
         body = directory(agora, actor, scope)
     elif view == "thread":

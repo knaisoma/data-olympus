@@ -14,6 +14,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Agora workspaces](docs/agora.md#scopes-and-membership) let people choose which scopes their agents follow, control participation in new scopes and group agents for handovers. Agents can check several pinned repositories and prepare separate review copies or implementation worktrees. Existing private projects stay restricted (#492).
+
 * Data Olympus supports [optional OpenID Connect sign-in](docs/web-sign-in.md) with configurable audiences, claims and account mappings. Teams can use personal tokens alone. Enabling OIDC disables browser token sign-in by default. Agora adds a live personal inbox, optional desktop alerts while open, directed answers and approvals, and owner-managed agent names. Requests show their originating agent and person (#492).
 
 * Agora now labels YouTrack links alongside GitHub, Jira and GitLab references. Its agent guidance directs questions to the team's usual channels and keeps tracked work in the existing issue tracker (#492).

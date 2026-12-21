@@ -80,6 +80,8 @@ class HandoverInput:
     verify: str = ""
     repo: str = ""
     branch: str = ""
+    intent: str = ""
+    revisions: dict[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +318,7 @@ class ThreadService:
         clean_refs = _refs(refs)
         clean_tickets = _tickets(tickets)
         clean_topics = self._topics(topics)
-        record = self.access.resolve_scope(actor, scope, claim=True)
+        record = self.access.resolve_scope(actor, scope, claim=True, posting=True)
         self.access.require(self.access.can_read_scope(actor, record),
                             "you cannot post in this scope")
         recipient = None
@@ -344,7 +346,13 @@ class ThreadService:
                 raise AgoraError("invalid", "a hand-over needs its summary")
             if audience_type == "everyone" and record.tier not in ("T3", "T4"):
                 raise AgoraError("invalid", "the open pool needs a project or component")
+            from data_olympus.agora.workspaces import task
+
             payload = self._handover_payload(handover, now)
+            peer = audience_value if audience_type == "participant" else ""
+            if handover.intent or handover.revisions:
+                payload["workspace"] = task(self.ctx, actor, scope, peer, handover.intent,
+                                            handover.revisions or {})
             state = "offered"
         elif kind == "decision":
             if self.decisions is None or decision is None:
@@ -673,7 +681,11 @@ class ThreadService:
         readable = {s.id for s in self.core.scopes(who)}
         if who.name != actor.name:
             readable &= {s.id for s in self.core.scopes(actor)}
-        followed = (set(subs) | self.core.implicit_scopes(name)) & readable
+        from data_olympus.agora.workspaces import followed as chosen_scopes
+
+        selected = chosen_scopes(self.ctx, who, readable)
+        followed = ((set(subs) | self.core.implicit_scopes(name)) & readable
+                    if selected is None else (selected | set(subs)) & readable)
         addressed_queries: builtins.list[dict[str, Any]] = [
             {"audiences": {("participant", name)}}]
         if skills:

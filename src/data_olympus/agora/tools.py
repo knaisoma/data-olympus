@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, validate_call
 
+from data_olympus.agora import workspaces
 from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
@@ -108,6 +109,8 @@ class HandoverParam(BaseModel):
     verify: str = ""
     repo: str = ""
     branch: str = ""
+    intent: Literal["", "review", "implement"] = ""
+    revisions: dict[str, str] | None = None
 
 
 AgentIdentity = Annotated[str, Field(
@@ -289,6 +292,8 @@ def register_agora_tools(
                     continue
                 out.append({"name": entry["name"], "kind": entry["kind"],
                             "owner": entry["owner"],
+                            "workspace": (workspaces.route(agora.ctx, entry["name"])
+                                          if rec.owner == actor.accountable else {}),
                             "sessions": [render_session(s, nonce) for s in entry["sessions"]],
                             "card": render_card(entry["card"], rec, nonce)})
             return {"participants": out}
@@ -298,12 +303,31 @@ def register_agora_tools(
     @expose
     def agora_scopes(session: str | None = None,
                      agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """The scopes you can read: universal, stacks, and the projects and
-        components you are a member of (seeded from the KB or created in
-        Agora). Create one with agora_scope_create."""
+        """List accessible scopes, repositories and your routing settings.
+        Propose the narrowest known scope using the ticket and verified origin.
+        Prefer component or project. Use stack or universal only for intentionally
+        shared topics. Ask if ambiguous. Never widen a private request."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
-            return {"scopes": [render_scope(s) for s in core.scopes(actor)]}
+            with agora.ctx.store.read_batch():
+                return workspaces.catalogue(agora, actor)
         return run(agent_identity, session, False, fn)
+
+    @app.tool(title="Agora Workspace Ready", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
+    @expose
+    def agora_workspace_ready(thread_id: ThreadId, session: str,
+                              revisions: dict[str, str] | None = None,
+                              agent_identity: AgentIdentity = "") -> dict[str, Any]:
+        """Inspect readiness or report locally verified checkouts using kb agora workspace.
+        Supply revisions only after verifying every requested origin and commit locally.
+        Reporting does not claim work or authorize execution."""
+        def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
+            agora.sessions.require(actor, session)
+            notices, pause = agora.sessions.deliver(session, consume=False)
+            if notices or pause:
+                raise AgoraError("conflict", "Pause and check session notices before continuing.")
+            return workspaces.ready(agora, actor, thread_id, session, revisions)
+        # Background checks must leave stop notices for the working session.
+        return run(agent_identity, None, True, fn)
 
     @app.tool(title="Agora Catch Up", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
@@ -386,7 +410,7 @@ def register_agora_tools(
                     timeout_sec=decision.timeout_sec, approver=decision.approver),
                 handover=None if handover is None else HandoverInput(
                     handover.summary, handover.done, handover.left, handover.verify,
-                    handover.repo, handover.branch),
+                    handover.repo, handover.branch, handover.intent, handover.revisions),
             )
             return {"thread": render_thread(th, nonce)}
         return run(agent_identity, session, True, fn)

@@ -36,11 +36,13 @@ class AgoraSettings:
     agora_takeover_grace_sec: int = 14400
     agora_stream_max_per_participant: int = 8
     agora_stream_max_total: int = 256
+    project_visibility: str = "restricted"
 
     @classmethod
     def from_config(cls, config: Config, *, auth_on: bool) -> AgoraSettings:
         return cls(
             auth_on=auth_on,
+            project_visibility=config.agora_project_visibility,
             local_person=config.agora_local_person,
             agent_votes=config.agora_agent_votes,
             agent_vote_threshold=config.agora_agent_vote_threshold,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.preferences import automatic, choices, disabled
@@ -58,6 +59,8 @@ def reminder(agora: Agora, principal: Principal, identity: str) -> dict[str, obj
 
 def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
            session: str | None) -> dict[str, Any]:
+    from data_olympus.agora.workspaces import followed, preference, selection
+
     store = agora.ctx.store
     owner = actor.owner or actor.name
     revision = store.notification_revision(actor.name, owner)
@@ -72,6 +75,9 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     if remote:
         matched.update(s.id for s in scopes.values()
                        if s.remote_url and normalize_remote_url(s.remote_url) == remote)
+        matched.update(s for s, repos in store.repositories().items()
+                       if s in scopes and any(normalize_remote_url(url) == remote
+                                              for url in repos.values()))
         for doc in idx.list_with_remote_url():
             if normalize_remote_url(doc["git_remote_url"]) != remote:
                 continue
@@ -81,6 +87,12 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
             elif len(parts) >= 2 and doc["tier"] == "T3":
                 matched.add(f"project:{parts[1]}")
     matched.intersection_update(scopes)
+    # Third-party registrations must not displace a trusted match.
+    if len(matched) > 1 and agora.ctx.settings.auth_on:
+        memberships = agora.access.effective_projects(actor.name)
+        trusted = {s for s in matched if project_of(s) in memberships}
+        if trusted:
+            matched = trusted
     # Ambiguity must never silently attend the wrong project.
     scope = next(iter(matched)) if len(matched) == 1 else None
     attending = bool(scope and session and any(
@@ -89,10 +101,30 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     offers = store.count_open_work(scope, agora.access.direct_for(actor)) if scope else 0
     subscriptions = [render_subscription(sub) for sub in store.list_subscriptions(actor.name)
                      if sub.scope in scopes]
+    policy = selection(agora.ctx, actor)
+    mode = automatic(prefs, scope)
+    ask = False
+    if policy and agora.ctx.can_post(owner) and agora.ctx.can_post(actor.name):
+        selected = followed(agora.ctx, actor, set(scopes)) or set()
+        explicit = {s["scope"]: s for s in subscriptions}
+        subscriptions = [explicit.get(s, {"scope": s, "participant": actor.name,
+                                          "autonomy": "notify", "kinds": []})
+                         for s in sorted(selected | explicit.keys())]
+        if scope:
+            mode = prefs.get(project_of(scope) or "__", preference(policy, scope))
+            ask = mode == "ask"
+            if ask:
+                mode = "manual"
+    # A third party can register a familiar origin in a different open project.
+    # Require positive membership before launching any project automation.
+    if (scope and agora.ctx.settings.auth_on and (pid := project_of(scope))
+            and not agora.access.is_effective_member(pid, actor.name)):
+        mode, ask = "manual", True
     if revision != store.notification_revision(actor.name, owner):
         raise AgoraError("conflict", "Notification settings changed. Retry status.")
     return {"ok": True, "enabled": True, "scope": scope, "attending": attending,
             "notification_revision": revision,
             "open_work": offers, "cursor": cursor, **summary,
-            "onboarding": not prefs, "automatic": automatic(prefs, scope),
+            "onboarding": not prefs and not policy, "automatic": mode, "ask_scope": ask,
+            "matches": sorted(matched),
             "subscriptions": subscriptions}

@@ -103,9 +103,17 @@ class SessionService:
         # A missing identity or legacy snapshot freezes the direct thread
         # without an archive event. Pause even compact clients without
         # revealing the thread ID or permanently ending a recoverable lease.
-        return any(not self.access.current_parties(t)
-                   or not self.access.can_read_thread(actor, t)
-                   for t in self.ctx.store.list_held(session.id, direct_only=True))
+        from data_olympus.agora.workspaces import check_holder
+
+        for t in self.ctx.store.list_held(session.id, check_access=True):
+            if not self.access.current_parties(t) or not self.access.can_read_thread(actor, t):
+                return True
+            if t.payload.get("workspace"):
+                try:
+                    check_holder(self.ctx, t, actor.name, session.id, reporting=True)
+                except AgoraError:
+                    return True
+        return False
 
     def _owned(self, actor: Participant, session_id: str) -> AgentSession:
         s = self.ctx.store.get_session(session_id)
@@ -170,7 +178,7 @@ class SessionService:
         return self.deliver(session_id)[0]
 
     @audited
-    def deliver(self, session_id: str) -> tuple[list[SessionNotice], bool]:
+    def deliver(self, session_id: str, *, consume: bool = True) -> tuple[list[SessionNotice], bool]:
         session = self.ctx.store.get_session(session_id)
         if session is None:
             return [], False
@@ -178,7 +186,7 @@ class SessionService:
         if actor is None:
             return [], True
         batch, _, more, withheld = self.ctx.store.notice_batch(
-            session.id, consume=True, visible=lambda n: self._visible(actor, session, n))
+            session.id, consume=consume, visible=lambda n: self._visible(actor, session, n))
         return batch, more or withheld or self._blocked_handover(actor, session)
 
     def _visible(self, actor: Participant, session: AgentSession, notice: SessionNotice) -> bool:

@@ -1,0 +1,523 @@
+"""Owner choices, access and checkout-bound handovers over the shipped transports."""
+
+import pytest
+
+from tests.test_agora_mcp import PRINCIPALS, _app
+from tests.test_agora_rest import AGENT, ANA, BEN, ROOT
+from tests.test_agora_web import UI, client, csrf, login
+
+pytestmark = pytest.mark.asyncio
+P = "project:example-project"
+C = "component:example-project/payment-service"
+NEW = "project:another"
+URL = "https://git.example.com/team/app.git"
+SHA = "a" * 40
+WORKER = {"Authorization": "Bearer t-worker"}
+USERS = [*PRINCIPALS, {"name": "worker", "token": "t-worker", "owner": "ana"}]
+
+
+async def api(c, user, op, **args):
+    r = await c.post(ROOT + op, headers=user, json=args)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    return r.json()
+
+
+async def setup(c, page, action, **args):
+    return await c.post(UI, data={"csrf": csrf(page), "action": action, **args})
+
+
+async def test_open_defaults_claim_access_and_privacy(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        assert "Workspaces" in page.text
+        assert P in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 303
+        assert (
+            await setup(c, page, "visibility", project=P, visibility="restricted")
+        ).status_code == 303
+        assert C not in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
+        await api(
+            c,
+            AGENT,
+            "post",
+            scope=C,
+            audience="everyone",
+            kind="discussion",
+            title="Internal",
+            body="Keep this private.",
+        )
+        assert (await setup(c, page, "visibility", project=P, visibility="open")).status_code == 409
+        assert P not in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
+
+
+async def test_legacy_and_group_preferences(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 303
+        assert (
+            await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        ).status_code == 303
+        assert (
+            await setup(
+                c,
+                page,
+                "repository",
+                scope=P,
+                alias="bad",
+                remote="https://token@git.example.com/team/app.git",
+            )
+        ).status_code == 400
+        assert (
+            await setup(
+                c, page, "participation", agent="worker", selection=P, future="ask", mode="join"
+            )
+        ).status_code == 303
+        assert (
+            await setup(
+                c, page, "participation", agent="ben", selection=P, future="include", mode="reply"
+            )
+        ).status_code == 403
+
+        async def status(user, url=URL):
+            return (await c.get(ROOT + "status", headers=user, params={"remote_url": url})).json()
+
+        assert (await status(WORKER))["automatic"] == "join"
+        assert (await status(AGENT))["automatic"] is None
+        new_url = "https://git.example.com/team/new.git"
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=new_url)
+        assert (await status(WORKER, new_url))["ask_scope"]
+        assert (await status(WORKER, new_url))["automatic"] == "manual"
+        assert (
+            await setup(
+                c,
+                page,
+                "participation",
+                agent="worker",
+                selection="*",
+                future="exclude",
+                mode="notify",
+            )
+        ).status_code == 303
+        assert (await status(WORKER, new_url))["automatic"] == "notify"
+        assert (await setup(c, page, "preferences", project=P, mode="manual")).status_code == 303
+        assert (await status(WORKER))["automatic"] == "manual"
+    import sqlite3
+
+    # Simulate the legacy schema with no workspace settings at all.
+    with sqlite3.connect(tmp_path / "agora/agora.db") as db:
+        db.execute("DROP TABLE workspace_settings")
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    async with client(_app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)) as c:
+        assert P not in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
+
+
+async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    ctx = app._dolympus_state.agora.ctx
+    async with client(app) as c:
+        page = await login(c)
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 303
+        assert (
+            await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        ).status_code == 303
+        for agent, group in [("ana-claude", "local"), ("worker", "hz")]:
+            assert (
+                await setup(c, page, "routing", agent=agent, group=group, permission="review")
+            ).status_code == 303
+        offer = dict(
+            scope=P,
+            audience="participant:worker",
+            kind="handover",
+            title="Check",
+            handover={"summary": "Review", "intent": "review", "revisions": {"app": SHA}},
+        )
+        assert (await c.post(ROOT + "post", headers=AGENT, json=offer)).status_code == 403
+        await setup(c, page, "routing", agent="worker", group="local", permission="review")
+        await setup(c, page, "routing", agent="ana-claude", group="local", permission="discuss")
+        assert (await c.post(ROOT + "post", headers=AGENT, json=offer)).status_code == 403
+        await setup(c, page, "routing", agent="ana-claude", group="local", permission="review")
+        t = (await api(c, AGENT, "post", **offer))["thread"]
+        sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        accept = dict(
+            action="accept", thread_id=t["id"], session=sid, expected_version=t["version"]
+        )
+        assert (
+            await c.post(ROOT + "handover_respond", headers=WORKER, json=accept)
+        ).status_code == 403
+        check = dict(thread_id=t["id"], session=sid, revisions={"app": SHA})
+        assert (
+            await c.post(ROOT + "workspace_ready", headers=AGENT, json=check)
+        ).status_code != 200
+        await api(c, WORKER, "workspace_ready", **check)
+        now = ctx.clock()
+        ctx.clock = lambda: now + 301
+        assert not (await api(c, WORKER, "workspace_ready", session=sid, thread_id=t["id"]))[
+            "ready"
+        ]
+        assert (
+            await c.post(ROOT + "handover_respond", headers=WORKER, json=accept)
+        ).status_code == 403
+        await api(c, WORKER, "workspace_ready", **check)
+        held = (await api(c, WORKER, "handover_respond", **accept))["thread"]
+        assert held["holding_session"] == sid
+        settings = await c.get(UI, params={"view": "workspaces", "scope": P, "saved": "1"})
+        assert "Review" in settings.text
+        assert "Settings saved." in settings.text
+        assert f'name="scope" value="{P}"' in settings.text
+        detail = await c.get(UI, params={"view": "thread", "thread_id": t["id"]})
+        assert "Checkout confirmed" in detail.text
+        await setup(c, page, "routing", agent="worker", group="hz", permission="review")
+        assert (await api(c, WORKER, "session_heartbeat", session=sid))["pause_required"]
+        await setup(c, page, "routing", agent="worker", group="local", permission="review")
+        await api(
+            c,
+            ANA,
+            "handover_respond",
+            thread_id=t["id"],
+            action="release",
+            outcome="Pause for reassignment",
+            expected_version=held["version"],
+        )
+        assert (
+            await c.post(ROOT + "workspace_ready", headers=WORKER, json=check)
+        ).status_code != 200
+        heartbeat = await api(c, WORKER, "session_heartbeat", session=sid)
+        assert heartbeat["session_notices"][0]["thread_id"] == t["id"]
+
+
+@pytest.mark.parametrize("intent", ["review", "implement"])
+async def test_real_checkout_handoff(tmp_kb, tmp_index_path, tmp_path, intent):
+    import asyncio
+    import json
+    import os
+    import socket
+    import subprocess
+    from pathlib import Path
+
+    import uvicorn
+
+    repo = tmp_path / "source"
+    repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("KB_", "GIT_"))}
+    env.update(HOME=str(tmp_path), KB_AUTH_TOKEN="t-worker", GIT_CONFIG_NOSYSTEM="1")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", repo, *args], env=env, text=True).strip()
+
+    git("init", "-q")
+    git("remote", "add", "origin", URL)
+    (repo / "AGENTS.md").write_text("Run tests here.")
+    (repo / ".gitattributes").write_text("AGENTS.md export-ignore\n")
+    (repo / "alias").symlink_to("AGENTS.md")
+    (repo / ".mcp.json").write_text("{}")
+    git("add", "AGENTS.md", ".gitattributes", "alias", ".mcp.json")
+    git("-c", "user.name=Tester", "-c", "user.email=t@example.org", "commit", "-qm", "base")
+    sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", sha)
+    (repo / "AGENTS.md").write_text("Private edits")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        for agent in ("ana-claude", "worker"):
+            await setup(c, page, "routing", agent=agent, group="local", permission=intent)
+        t = (
+            await api(
+                c,
+                AGENT,
+                "post",
+                scope=P,
+                audience="participant:worker",
+                kind="handover",
+                title="Verify",
+                handover={
+                    "summary": "Check instructions",
+                    "intent": intent,
+                    "revisions": {"app": sha},
+                },
+            )
+        )["thread"]
+        sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        env["KB_ENDPOINT"] = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(app.http_app(), lifespan="off", log_level="error"))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+
+        async def cli(action, success=True):
+            proc = await asyncio.create_subprocess_exec(
+                Path(__file__).resolve().parents[1] / "bin/kb",
+                "agora",
+                "workspace",
+                action,
+                "--thread",
+                t["id"],
+                "--session",
+                sid,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            out, errors = await asyncio.wait_for(proc.communicate(), 15)
+            assert (proc.returncode == 0) == success, (out, errors)
+            return json.loads(out) if success else None
+
+        try:
+            async with asyncio.timeout(5):
+                while not server.started:
+                    await asyncio.sleep(0.01)
+            await cli("check", False)
+            config = tmp_path / ".config/kb/workspaces.toml"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(f"""[[workspace]]
+endpoint = "{env["KB_ENDPOINT"]}"
+owner = "ana"
+agent = "worker"
+group = "local"
+scope = "{P}"
+repo = "app"
+origin = "{URL}"
+path = "{repo}"
+permission = "{intent}"
+""")
+            config.chmod(0o600)
+            git("remote", "set-url", "origin", URL + ".other")
+            await cli("check", False)
+            git("remote", "set-url", "origin", URL)
+            git("update-ref", "-d", "refs/remotes/origin/main")
+            await cli("check", False)
+            git("update-ref", "refs/remotes/origin/main", sha)
+            assert (await cli("check"))["ready"]
+            await cli("prepare", False)
+            held = (
+                await api(
+                    c,
+                    WORKER,
+                    "handover_respond",
+                    thread_id=t["id"],
+                    session=sid,
+                    action="accept",
+                    expected_version=t["version"],
+                )
+            )["thread"]
+            result = await cli("prepare")
+            root = Path(result["roots"]["app"])
+            assert (root / "AGENTS.md").read_text() == "Run tests here."
+            assert (repo / "AGENTS.md").read_text() == "Private edits"
+            if intent == "review":
+                assert not (root / "AGENTS.md").stat().st_mode & 0o222
+                assert not root.is_relative_to(repo)
+                assert ".mcp.json" in result["untrusted_files"]["app"]
+                assert not (root / ".git").exists()
+                assert result["skipped"]["app"] == ["alias"]
+                assert not (root / "alias").exists()
+            else:
+                assert git("-C", root, "rev-parse", "HEAD") == sha
+                assert git("-C", root, "branch", "--show-current") != git(
+                    "branch", "--show-current"
+                )
+            await setup(c, page, "repository", scope=P, alias="app", remote=URL + ".other")
+            await cli("prepare", False)
+            assert held["holding_session"] == sid
+        finally:
+            server.should_exit = True
+            await task
+            sock.close()
+
+
+async def test_open_project_requires_consent_for_automation_and_delegation(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    people = [*USERS, {"name": "peer", "owner": "ben", "token": "t-peer"}]
+    peer = {"Authorization": "Bearer t-peer"}
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=people)
+    async with client(app) as c, client(app) as other:
+        page = await login(c)
+        b = await login(other, "t-ben")
+        await setup(c, page, "claim_project", project=P)
+        await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        await setup(c, page, "routing", agent="worker", group="local", permission="implement")
+        await setup(other, b, "routing", agent="peer", group="local", permission="implement")
+        await setup(
+            other, b, "participation", agent="*", selection="*", future="include", mode="reply"
+        )
+
+        async def status():
+            return (
+                await other.get(ROOT + "status", headers=peer, params={"remote_url": URL})
+            ).json()
+
+        assert (await status())["ask_scope"]
+        assert (await status())["automatic"] == "manual"
+        await api(c, ANA, "membership", action="invite", project=P, participant="ben")
+        assert (await status())["ask_scope"]
+        await api(other, BEN, "membership", action="accept", project=P, participant="ben")
+        assert (await status())["automatic"] == "reply"
+        for sender in (peer, BEN):
+            t = (
+                await api(
+                    other,
+                    sender,
+                    "post",
+                    scope=P,
+                    kind="handover",
+                    audience="everyone",
+                    title="Check",
+                    handover={"summary": "Review", "intent": "review", "revisions": {"app": SHA}},
+                )
+            )["thread"]
+            sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
+                "session"
+            ]["id"]
+            r = await c.post(
+                ROOT + "workspace_ready",
+                headers=WORKER,
+                json=dict(session=sid, thread_id=t["id"], revisions={"app": SHA}),
+            )
+            assert r.status_code == 403
+        plain = await api(
+            c,
+            WORKER,
+            "post",
+            scope=P,
+            kind="handover",
+            audience="participant:ana",
+            title="Discuss",
+            handover={"summary": "Decision needed"},
+        )
+        assert plain["thread"]["state"] == "offered"
+        await api(c, ANA, "membership", action="remove", project=P, participant="ben")
+        assert P not in [s["id"] for s in (await api(other, peer, "scopes"))["scopes"]]
+        await api(c, ANA, "membership", action="block", project=P, participant="ben")
+        assert C not in [s["id"] for s in (await api(other, peer, "scopes"))["scopes"]]
+        assert URL not in (await other.get(UI, params={"view": "workspaces", "scope": P})).text
+
+
+async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
+    tmp_kb, tmp_index_path, tmp_path
+):
+    async with client(_app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        pins = {"app": SHA, "api": "b" * 40}
+        for alias in pins:
+            await setup(c, page, "repository", scope=C, alias=alias, remote=URL + "." + alias)
+        await setup(c, page, "routing", agent="worker", group="local", permission="review")
+        t = (
+            await api(
+                c,
+                ANA,
+                "post",
+                scope=C,
+                kind="handover",
+                audience="everyone",
+                title="Check",
+                handover={"summary": "Review", "intent": "review", "revisions": pins},
+            )
+        )["thread"]
+        sid = (await api(c, WORKER, "session_start", scope=C, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        params = dict(thread_id=t["id"], session=sid)
+        for incomplete in ({"app": SHA}, {"api": SHA, "app": SHA}):
+            r = await c.post(
+                ROOT + "workspace_ready", headers=WORKER, json=dict(**params, revisions=incomplete)
+            )
+            assert r.status_code == 400
+        await api(c, WORKER, "workspace_ready", **params, revisions=pins)
+        pending = (
+            await api(
+                c,
+                WORKER,
+                "handover_respond",
+                **params,
+                action="claim",
+                expected_version=t["version"],
+            )
+        )["thread"]
+        assert pending["state"] == "claim_pending"
+        approved = (
+            await api(
+                c,
+                ANA,
+                "handover_respond",
+                thread_id=t["id"],
+                action="approve_claim",
+                expected_version=pending["version"],
+            )
+        )["thread"]
+        assert approved["holding_session"] == sid
+        dest = (await api(c, WORKER, "session_start", scope=C, tool="codex", host="local"))[
+            "session"
+        ]["id"]
+        move = dict(**params, action="move", to_session=dest, expected_version=approved["version"])
+        assert (
+            await c.post(ROOT + "handover_respond", headers=WORKER, json=move)
+        ).status_code == 403
+        await api(c, WORKER, "workspace_ready", session=dest, thread_id=t["id"], revisions=pins)
+        moved = (await api(c, WORKER, "handover_respond", **move))["thread"]
+        assert moved["holding_session"] == dest
+
+
+async def test_protect_public_history(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(
+            c,
+            BEN,
+            "post",
+            scope=P,
+            kind="discussion",
+            title="Question",
+            audience="everyone",
+            body="A public discussion.",
+        )
+
+        refusal = await setup(c, page, "claim_project", project=P)
+        assert refusal.status_code == 403
+        assert refusal.text == (await setup(c, page, "claim_project", project=NEW)).text
+        assert P in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
+
+
+async def test_new_scopes_survive_form_resave(tmp_kb, tmp_index_path, tmp_path):
+    import re
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(
+            c, page, "participation", agent="*", selection="*", mode="notify", future="include"
+        )
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+        form = (await c.get(UI, params={"view": "workspaces"})).text
+        shared = form.split('value="participation"')[1].split("</form>")[0]
+        assert '<option value="all" selected>' in shared
+        picked = re.findall(r'name="pick" value="([^"]+)" checked', shared)
+        assert NEW in picked
+        await setup(
+            c,
+            page,
+            "participation",
+            agent="*",
+            all="selected",
+            pick=picked,
+            mode="join",
+            future="include",
+        )
+        status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert status.json()["automatic"] == "join"
+        await setup(c, page, "preferences", mode="off")
+        assert not (await c.get(ROOT + "status", headers=WORKER)).json()["enabled"]

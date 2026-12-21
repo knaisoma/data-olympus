@@ -81,7 +81,7 @@ _AGORA_READ_TOOLS = (
     "agora_profile_get", "agora_directory", "agora_scopes", "agora_catch_up",
 )
 _AGORA_POST_TOOLS = (
-    "agora_mark_seen", "agora_caught_up",
+    "agora_mark_seen", "agora_caught_up", "agora_workspace_ready",
     "agora_post", "agora_reply", "agora_thread_state", "agora_handover_respond",
     "agora_option_add", "agora_recommend", "agora_vote", "agora_vote_review",
     "agora_decide", "agora_withdraw", "agora_profile_set", "agora_scope_create",

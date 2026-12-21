@@ -243,6 +243,7 @@ class Config:
     # existing state volume, so enabling it never changes a StatefulSet's
     # volumes; a deployment may mount a dedicated volume there instead.
     agora_enabled: bool = True
+    agora_project_visibility: str = "restricted"
     agora_state_path: str = ""
     agora_audit_log_path: str = ""
     agora_implicit_caps: bool = True
@@ -454,6 +455,9 @@ def _default_local_person() -> str:
 def load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
     """Parse the KB_AGORA_* settings. Every error names its setting."""
     enabled = _env_bool_strict("KB_AGORA_ENABLED", default=True)
+    visibility = os.getenv("KB_AGORA_PROJECT_VISIBILITY", "restricted").strip()
+    if visibility not in ("open", "restricted"):
+        raise ValueError("KB_AGORA_PROJECT_VISIBILITY must be open or restricted")
     implicit_caps = _env_bool_strict("KB_AGORA_IMPLICIT_CAPS", default=True)
     agent_votes = _env_bool_strict("KB_AGORA_AGENT_VOTES", default=True)
     state_path = os.getenv("KB_AGORA_STATE_PATH", "").strip()
@@ -503,6 +507,7 @@ def load_agora_settings(confidence_threshold: float) -> dict[str, Any]:
         )
     return {
         "agora_enabled": enabled,
+        "agora_project_visibility": visibility,
         "agora_state_path": state_path,
         "agora_audit_log_path": audit_path,
         "agora_implicit_caps": implicit_caps,

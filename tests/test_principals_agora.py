@@ -137,4 +137,5 @@ def test_agora_tool_capability_map() -> None:
         assert AGORA_TOOL_CAPABILITY[name] == CAP_AGORA_READ
     posts = set(AGORA_TOOL_CAPABILITY) - reads
     assert posts and all(AGORA_TOOL_CAPABILITY[n] == CAP_AGORA_POST for n in posts)
-    assert len(AGORA_TOOL_CAPABILITY) == 33
+    assert AGORA_TOOL_CAPABILITY["agora_workspace_ready"] == CAP_AGORA_POST
+    assert len(AGORA_TOOL_CAPABILITY) == 34

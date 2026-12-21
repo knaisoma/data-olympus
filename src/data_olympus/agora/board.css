@@ -95,3 +95,16 @@ main > a + small { margin: 20px 0 6px }
 #requests { scroll-margin-top: 20px }
 #requests [data-request] + [data-request] { border-top: 1px solid var(--line) }
 #inbox { white-space: nowrap; font-weight: 600 }
+.workspace-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));
+  gap:20px; margin:18px 0; align-items:start }
+.workspace-grid section, .workspace-agents details { padding:20px; overflow-wrap:anywhere }
+.workspace-grid h2:first-child { margin-top:0 }
+.workspace-grid form, .workspace-agents form { display:flex; flex-wrap:wrap; gap:12px;
+  margin-top:14px; align-items:end }
+.workspace-grid label, .workspace-agents label { display:grid; gap:6px; flex:auto; min-width:0 }
+.workspace-agents details { margin:0; border-bottom:1px solid var(--line) }
+.workspace-agents summary { cursor:pointer; font-weight:600 }
+.workspace-agents h3 { margin-top:20px }
+.scope-picks { flex-basis:100%; overflow:auto; max-height:190px; padding:6px 0 }
+.scope-picks label { display:flex; align-items:center; padding:4px; font-size:14px }
+.scope-picks input { width:auto }

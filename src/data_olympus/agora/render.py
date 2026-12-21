@@ -79,6 +79,8 @@ def _payload(thread: Thread, nonce: str) -> dict[str, Any]:
         out: dict[str, Any] = {
             k: _q(p.get(k), author=thread.originator, scope=scope, nonce=nonce)
             for k in ("summary", "done", "left", "verify", "repo", "branch")}
+        if "workspace" in p:
+            out["workspace"] = p["workspace"]
         for key in ("offered_at", "claimed_at", "approved_by", "started_at", "last_progress_at",
                     "approved_auto", "finished_at", "previous_holders"):
             out[key] = p.get(key)

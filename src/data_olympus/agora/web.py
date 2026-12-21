@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlencode
 from pydantic import ValidationError
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from data_olympus.agora import views
+from data_olympus.agora import views, workspaces
 from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import SETTINGS, disabled, save
@@ -56,14 +56,21 @@ async def _form(request: Request, session: Session | None, limit: int) -> dict[s
             raise AgoraError("too_large")
         buf.extend(chunk)
     try:
-        pairs = parse_qsl(buf.decode(), keep_blank_values=True, max_num_fields=16,
+        pairs = parse_qsl(buf.decode(), keep_blank_values=True, max_num_fields=4096,
                           strict_parsing=True, errors="strict")
     except ValueError:
         raise AgoraError("invalid") from None
+    if ("action", "participation") not in pairs and (
+            len(pairs) > 16 or any(k == "pick" for k, _ in pairs)):
+        raise AgoraError("invalid")
+    picks = [v for k, v in pairs if k == "pick"]
+    pairs = [(k, v) for k, v in pairs if k != "pick"]
     data = dict(pairs)
     if len(data) != len(pairs) or not secrets.compare_digest(
             data.pop("csrf", "").encode(), session.csrf.encode()):
         raise AgoraError("forbidden")
+    if data.get("action") == "participation" and "all" in data:
+        data["selection"] = "*" if data["all"] == "all" else " ".join(picks)
     return data
 
 
@@ -160,6 +167,13 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             return redirect
         # Browser-only actions skip the shared tool wrapper. All other
         # operations consume the same budget there, exactly once.
+        if data.get("action") in workspaces.ACTIONS:
+            actor = participant(agora, principal, "")
+            check_write_budget(limiter, actor)
+            await _offload(workspaces.configure, agora, actor, data)
+            query = urlencode({"view": "workspaces", "saved": "1",
+                               "scope": data.get("scope", data.get("project", ""))})
+            return RedirectResponse(ROOT + "?" + query, status_code=303, headers=HEADERS)
         if data.get("action") in {"rename", "preferences"}:
             check_write_budget(limiter, participant(agora, principal, ""))
         if data.get("action") == "rename":

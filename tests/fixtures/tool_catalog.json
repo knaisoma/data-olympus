@@ -706,6 +706,15 @@
                   "default": "",
                   "type": "string"
                 },
+                "intent": {
+                  "default": "",
+                  "enum": [
+                    "",
+                    "review",
+                    "implement"
+                  ],
+                  "type": "string"
+                },
                 "left": {
                   "default": "",
                   "type": "string"
@@ -713,6 +722,20 @@
                 "repo": {
                   "default": "",
                   "type": "string"
+                },
+                "revisions": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
                 },
                 "summary": {
                   "type": "string"
@@ -1752,6 +1775,42 @@
       },
       "required": [
         "thread_id"
+      ],
+      "type": "object"
+    },
+    "agora_workspace_ready": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_identity": {
+          "default": "",
+          "description": "Self-declared agent name. With auth off it is your identity; with auth on it is only an unverified label next to your token's principal.",
+          "type": "string"
+        },
+        "revisions": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "type": "string"
+        },
+        "thread_id": {
+          "description": "Agora thread id (th_...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "session"
       ],
       "type": "object"
     },
