@@ -47,7 +47,7 @@ async def test_board_read_budget_with_linked_agents_and_projects(
     ]
     categories = {f"project:example-{i}" for i in range(13)}
     categories.update(f"stack:example-{i}" for i in range(5))
-    monkeypatch.setattr(Index, "list_categories", lambda _self: categories)
+    monkeypatch.setattr(Index, "scope_origins", lambda _self: {(s, "") for s in categories})
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
     connect = SQLiteAgoraStore._connect
     opened = 0
@@ -231,6 +231,7 @@ async def test_data_olympus_entry_and_section(tmp_kb, tmp_index_path, tmp_path):
         assert "board.js" not in login_page.text
         board = await login(c)
         assert "<title>Catch-up board · Agora · Data Olympus</title>" in board.text
+        assert 'id="empty-activity"' in board.text
         assert 'aria-label="Data Olympus"' in board.text
         assert 'aria-label="Agora"' in board.text
         assert board.text.count('aria-current="page"') == 1

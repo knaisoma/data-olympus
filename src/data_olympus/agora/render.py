@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.safety import UNTRUSTED_NOTICE, quote_untrusted
+from data_olympus.agora.scopes import valid_origin
 
 if TYPE_CHECKING:
     from data_olympus.agora.context import AgoraContext
@@ -79,6 +80,8 @@ def _payload(thread: Thread, nonce: str) -> dict[str, Any]:
         out: dict[str, Any] = {
             k: _q(p.get(k), author=thread.originator, scope=scope, nonce=nonce)
             for k in ("summary", "done", "left", "verify", "repo", "branch")}
+        if "workspace" in p:
+            out["workspace"] = p["workspace"]
         for key in ("offered_at", "claimed_at", "approved_by", "started_at", "last_progress_at",
                     "approved_auto", "finished_at", "previous_holders"):
             out[key] = p.get(key)
@@ -251,7 +254,8 @@ def render_search(results: list[SearchResult], nonce: str) -> list[dict[str, Any
 
 def render_scope(s: Scope) -> dict[str, Any]:
     return {"id": s.id, "tier": s.tier, "owner": s.owner, "created_by": s.created_by,
-            "remote_url": s.remote_url, "has_kb_docs": s.has_kb_docs,
+            "remote_url": s.remote_url if valid_origin(s.remote_url) else "",
+            "has_kb_docs": s.has_kb_docs,
             "created_at": s.created_at}
 
 

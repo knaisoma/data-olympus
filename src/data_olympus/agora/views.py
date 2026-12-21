@@ -12,7 +12,7 @@ from data_olympus.agora.access import project_of
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
-from data_olympus.agora.preferences import SETTINGS, choices
+from data_olympus.agora.preferences import SETTINGS, choices, onboarding, project_choices
 from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
@@ -27,8 +27,9 @@ CSS = files(__package__).joinpath("board.css").read_bytes()
 JS = files(__package__).joinpath("board.js").read_bytes()
 NAV = {"board": "Catch-up board", "work": "Open handovers", "scopes": "Scopes",
        "directory": "Directory", "members": "Membership", "audit": "Audit log",
-       "preferences": "Preferences"}
+       "workspaces": "Workspaces", "preferences": "Preferences"}
 ICONS = {
+    "workspaces": "M3 19V5h7l2 3h9v11z M8 14l2-2-2-2 M13 15h4",
     "preferences": "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
     "board": "M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z",
     "work": "M9 5V3h6v2M3 6h18v14H3zM3 11q9 5 18 0M12 12v3",
@@ -256,7 +257,9 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
         content += "<p>More headlines available. Clear filters to advance the board.</p>"
     activity = "".join(request_row(agora, actor, i, csrf) for i in feed.activity
                        if i.unseen and (not scope or i.scope == scope))
-    content += "<h2>Unseen activity</h2>" + panel(activity, "You’re up to date.")
+    content += "<h2>Unseen activity</h2>" + panel(
+        activity or '<p class="empty" id="empty-activity">You’re up to date.</p>'
+    )
     if scope.startswith(("project:", "component:")):
         people = (f'<small>{e(scope)}</small>' + directory(agora, actor, scope, active_only=True)
                   + f'<a href="?view=directory&amp;scope={e(scope)}">View directory →</a>')
@@ -299,6 +302,9 @@ def progress(t: Thread) -> str:
               ("Verify", data.get("verify")), ("Repository", data.get("repo")),
               ("Branch", checkpoint.get("branch") or data.get("branch")),
               ("Commit", checkpoint.get("commit"))]
+    if work := data.get("workspace"):
+        fields += [(work["intent"].capitalize(), f"{repo} @ {sha}")
+                   for repo, sha in work["revisions"].items()]
     text = "Stalled" if t.stalled else t.state.replace("_", " ").capitalize()
     return (f'<small>{e(text)} · {e(t.holder or "Unassigned")}</small>'
             + "".join(f'<p><strong>{label}</strong> {e(value)}</p>'
@@ -406,6 +412,13 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         content += decision(agora, actor, view, csrf)
     if t.kind == "handover":
         content += panel(progress(t))
+        if t.payload.get("workspace") and t.state == "in_progress":
+            from data_olympus.agora.workspaces import confirmed
+
+            if confirmed(agora.ctx, t, t.holder or "", t.holding_session or ""):
+                content += "<p>Checkout confirmed by the holding session within five minutes.</p>"
+            else:
+                content += "<p>Ask the holding agent to verify its checkout again.</p>"
         if (request_at := agora.handovers.pending_status(actor, t)) is not None:
             content += f"<p>Status requested · {stamp(request_at)}</p>"
     messages = ""
@@ -493,40 +506,68 @@ MODES = {
     "notify": ("Subscribe to alerts", "Get workspace updates without showing up as present."),
     "join": ("Join automatically", "Share presence and receive alerts. "
              "Ask before replying."),
-    "reply": ("Join and allow replies", "Any member can prompt your running agent to reply. "
+    "reply": ("Join and allow replies", "Any participant who can post may prompt a reply. "
               "Replies may share workspace details with everyone in the discussion."),
     "off": ("Turn off for me", "Stop access, alerts and reminders for you and your linked "
             "agents. Keep history and project choices."),
 }
 
 
-def welcome(csrf: str) -> str:
+def welcome(csrf: str, revision: str) -> str:
     return ('<section class="welcome line"><div><h2>Bring your agents into Agora</h2>'
             '<p>Ask questions here. Keep assignments and status in your tracker.</p>'
             '</div><div class="actions">'
             f'<a href="{SETTINGS}">Set up Agora {icon("arrow")}</a>'
-            + form(csrf, "preferences", "Use manually", mode="manual") + '</div></section>')
+            + form(csrf, "preferences", "Use manually", mode="manual", revision=revision)
+            + '</div></section>')
 
 
 def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: str,
-                saved: bool) -> str:
+                saved: bool, agora: Agora, actor: Participant, revision: str) -> str:
+    from data_olympus.agora.workspaces import preference
+
+    rules = agora.ctx.store.policies("participation", actor.name)
     default = prefs.get("", "manual")
     selected = prefs.get(project, "inherit" if project else "manual")
     options = dict(MODES)
     target = e(project.removeprefix("project:")) if project else "All projects"
+    if rules and not project:
+        if selected == "manual" and any(not rule.get("paused") for rule in rules.values()):
+            selected = ""  # Pausing active rules needs a deliberate selection.
+        target = "Default and workspace participation"
+        options["manual"] = ("Use manually and pause workspace rules",
+                             "Keep individual project choices. Save a paused rule in "
+                             "Workspaces to reactivate it.")
     if project:
+        revision, agents = project_choices(agora, actor, project, revision)
         del options["off"]
-        options = {"inherit": ("Use my default", MODES[default][0]), **options}
+        inherit = ("Use my default", MODES[default][0])
+        if rules:
+            labels = []
+            for name, (can_post, member) in agents.items():
+                rule = rules.get(name, rules.get("*"))
+                mode = preference(rule, project) if rule else default
+                if not can_post:
+                    mode = "manual"
+                elif not member and mode in ("notify", "join", "reply"):
+                    mode = "notify" if rule and project in rule.get("unjoined", ()) else "manual"
+                label = MODES[mode][0] if mode in MODES else "Ask before joining"
+                labels.append(f"{e(name)} · {label}")
+            inherit = ("Use workspace rules and defaults", "<br>".join(labels)
+                       or "No linked agents")
+        options = {"inherit": inherit, **options}
     rows = "".join(
         f'<label><input type="radio" name="mode" value="{key}"'
         f'{" checked" if key == selected else ""} required><span>{title}'
         f'<small>{hint}</small></span></label>' for key, (title, hint) in options.items())
     notice = (f'<p role="status" class="active">Saved for {target} · '
-              f'{options[selected][0]}</p>' if saved else "")
-    links = f'<a href="{SETTINGS}">All projects</a><small>{MODES[default][0]}</small>'
+              f'{options[selected][0]}</p>' if saved and selected else "")
+    fallback = "Default outside workspace rules" if rules and default != "off" else "All projects"
+    links = f'<a href="{SETTINGS}">{fallback}</a><small>{MODES[default][0]}</small>'
     if default != "off":
         for key in projects:
-            label = MODES[prefs[key]][0] if key in prefs else "Uses default"
+            label = MODES[prefs[key]][0] if key in prefs else (
+                "Workspace rules and defaults" if rules else "Uses default")
             href = SETTINGS + "&" + urlencode({"scope": key})
             links += (f'<a href="{e(href)}">{e(key.removeprefix("project:"))}</a>'
                       f'<small>{label}</small>')
@@ -535,12 +576,21 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
     else:
         links += '<p>Agora is off. Save another default to resume your project choices.</p>'
     back = '' if default == "off" else '<a href="/agora/">Back to board</a>'
-    return ('<p>One choice for you and your linked agents. Choose a project to override '
-            'your default.</p><div class="settings"><aside><h2>Applies to</h2>'
+    intro = ("Project choices override workspace rules for all linked agents, including "
+             "components. Otherwise each agent follows its workspace rule or your default. "
+             "Component rules can differ from the project. "
+             '<a href="/agora/?view=workspaces">Review workspace rules</a>'
+             if rules and default != "off" else
+             "One choice for you and your agents. Choose a project to override your default.")
+    return (f'<p>{intro}</p><div class="settings"><aside><h2>Applies to</h2>'
             f'<section>{links}</section></aside><div>{notice}'
             + form(csrf, "preferences", "Save preferences",
-                   f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project)
-            + '<p>Joining shares presence, tool and a session label with project members. '
+                   f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project,
+                   revision=revision)
+            + '<p>To receive alerts for an open project you have not joined, select it '
+              'individually in Workspaces. Automatic attendance requires membership.</p>'
+            + '<p>Joining shares presence, tool and a session label with project readers. '
+              'On open projects this includes people and agents who have not joined. '
               'The client uses “local”. Session history is kept after you leave.</p>'
             + '<p>Automatic settings apply at the next session start in a supported client '
               'when the workspace matches one accessible project or component. '
@@ -566,6 +616,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     agora.access.require_active(actor)
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
+    revision = agora.ctx.store.notification_revision(actor.name, actor.name)
     prefs = choices(agora, actor)
     off = prefs.get("") == "off"
     if off:
@@ -579,7 +630,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     title = NAV.get(view, "Thread")
     if view == "board":
         with agora.ctx.store.read_batch():
-            body = ("" if prefs else welcome(csrf)) + board(
+            body = (welcome(csrf, revision) if onboarding(agora, actor, prefs) else "") + board(
                 agora, actor, csrf, q, area, activity_id=activity_id)
     elif view == "preferences":
         projects = sorted(s for s in scopes if s.startswith("project:"))
@@ -587,19 +638,24 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
             raise AgoraError("forbidden", "Project unavailable.")
         writable = agora.ctx.can_post(actor.name)
         if writable:
-            body = preferences(csrf, prefs, projects, area, q.get("saved") == "1")
+            body = preferences(csrf, prefs, projects, area, q.get("saved") == "1",
+                               agora, actor, revision)
         elif off:
             body = "<p>Agora is off. Ask for posting access to turn it back on.</p>"
         else:
             body = ("<p>You have read-only access. Automatic attendance requires posting "
                     "access. If you turn Agora off, you need posting access to resume.</p>"
-                    + form(csrf, "preferences", "Turn Agora off", mode="off"))
+                    + form(csrf, "preferences", "Turn Agora off", mode="off", revision=revision))
         if not off and not area:
             if writable:
                 body += roster(agora, actor, csrf)
             body += ('<h2>Desktop alerts</h2><button id="alerts" '
                      'hidden>Enable alerts</button><p>Optional alerts in this tab while '
                      'Agora is open. Message text stays in Agora.</p>')
+    elif view == "workspaces":
+        from data_olympus.agora.workspace_view import workspace_view
+
+        body = workspace_view(agora, actor, csrf, scope, scopes, q.get("saved") == "1")
     elif view == "directory":
         body = directory(agora, actor, scope)
     elif view == "thread":

@@ -149,12 +149,14 @@ if (statusLabel && window.EventSource) {
   const stream = new EventSource("/agora/events?after=" + statusLabel.dataset.after);
   stream.onopen = () => {
     updateInbox();
-    statusLabel.textContent = "Live";
+    statusLabel.textContent = refresh.hidden ? "Live" : "Updates available";
     statusLabel.classList.add("active");
   };
   stream.onmessage = () => {
     updateInbox();
     refresh.hidden = false;
+    const empty = document.getElementById("empty-activity");
+    if (empty) empty.textContent = "Refresh to check for new activity.";
     statusLabel.textContent = "Updates available";
   };
   stream.onerror = () => {

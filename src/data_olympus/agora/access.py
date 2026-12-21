@@ -4,7 +4,8 @@ Rules (design 6.3):
 
 - universal and stack scopes are open to every participant unless an admin
   has blocked them, or an owned agent's owner, instance-wide;
-- project and component scopes are for effective members of the project;
+- restricted project and component scopes are for effective members of the project;
+- open projects also admit participants without a membership, subject to blocks;
 - an owned agent's access depends only on its owner: it is a member exactly
   when its owner is, and it loses access the moment its owner is removed or
   blocked, in the project or instance-wide. Its own membership grants nothing,
@@ -56,6 +57,7 @@ class Access:
         return (scope_id == "universal" or self.ctx.store.get_scope(scope_id) is not None
                 or scope_id in self.ctx.categories())
 
+    @audited
     def _ensure(self, ref: ScopeRef) -> Scope:
         store = self.ctx.store
         scope = store.get_scope(ref.id)
@@ -67,19 +69,22 @@ class Access:
         now = self.ctx.clock()
         if ref.project and ref.component:
             pid = f"project:{ref.project}"
-            store.insert_scope(Scope(pid, "T3", None, None, "", pid in cats, now))
-        store.insert_scope(Scope(ref.id, ref.tier, None, None, "", True, now))
+            if store.insert_scope(Scope(pid, "T3", None, None, "", pid in cats, now)):
+                self.pin_visibility(pid)
+        inserted = store.insert_scope(Scope(ref.id, ref.tier, None, None, "", True, now))
+        if inserted and ref.tier == "T3":
+            self.pin_visibility(ref.id)
         stored = store.get_scope(ref.id)
         assert stored is not None
         return stored
 
     @audited
-    def resolve_scope(self, actor: Participant, raw: str, *, claim: bool) -> Scope:
+    def resolve_scope(self, actor: Participant, raw: str, *, claim: bool,
+                      posting: bool = False) -> Scope:
         """The scope ``raw`` names, seeding a KB scope on first sight.
 
-        With ``claim``, auth on, a person actor and a project nobody owns yet,
-        the actor becomes its owner (design 6.3: the first person to open a
-        KB-seeded project claims it). A blocked person never claims.
+        An eligible person can claim an unused unowned project. Only admins
+        may claim one with history. Posting to an open project never claims it.
         """
         ref = parse_scope(raw)
         scope = self._ensure(ref)
@@ -87,6 +92,13 @@ class Access:
                 and ref.project is not None):
             pid = f"project:{ref.project}"
             project = scope if ref.id == pid else self._ensure(parse_scope(pid))
+            if project.owner is None:
+                visibility = self.ctx.store.policies("visibility", "").get(pid)
+                if posting and (visibility == "open" or self.is_effective_member(pid, actor.name)):
+                    return scope
+                # A restriction must not re-enable first-poster claims on existing history.
+                if not actor.admin and self.ctx.store.has_history(pid):
+                    raise AgoraError("forbidden", "Project unavailable.")
             if (project.owner is None and not self.instance_blocked(actor.name)
                     and not self._blocked(pid, actor.name)):
                 now = self.ctx.clock()
@@ -115,6 +127,7 @@ class Access:
         return self._blocked(INSTANCE, name)
 
     def excluded(self, actor: Participant) -> bool:
+        """Check both ends of a linked identity before listing or reading any scope."""
         return self.ctx.settings.auth_on and (
             not self.ctx.eligible(actor.name) or self.instance_blocked(actor.name) or
             bool(actor.owner and self.instance_blocked(actor.owner)))
@@ -144,6 +157,9 @@ class Access:
         m = self._membership(project, holder)
         return m is not None and m.state == "active"
 
+    def pin_visibility(self, project: str) -> None:
+        self.ctx.store.set_policy("visibility", "", project, self.ctx.settings.project_visibility)
+
     def effective_projects(self, name: str) -> set[str]:
         """Bulk counterpart of is_effective_member for one scope listing."""
         holder = self._membership_holder(name)
@@ -172,8 +188,23 @@ class Access:
             return []
         if not self.ctx.settings.auth_on or actor.admin:
             return scopes
-        projects = self.effective_projects(actor.name)
-        return [s for s in scopes if s.tier in ("T1", "T2") or project_of(s.id) in projects]
+        holder = self._membership_holder(actor.name)
+        if not holder:
+            return [s for s in scopes if s.tier in ("T1", "T2")]
+        rows = self.ctx.store.list_memberships
+        states = {m.project: m.state for m in rows(participant=holder)}
+        blocked = {m.project for m in rows(participant=actor.name)
+                   if m.state == "blocked"} if holder != actor.name else set()
+        visibility = self.ctx.store.policies("visibility", "")
+        result = []
+        for scope in scopes:
+            pid = project_of(scope.id)
+            if pid is None or (pid not in blocked and (
+                    states.get(pid) == "active" or (
+                        states.get(pid) in (None, "invited") and
+                        visibility.get(pid, self.ctx.settings.project_visibility) == "open"))):
+                result.append(scope)
+        return result
 
     def readable_stored_ids(self, actor: Participant) -> set[str]:
         """Stored scopes for event and headline queries, including universal."""
@@ -187,7 +218,15 @@ class Access:
         if not self.ctx.settings.auth_on or actor.admin or scope.tier in ("T1", "T2"):
             return True
         project = project_of(scope.id)
-        return project is not None and self.is_effective_member(project, actor.name)
+        holder = self._membership_holder(actor.name)
+        if not project or not holder or (
+                holder != actor.name and self._blocked(project, actor.name)):
+            return False
+        member = self._membership(project, holder)
+        if member and member.state != "invited":
+            return member.state == "active"
+        return bool(self.ctx.store.policies("visibility", "").get(
+            project, self.ctx.settings.project_visibility) == "open")
 
     def scope_record(self, scope_id: str) -> Scope:
         scope = self.ctx.store.get_scope(scope_id)

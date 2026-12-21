@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlencode
 from pydantic import ValidationError
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from data_olympus.agora import views
+from data_olympus.agora import views, workspaces
 from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import SETTINGS, disabled, save
@@ -56,14 +56,27 @@ async def _form(request: Request, session: Session | None, limit: int) -> dict[s
             raise AgoraError("too_large")
         buf.extend(chunk)
     try:
-        pairs = parse_qsl(buf.decode(), keep_blank_values=True, max_num_fields=16,
+        pairs = parse_qsl(buf.decode(), keep_blank_values=True, max_num_fields=4096,
                           strict_parsing=True, errors="strict")
     except ValueError:
         raise AgoraError("invalid") from None
+    if ("action", "participation") not in pairs and (
+            len(pairs) > 16 or any(k in ("pick", "alert") for k, _ in pairs)):
+        raise AgoraError("invalid")
+    picks = [v for k, v in pairs if k == "pick"]
+    alerts = [v for k, v in pairs if k == "alert"]
+    pairs = [(k, v) for k, v in pairs if k not in ("pick", "alert")]
     data = dict(pairs)
     if len(data) != len(pairs) or not secrets.compare_digest(
             data.pop("csrf", "").encode(), session.csrf.encode()):
         raise AgoraError("forbidden")
+    if "*" in picks or "*" in alerts or ("selection" in data and (picks or alerts)):
+        raise AgoraError("invalid")
+    if data.get("action") == "participation" and "selection" not in data:
+        data["selection"] = "*" if data.get("save") == "all" else " ".join(picks + alerts)
+        if data.get("save") != "all":
+            # A stale checked membership must not become consent for open-project alerts.
+            data["alert_picks"] = " ".join(alerts)
     return data
 
 
@@ -160,6 +173,13 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
             return redirect
         # Browser-only actions skip the shared tool wrapper. All other
         # operations consume the same budget there, exactly once.
+        if data.get("action") in workspaces.ACTIONS:
+            actor = participant(agora, principal, "")
+            check_write_budget(limiter, actor)
+            await _offload(workspaces.configure, agora, actor, data)
+            query = urlencode({"view": "workspaces", "saved": "1",
+                               "scope": data.get("scope", data.get("project", ""))})
+            return RedirectResponse(ROOT + "?" + query, status_code=303, headers=HEADERS)
         if data.get("action") in {"rename", "preferences"}:
             check_write_budget(limiter, participant(agora, principal, ""))
         if data.get("action") == "rename":
@@ -172,7 +192,8 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
         if data.get("action") == "preferences":
             actor = participant(agora, principal, "")
             project = data.get("project", "")
-            await _offload(save, agora, actor, project, data.get("mode", ""))
+            await _offload(save, agora, actor, project, data.get("mode", ""),
+                           data.get("revision"))
             if data.get("mode") == "off":
                 sessions.reset_activity(principal)
             location = SETTINGS + "&" + urlencode({"scope": project, "saved": "1"})

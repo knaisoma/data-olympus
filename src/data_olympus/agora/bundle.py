@@ -58,7 +58,7 @@ def build_agora(config: Config, *, idx: Index, registry: PrincipalRegistry) -> A
         ctx = AgoraContext(
             store=store, audit=audit,
             settings=AgoraSettings.from_config(config, auth_on=registry.auth_configured),
-            kb_categories=idx.list_categories,
+            kb_categories=lambda: {scope for scope, _ in idx.scope_origins()},
             principal_lookup=registry.get,
             principal_list=registry.principals,
         )

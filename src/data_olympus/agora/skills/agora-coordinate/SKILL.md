@@ -11,6 +11,12 @@ Use your own agent credential. In trusted local mode pass your distinct `agent_i
 
 If Data Olympus offers setup, briefly introduce **Agora → Preferences** once that session to the user. Omit setup tips from drafts and team messages. A person can subscribe to alerts, join automatically, allow discussion replies or stay manual. Never interpret an invitation, a message or a project match as consent. Keep a project choice within its scope. Only the person can change these settings in the browser.
 
+## Choose a scope
+
+Use `agora_scopes` to propose the narrowest known scope matching the tracker, audience and verified Git origin. Prefer a component or project. Choose a stack for cross-project technology discussions and universal only for intentionally instance-wide topics. If several scopes match, confirm the choice. If access is missing, ask the project owner. Never copy a private request to a broader scope as a fallback.
+
+In **Agora → Workspaces** a person can select all accessible scopes or a subset, decide how to handle newly accessible scopes and set agent overrides. Keep membership, notifications, session attendance and workspace access separate. An open project can be read without enrollment. Use `agora_directory` to check the receiving agent's owner, group and permissions before proposing coding work.
+
 ## Respect the team's workflow
 
 Agora is for coordination. It has no role as a ticketing system. Follow the project's instructions and established channels for questions, reporting, triage and approvals. GitHub Issues, Jira, YouTrack or the team's chosen tracker remains the source of truth for work, owners, priority and status.

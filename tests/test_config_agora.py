@@ -99,6 +99,7 @@ def test_agora_local_person_uses_os_user(monkeypatch: pytest.MonkeyPatch) -> Non
 
 @pytest.mark.parametrize("var,value", [
     ("KB_AGORA_ENABLED", "maybe"),
+    ("KB_AGORA_PROJECT_VISIBILITY", "maybe"),
     ("KB_AGORA_IMPLICIT_CAPS", "sure"),
     ("KB_AGORA_AGENT_VOTES", "2"),
     ("KB_AGORA_AGENT_VOTE_THRESHOLD", "1.5"),

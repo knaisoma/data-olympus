@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from data_olympus.agora.access import project_of
 from data_olympus.agora.context import audited
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import (
@@ -21,7 +22,7 @@ from data_olympus.agora.models import (
     Subscription,
 )
 from data_olympus.agora.safety import validate_text
-from data_olympus.agora.scopes import parse_scope
+from data_olympus.agora.scopes import parse_scope, valid_origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,9 +40,6 @@ SHORT_TEXT_MAX_CHARS = 200
 NOTE_MAX_CHARS = 500
 REMOTE_URL_MAX_CHARS = 500
 AUTONOMY_LEVELS = ("notify", "reply", "act")
-# A git remote (git@host:org/repo.git, ssh://, https://) returned as a plain
-# value, so it may not carry spaces or fence characters.
-REMOTE_URL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/~+%=#-]{0,499}")
 THREAD_KINDS = ("discussion", "question", "decision", "handover")
 
 MembershipAction = Literal[
@@ -171,12 +169,12 @@ class AgoraService:
         return updated
 
     # --- scopes -----------------------------------------------------------
-    def _candidate_scopes(self) -> list[Scope]:
+    def _candidate_scopes(self, categories: set[str] | None = None) -> list[Scope]:
         stored = {s.id: s for s in self.ctx.store.list_scopes()}
         now = self.ctx.clock()
         if "universal" not in stored:
             stored["universal"] = Scope("universal", "T1", None, None, "", True, now)
-        for cat in self.ctx.categories():
+        for cat in self.ctx.categories() if categories is None else categories:
             if cat in stored:
                 continue
             try:
@@ -186,9 +184,9 @@ class AgoraService:
             stored[cat] = Scope(cat, ref.tier, None, None, "", True, now)
         return [stored[k] for k in sorted(stored)]
 
-    def scopes(self, actor: Participant) -> list[Scope]:
+    def scopes(self, actor: Participant, *, categories: set[str] | None = None) -> list[Scope]:
         with self.ctx.store.read_batch():
-            return self.access.readable_scopes(actor, self._candidate_scopes())
+            return self.access.readable_scopes(actor, self._candidate_scopes(categories))
 
     @audited
     def scope_create(self, actor: Participant, raw: str, *, remote_url: str = "") -> Scope:
@@ -203,9 +201,8 @@ class AgoraService:
         if self.access.exists(ref.id):
             raise AgoraError("conflict", f"scope {ref.id!r} already exists")
         url = short_text(remote_url, field="remote_url", max_chars=REMOTE_URL_MAX_CHARS)
-        if url and not REMOTE_URL_PATTERN.fullmatch(url):
-            raise AgoraError("invalid", "remote_url must be a git or http(s) URL "
-                             "without spaces")
+        if url and not valid_origin(url):
+            raise AgoraError("invalid", "Enter an SSH or HTTPS origin without credentials.")
         now = self.ctx.clock()
         store = self.ctx.store
         event = EventSpec("membership", actor.name, addressed=(actor.name,))
@@ -221,6 +218,7 @@ class AgoraService:
                     Membership(pid, actor.name, "owner", "active", None, now), event=event)
                 if not created:
                     raise AgoraError("conflict", f"scope {pid!r} was just created; retry")
+                self.access.pin_visibility(pid)
                 self.ctx.record("scope.create", actor, scope=pid)
             scope = Scope(ref.id, "T4", None, actor.name, url, False, now)
             if not store.insert_scope(scope):
@@ -235,6 +233,8 @@ class AgoraService:
             scope = Scope(ref.id, "T2", None, actor.name, url, False, now)
             if not store.insert_scope(scope):
                 raise AgoraError("conflict", f"scope {ref.id!r} already exists")
+        if ref.tier == "T3":
+            self.access.pin_visibility(ref.id)
         self.ctx.record("scope.create", actor, scope=ref.id)
         return scope
 
@@ -264,11 +264,19 @@ class AgoraService:
         readable = {s.id for s in self.scopes(actor)}
         if not readable or (scope and scope not in readable):
             raise AgoraError("forbidden", "Scope unavailable.")
+        # Opening a project shares discussions, never another person's audit trail.
+        shared = readable
+        if self.ctx.settings.auth_on and not actor.admin:
+            joined = self.access.effective_projects(actor.name)
+            shared = {s for s in readable if not (pid := project_of(s)) or pid in joined}
         rows: list[AuditItem] = []
         for event in self.ctx.audit.iter_filtered(max_scan_events=2000, since=since):
             name = event.get("actor", "")
             action = event.get("event", "")
             if not action.startswith("agora.") or (who and who != name):
+                continue
+            # Include historical records that predate visibility settings.
+            if name != actor.name and action in ("agora.subscribe", "agora.unsubscribe"):
                 continue
             project = event.get("project")
             if project and not self.access.is_project_owner(actor, project):
@@ -284,6 +292,8 @@ class AgoraService:
             elif not area and name != actor.name:
                 continue
             if (scope and area != scope) or (area and area not in readable):
+                continue
+            if name != actor.name and area and area not in shared:
                 continue
             rows.append(AuditItem(action, name, event["ts"], area, tid, title))
             if len(rows) == 100:
@@ -319,6 +329,13 @@ class AgoraService:
             raise AgoraError("conflict", "the membership changed meanwhile, or the "
                              "change would leave the project without an owner; "
                              "read it again")
+        if m.state in ("blocked", "removed"):
+            record = self.ctx.known(m.participant)
+            owner = record.owner if record else None
+            self.ctx.store.clear_open_alerts(
+                project="" if m.project == INSTANCE else m.project,
+                person=owner or m.participant, agent=m.participant if owner else "",
+            )
 
     @audited
     def membership(
@@ -344,7 +361,10 @@ class AgoraService:
                             participant=participant)
             return m
 
-        scope = self.access.resolve_scope(actor, project, claim=True)
+        # An administrator agent can invite people without claiming the project.
+        # Responding to an invitation or leaving cannot confer ownership.
+        claim = action not in ("accept", "decline", "remove")
+        scope = self.access.resolve_scope(actor, project, claim=claim)
         if scope.tier != "T3":
             raise AgoraError("invalid", "membership is managed on project scopes")
         pid = scope.id

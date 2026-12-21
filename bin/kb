@@ -20,7 +20,7 @@
 #   kb onboard component <workspace> <component>
 #   kb onboard rename <from> <to>
 #   kb onboard playbook [--kind dispatch|project|component] [--workspace W] [--component C]
-#   kb agora status|watch|channel [--help]
+#   kb agora status|watch|channel|workspace [--help]
 #   kb enforce install|uninstall|status|doctor [--agent NAME | --all] [--settings PATH]
 #   kb enforce report [--workspace W] [--range A..B | --since S] [--json] [--fail-on-unverified]
 #

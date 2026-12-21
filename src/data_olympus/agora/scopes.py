@@ -8,11 +8,24 @@ from dataclasses import dataclass
 from typing import Literal
 
 from data_olympus.agora.errors import AgoraError
+from data_olympus.write_gate import scan_postimage_for_secrets
 
 # Always used with fullmatch, so a trailing newline never passes as `$` would allow.
 SEGMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 ScopeTier = Literal["T1", "T2", "T3", "T4"]
+_REMOTE = re.compile(
+    r"(?:(?:https://|ssh://git@)[A-Za-z0-9.-]+(?::[0-9]+)?/|git@[A-Za-z0-9.-]+:)"
+    r"(?P<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)"
+)
+
+
+def valid_origin(remote: str) -> bool:
+    """Only share credential-free HTTPS or Git SSH origins, including legacy records."""
+    match = _REMOTE.fullmatch(remote) if len(remote) <= 500 else None
+    if not match or any(p in (".", "..") or p.startswith("-") for p in match["path"].split("/")):
+        return False
+    return scan_postimage_for_secrets(postimage=remote).ok
 
 
 @dataclass(frozen=True, slots=True)

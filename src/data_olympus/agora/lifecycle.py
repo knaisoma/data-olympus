@@ -179,6 +179,11 @@ class HandoverService:
                 old = self.store.get_session(current.holding_session)
                 if old and old.state == "active":
                     return None  # heartbeat committed before on_session_back ran
+            if after.holder and (current.holder != after.holder
+                                 or current.holding_session != after.holding_session):
+                from data_olympus.agora.workspaces import check_holder
+
+                check_holder(self.ctx, current, after.holder, after.holding_session)
             if after.holding_session and after.holding_session != current.holding_session:
                 dest = self.store.get_session(after.holding_session)
                 if not dest or dest.participant != after.holder or dest.state != "active":
@@ -320,7 +325,10 @@ class HandoverService:
                 if actor.name != holder:
                     holding_session = None
             elif action == "claim":
+                from data_olympus.agora.workspaces import check_holder
+
                 self._require_candidate(actor.name, thread, session)
+                check_holder(self.ctx, thread, actor.name, session)
                 owner = self._owner(actor.name)
                 profile = self.store.get_profile(owner) if owner else None
                 payload["claimed_at"] = now
@@ -579,7 +587,10 @@ class HandoverService:
         pending = thread.payload.get("pending_takeover")
         primary = self._primary_approver(thread)
         if action == "request":
+            from data_olympus.agora.workspaces import check_holder
+
             self._require_candidate(actor.name, thread, session, takeover=True)
+            check_holder(self.ctx, thread, actor.name, session)
             if actor.name == thread.holder and (not session or session == thread.holding_session):
                 raise AgoraError("invalid", "the holder must use a different session")
             last = self.store.last_event_at("takeover_requested", thread_id, actor.name)

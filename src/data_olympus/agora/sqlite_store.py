@@ -145,6 +145,10 @@ CREATE TABLE IF NOT EXISTS agent_labels (
     owner TEXT NOT NULL, agent TEXT NOT NULL, label TEXT NOT NULL,
     PRIMARY KEY (owner, agent)
 );
+CREATE TABLE IF NOT EXISTS workspace_settings (
+    kind TEXT NOT NULL, subject TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (kind, subject, key)
+);
 CREATE TABLE IF NOT EXISTS preferences (
     person TEXT NOT NULL, project TEXT NOT NULL, mode TEXT NOT NULL,
     PRIMARY KEY (person, project)
@@ -330,6 +334,9 @@ class SQLiteAgoraStore:
             elif row["version"] == 1:
                 self._migrate_v1(conn)
                 conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+            # Preserve the privacy of projects materialized by previous versions.
+            conn.execute("""INSERT OR IGNORE INTO workspace_settings
+                SELECT 'visibility', '', id, '"restricted"' FROM scopes WHERE tier='T3'""")
             conn.execute("CREATE INDEX IF NOT EXISTS threads_held "
                          "ON threads(kind, state, holding_session)")
             # Earlier previews could link work to an unrelated session. Keep
@@ -1108,6 +1115,81 @@ class SQLiteAgoraStore:
             else:
                 conn.execute("DELETE FROM agent_labels WHERE owner=? AND agent=?", (owner, agent))
 
+    def clear_open_alerts(self, *, project: str = "", person: str = "", agent: str = "") -> None:
+        """Withdraw nonmember consent in the transaction that removes access."""
+        if not project and not person:
+            raise ValueError("specify a project or person")
+        with self._write() as conn:
+            rules = conn.execute(
+                "SELECT subject,key,value FROM workspace_settings WHERE kind='participation' "
+                "AND (?='' OR subject=?) AND (?='' OR key IN ('*',?))",
+                (person, person, agent, agent),
+            ).fetchall()
+            for owner, key, value in rules:
+                rule = json.loads(value)
+                withdrawn = {s for s in rule.get("unjoined", [])
+                             if not project or project_of(s) == project}
+                if withdrawn:
+                    for field in ("unjoined", "selected"):
+                        rule[field] = sorted(set(rule[field]) - withdrawn)
+                    conn.execute(
+                        "UPDATE workspace_settings SET value=? WHERE kind='participation' "
+                        "AND subject=? AND key=?", (json.dumps(rule), owner, key))
+                    self._revise_notifications(conn, owner, "preferences")
+
+    def repositories(self) -> dict[str, dict[str, str]]:
+        result: dict[str, dict[str, str]] = {}
+        with self._read() as conn:
+            for row in conn.execute(
+                "SELECT subject,key,value FROM workspace_settings WHERE kind='repositories'"
+            ):
+                result.setdefault(row["subject"], {})[row["key"]] = json.loads(row["value"])
+        return result
+
+    def policies(self, kind: str, subject: str) -> dict[str, Any]:
+        with self._read() as conn:
+            return {r["key"]: json.loads(r["value"]) for r in conn.execute(
+                "SELECT key,value FROM workspace_settings WHERE kind=? AND subject=?",
+                (kind, subject))}
+
+    def set_policy(self, kind: str, subject: str, key: str, value: Any) -> None:
+        with self._write() as conn:
+            if kind == "ready":
+                conn.execute("DELETE FROM workspace_settings WHERE kind='ready' "
+                             "AND json_extract(value,'$.until')<=?", (value["until"] - 300,))
+            if kind in ("participation", "routing"):
+                self._revise_notifications(conn, subject, "preferences")
+            if value is None:
+                conn.execute("DELETE FROM workspace_settings WHERE kind=? AND subject=? AND key=?",
+                             (kind, subject, key))
+            else:
+                conn.execute("INSERT OR REPLACE INTO workspace_settings VALUES (?,?,?,?)",
+                             (kind, subject, key, json.dumps(value)))
+
+    def has_history(self, project: str) -> bool:
+        """Only the founding owner's own setup may precede opening."""
+        prefix = "component:" + project.removeprefix("project:") + "/"
+        with self._read() as conn:
+            return conn.execute("""
+                WITH owner AS (SELECT owner AS name FROM scopes WHERE id=:project),
+                activity(scope) AS (
+                    SELECT scope FROM threads
+                    UNION ALL SELECT scope FROM agent_sessions
+                    UNION ALL SELECT scope FROM highlights
+                    UNION ALL SELECT scope FROM subscriptions
+                    UNION ALL SELECT subject FROM workspace_settings WHERE kind='history'
+                    UNION ALL SELECT scope FROM events
+                        WHERE type != 'membership' OR actor IS NOT (SELECT name FROM owner)
+                    UNION ALL SELECT project FROM memberships
+                        WHERE participant IS NOT (SELECT name FROM owner)
+                           OR role != 'owner' OR state != 'active'
+                    UNION ALL SELECT id FROM scopes
+                        WHERE created_by IS NOT NULL AND created_by IS NOT (SELECT name FROM owner)
+                )
+                SELECT 1 FROM activity
+                WHERE scope=:project OR instr(scope,:prefix)=1 LIMIT 1
+            """, {"project": project, "prefix": prefix}).fetchone() is not None
+
     def preferences(self, person: str) -> dict[str, str]:
         with self._read() as conn:
             return dict(conn.execute(
@@ -1261,13 +1343,14 @@ class SQLiteAgoraStore:
             ).fetchone()[0])
 
     def list_held(self, session_id: str, *, stalled_only: bool = False,
-                  direct_only: bool = False) -> list[Thread]:
+                  check_access: bool = False) -> list[Thread]:
         with self._read() as conn:
             return [self._thread(r) for r in conn.execute(
                 "SELECT * FROM threads WHERE kind='handover' AND state='in_progress' "
                 "AND holding_session=? AND (?=0 OR stalled=1) "
-                "AND (?=0 OR audience_type='participant') ORDER BY updated_at DESC, id",
-                (session_id, stalled_only, direct_only))]
+                "AND (?=0 OR audience_type='participant' OR json_type(payload,'$.workspace') "
+                "IS NOT NULL) ORDER BY updated_at DESC, id",
+                (session_id, stalled_only, check_access))]
 
     def list_due_escalations(self, now: float) -> list[str]:
         with self._read() as conn:

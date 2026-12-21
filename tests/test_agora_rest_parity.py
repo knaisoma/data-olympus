@@ -113,6 +113,8 @@ async def transfer_work(post):
                            outcome="Duplicate")
     assert withdrawn["thread"]["state"] == "withdrawn"
     tid = (await post(BEN, "post", **offer))["thread"]["id"]
+    inspected = await post(AGENT, "workspace_ready", thread_id=tid, session=sid)
+    assert not inspected["ready"]
     pool = await post(AGENT, "threads", scope=PROJECT, open_work=True)
     assert [t["id"] for t in pool["threads"]] == [tid]
     fenced(pool["threads"][0]["payload"]["summary"], "Check the launch")
