@@ -361,7 +361,10 @@ class AgoraService:
                             participant=participant)
             return m
 
-        scope = self.access.resolve_scope(actor, project, claim=True)
+        # An administrator agent can invite people without claiming the project.
+        # Responding to an invitation or leaving cannot confer ownership.
+        claim = action not in ("accept", "decline", "remove")
+        scope = self.access.resolve_scope(actor, project, claim=claim)
         if scope.tier != "T3":
             raise AgoraError("invalid", "membership is managed on project scopes")
         pid = scope.id

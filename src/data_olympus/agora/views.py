@@ -12,7 +12,7 @@ from data_olympus.agora.access import project_of
 from data_olympus.agora.decisions import OPEN_STATES
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.highlights import ACTION_WEIGHTS
-from data_olympus.agora.preferences import SETTINGS, choices, onboarding
+from data_olympus.agora.preferences import SETTINGS, choices, onboarding, project_choices
 from data_olympus.ui import Link, Section, prompt, sri
 
 if TYPE_CHECKING:
@@ -539,16 +539,15 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
                              "Keep individual project choices. Save a paused rule in "
                              "Workspaces to reactivate it.")
     if project:
+        revision, agents = project_choices(agora, actor, project, revision)
         del options["off"]
         inherit = ("Use my default", MODES[default][0])
         if rules:
             labels = []
-            for name in agora.ctx.agents_of(actor.name):
+            for name, (can_post, member) in agents.items():
                 rule = rules.get(name, rules.get("*"))
                 mode = preference(rule, project) if rule else default
-                member = (not agora.ctx.settings.auth_on
-                          or agora.access.is_effective_member(project, name))
-                if not agora.ctx.can_post(name):
+                if not can_post:
                     mode = "manual"
                 elif not member and mode in ("notify", "join", "reply"):
                     mode = "notify" if rule and project in rule.get("unjoined", ()) else "manual"

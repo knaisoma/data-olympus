@@ -94,7 +94,7 @@ class Access:
             project = scope if ref.id == pid else self._ensure(parse_scope(pid))
             if project.owner is None:
                 visibility = self.ctx.store.policies("visibility", "").get(pid)
-                if posting and visibility == "open":
+                if posting and (visibility == "open" or self.is_effective_member(pid, actor.name)):
                     return scope
                 # A restriction must not re-enable first-poster claims on existing history.
                 if not actor.admin and self.ctx.store.has_history(pid):

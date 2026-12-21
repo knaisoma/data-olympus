@@ -294,29 +294,64 @@ async def test_open_never_publishes_private_audit(tmp_kb, tmp_index_path, tmp_pa
         assert "Unsubscribe" not in (await observer.get(UI, params=query)).text
 
 
+async def preference_form(c, project, mode, expected=""):
+    import re
+
+    settings = (await c.get(UI, params={"view": "preferences", "scope": project})).text
+    forms = re.findall(r"<form [^>]+>(.*?)</form>", settings, flags=re.S)
+    form = next(f for f in forms if 'name="action" value="preferences"' in f)
+    fields = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
+    assert fields["project"] == project
+    assert f'value="{mode}"' in form and expected in form
+    return dict(fields, mode=mode)
+
+
+@pytest.mark.parametrize("change", ["accept", "unblock"])
+async def test_preferences_check_displayed_eligibility(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, change
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "participation", agent="*", save="all", mode="reply", future="include")
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+        invite = dict(project=NEW, participant="ana")
+        await api(c, BEN, "membership", action="invite", **invite)
+        if change == "unblock":
+            await api(c, ANA, "membership", action="accept", **invite)
+            await api(c, BEN, "membership", action="block", project=NEW, participant="worker")
+        await setup(c, page, "preferences", project=NEW, mode="manual")
+
+        stale = await preference_form(c, NEW, "inherit", "worker · Use manually")
+        if change == "accept":
+            await api(c, ANA, "membership", action="accept", **invite)
+        else:
+            await api(c, BEN, "membership", action="unblock", project=NEW, participant="worker")
+        fresh = await preference_form(c, NEW, "inherit", "worker · Join and allow replies")
+        assert (await c.post(UI, data=stale)).status_code == 409
+
+        async def mode():
+            return (
+                await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            ).json()["automatic"]
+
+        assert await mode() == "manual"
+        assert (await c.post(UI, data=fresh)).status_code == 303
+        assert await mode() == "reply"
+
+
 @pytest.mark.parametrize("project", [NEW, ""])
 async def test_stale_preferences_preserve_current_manual_choice(
     tmp_kb, tmp_index_path, tmp_path, project
 ):
-    import re
-
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
     async with client(app) as c:
         page = await login(c)
         await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
-        query = {"view": "preferences", "scope": project}
         mode = "inherit" if project else "reply"
 
-        async def form_data():
-            settings = (await c.get(UI, params=query)).text
-            forms = re.findall(r"<form [^>]+>(.*?)</form>", settings, flags=re.S)
-            form = next(f for f in forms if 'name="action" value="preferences"' in f)
-            fields = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
-            assert fields["project"] == project
-            assert f'value="{mode}"' in form
-            return dict(fields, mode=mode)
-
-        stale = await form_data()
+        stale = await preference_form(c, project, mode)
         if project:
             await setup(c, page, "preferences", project=project, mode="manual")
             await setup(
@@ -338,7 +373,7 @@ async def test_stale_preferences_preserve_current_manual_choice(
             return r.json()["automatic"]
 
         assert await automatic() == "manual"
-        assert (await c.post(UI, data=await form_data())).status_code == 303
+        assert (await c.post(UI, data=await preference_form(c, project, mode))).status_code == 303
         assert await automatic() == "reply"
 
 
@@ -1429,6 +1464,76 @@ async def test_open_to_restricted(tmp_kb, tmp_index_path, tmp_path, monkeypatch)
             await c.post(ROOT + "session_heartbeat", headers=BEN, json={"session": sid})
         ).status_code == 403
         assert after not in str(await api(c, BEN, "inbox"))
+
+
+@pytest.mark.parametrize(
+    "role,reply", [("member", "accept"), ("member", "decline"), ("owner", "accept")]
+)
+async def test_invite_without_founding_person(tmp_kb, tmp_index_path, tmp_path, role, reply):
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "agent",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    store = app._dolympus_state.agora.ctx.store
+    async with client(app) as c:
+        page = await login(c)
+        data = dict(project=P, participant="ana")
+        await api(
+            c, {"Authorization": "Bearer t-ops"}, "membership", action="invite", role=role, **data
+        )
+        assert store.get_scope(P).owner is None
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 403
+        assert (
+            await c.post(ROOT + "membership", headers=BEN, json=dict(action=reply, **data))
+        ).status_code == 403
+        await api(c, ANA, "membership", action=reply, **data)
+        owner = "ana" if role == "owner" else None
+        assert store.get_scope(P).owner == owner
+        if owner:
+            assert store.has_history(P)
+            assert (
+                await setup(c, page, "visibility", project=P, visibility="open")
+            ).status_code == 409
+        message = dict(scope=P, kind="discussion", audience="everyone", title="Test", body="Hello")
+        if reply == "accept":
+            await api(c, ANA, "post", **message)
+            assert store.get_scope(P).owner == owner
+            if owner:
+                assert store.get_membership(P, "ana").role == "owner"
+                return
+            assert store.get_membership(P, "ana").role == "member"
+            await api(c, ANA, "membership", action="remove", **data)
+            assert store.get_scope(P).owner is None
+        assert (await c.post(ROOT + "post", headers=ANA, json=message)).status_code == 403
+
+
+async def test_workspace_audit_visibility(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    agora = app._dolympus_state.agora
+    async with client(app) as c:
+        page = await login(c)
+        assert (await setup(c, page, "claim_project", project=P)).status_code == 303
+        assert (
+            await setup(c, page, "routing", agent="worker", group="local", permission="review")
+        ).status_code == 303
+        assert (
+            await setup(
+                c, page, "participation", agent="worker", selection=P, future="ask", mode="notify"
+            )
+        ).status_code == 303
+
+        def events(person):
+            actor = agora.ctx.participant_for(person)
+            return {e.event for e in agora.core.audit_for(actor, who="ana")}
+
+        assert {"agora.routing", "agora.participation", "agora.scope.claim"} <= events("ana")
+        assert not events("ben")
+        await api(c, ANA, "membership", action="invite", project=P, participant="ben")
+        await api(c, BEN, "membership", action="accept", project=P, participant="ben")
+        assert not ({"agora.routing", "agora.participation"} & events("ben"))
 
 
 async def test_unowned_history_after_restriction(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
