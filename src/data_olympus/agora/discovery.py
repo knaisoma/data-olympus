@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.server.middleware import Middleware
 
-from data_olympus.agora.preferences import WELCOME, choices
+from data_olympus.agora.preferences import WELCOME, choices, onboarding
 from data_olympus.agora.status import participant
 from data_olympus.agora.transport import trusted_mcp
 from data_olympus.principals import CAP_AGORA_READ
@@ -50,7 +50,7 @@ class AgoraDiscovery(Middleware):
             if prefs.get("") == "off":
                 return current
             tip = TRACKER_GUIDANCE
-            if not prefs:
+            if await asyncio.to_thread(onboarding, self.agora, actor, prefs):
                 tip += " " + WELCOME
                 if actor.kind == "agent" and not actor.owner:
                     tip += " Ask the operator to link this agent to a person before setup."

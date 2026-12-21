@@ -26,7 +26,14 @@ async def setup(c, page, action, **args):
     return await c.post(UI, data={"csrf": csrf(page), "action": action, **args})
 
 
-@pytest.mark.parametrize("legacy", ["file:///tmp/project", "https://user:pass@git.example/a/b"])
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        "file:///tmp/project",
+        "https://user:pass@git.example/a/b",
+        "https://git.example/team/ghp_" + "d" * 36,
+    ],
+)
 @pytest.mark.parametrize("scope", [P, C])
 async def test_unsafe_legacy_origins_stay_private(tmp_kb, tmp_index_path, tmp_path, legacy, scope):
     from dataclasses import replace
@@ -40,6 +47,9 @@ async def test_unsafe_legacy_origins_stay_private(tmp_kb, tmp_index_path, tmp_pa
         )
         assert r.status_code == 400
         await setup(c, page, "claim_project", project=P)
+        refused = await setup(c, page, "repository", scope=P, alias="app", remote=legacy)
+        assert refused.status_code == 400 and legacy not in refused.text
+        assert not store.policies("repositories", P)
         record = app._dolympus_state.agora.access.scope_record(scope)
         store.put_scope(replace(record, remote_url=legacy))
         assert legacy not in str(await api(c, ANA, "scopes"))
@@ -776,8 +786,9 @@ async def test_open_project_resave_and_instance_block(
                 assert (await c.post(ROOT + op, headers=user, json=args)).status_code == 403
 
 
+@pytest.mark.parametrize("mode", ["notify", "join", "reply"])
 async def test_explicit_open_alerts_and_excluded_future(
-    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, mode
 ):
     monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
@@ -808,11 +819,12 @@ async def test_explicit_open_alerts_and_excluded_future(
         assert not new["ask_scope"]
         assert NEW not in {s["scope"] for s in new["subscriptions"]}
         await setup(
-            c, page, "participation", agent="worker", selection=NEW, mode="notify", future="ask"
+            c, page, "participation", agent="worker", selection=NEW, mode=mode, future="ask"
         )
         opted = await status()
         assert NEW in {s["scope"] for s in opted["subscriptions"]}
         assert opted["automatic"] == "notify" and not opted["attending"]
+        assert not opted["ask_scope"]
         assert post["id"] in {i["thread_id"] for i in (await api(c, WORKER, "inbox"))["items"]}
         await api(c, BEN, "membership", action="block", project=NEW, participant="ana")
         assert NEW not in {s["scope"] for s in (await status())["subscriptions"]}

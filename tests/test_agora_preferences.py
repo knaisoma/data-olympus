@@ -100,6 +100,23 @@ async def test_person_project_and_component_override(tmp_kb, tmp_index_path, tmp
         assert (await status())["automatic"] == "join"
 
 
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_workspace_rule_suppresses_setup(tmp_kb, tmp_index_path, tmp_path, monkeypatch, mode):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, mode="all")
+    async with client(app) as web:
+        page = await login(web)
+        form = dict(csrf=csrf(page), action="participation", agent="*", save="all",
+                    mode="notify", future="exclude")
+        assert (await web.post(UI, data=form)).status_code == 303
+        assert not (await web.get(ROOT + "status", headers=AGENT)).json()["onboarding"]
+    for token in ("t-ac", "t-ana", "t-ben"):
+        _as(monkeypatch, token)
+        async with Client(app, mode=mode) as c:
+            assert "tracker" in c.instructions
+            assert ("Preferences" in c.instructions) == (token == "t-ben")
+            assert ("onboarding" in await _call(c, "agora_inbox", {})) == (token == "t-ben")
+
+
 async def test_browser_opt_out_and_restore(tmp_kb, tmp_index_path, tmp_path):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
     async with client(app) as c:

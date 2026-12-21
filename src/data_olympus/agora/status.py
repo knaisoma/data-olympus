@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from data_olympus.agora.access import project_of
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
-from data_olympus.agora.preferences import automatic, choices, disabled
+from data_olympus.agora.preferences import automatic, choices, disabled, onboarding
 from data_olympus.agora.render import render_subscription
 from data_olympus.agora.scopes import valid_origin
 from data_olympus.git_ops import normalize_remote_url
@@ -124,8 +124,9 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     # Only deliberate alert selections may start a listener without membership.
     if (scope and agora.ctx.settings.auth_on and (pid := project_of(scope))
             and not agora.access.is_effective_member(pid, actor.name)):
-        alerts = mode == "notify" and policy and scope in policy["selected"]
-        if not alerts:
+        if mode in ("notify", "join", "reply") and policy and scope in policy["selected"]:
+            mode = "notify"
+        else:
             ask = ask or mode in ("notify", "join", "reply")
             mode = "manual"
     if revision != store.notification_revision(actor.name, owner):
@@ -133,6 +134,6 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     return {"ok": True, "enabled": True, "scope": scope, "attending": attending,
             "notification_revision": revision,
             "open_work": offers, "cursor": cursor, **summary,
-            "onboarding": not prefs and not policy, "automatic": mode, "ask_scope": ask,
+            "onboarding": onboarding(agora, actor, prefs), "automatic": mode, "ask_scope": ask,
             "matches": sorted(matched),
             "subscriptions": subscriptions}

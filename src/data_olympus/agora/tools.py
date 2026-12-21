@@ -18,7 +18,7 @@ from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.models import TicketRef, TicketSystem
-from data_olympus.agora.preferences import SETTINGS, WELCOME, choices, disabled
+from data_olympus.agora.preferences import SETTINGS, WELCOME, choices, disabled, onboarding
 from data_olympus.agora.render import (
     envelope,
     error,
@@ -197,7 +197,8 @@ def register_agora_tools(
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             items, truncated = threads.inbox_page(
                 actor, limit=limit, offset=offset, invitations_only=invitations_only)
-            welcome = {} if choices(agora, actor) else {"onboarding": WELCOME}
+            offer = onboarding(agora, actor, choices(agora, actor))
+            welcome = {"onboarding": WELCOME} if offer else {}
             return {**welcome, "items": render_inbox(items, nonce), "truncated": truncated,
                     "new_headlines": highlights.count_since(actor, decisions)}
         return run(agent_identity, session, False, fn, preview=session is None)

@@ -32,6 +32,16 @@ def choices(agora: Agora, actor: Participant) -> dict[str, str]:
     return prefs
 
 
+def onboarding(agora: Agora, actor: Participant, prefs: dict[str, str]) -> bool:
+    """Offer setup only if neither personal nor applicable workspace choices exist."""
+    if prefs:
+        return False
+    rules = agora.ctx.store.policies("participation", actor.accountable)
+    if actor.kind == "person":
+        return not rules
+    return not actor.owner or (actor.name not in rules and "*" not in rules)
+
+
 def disabled(agora: Agora, actor: Participant) -> bool:
     return choices(agora, actor).get("") == "off"
 
