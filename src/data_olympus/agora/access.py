@@ -127,6 +127,7 @@ class Access:
         return self._blocked(INSTANCE, name)
 
     def excluded(self, actor: Participant) -> bool:
+        """Check both ends of a linked identity before listing or reading any scope."""
         return self.ctx.settings.auth_on and (
             not self.ctx.eligible(actor.name) or self.instance_blocked(actor.name) or
             bool(actor.owner and self.instance_blocked(actor.owner)))
@@ -189,7 +190,7 @@ class Access:
             return scopes
         holder = self._membership_holder(actor.name)
         if not holder:
-            return []
+            return [s for s in scopes if s.tier in ("T1", "T2")]
         rows = self.ctx.store.list_memberships
         states = {m.project: m.state for m in rows(participant=holder)}
         blocked = {m.project for m in rows(participant=actor.name)
@@ -200,7 +201,7 @@ class Access:
             pid = project_of(scope.id)
             if pid is None or (pid not in blocked and (
                     states.get(pid) == "active" or (
-                        states.get(pid) not in ("blocked", "removed") and
+                        states.get(pid) in (None, "invited") and
                         visibility.get(pid, self.ctx.settings.project_visibility) == "open"))):
                 result.append(scope)
         return result

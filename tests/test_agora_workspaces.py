@@ -26,6 +26,54 @@ async def setup(c, page, action, **args):
     return await c.post(UI, data={"csrf": csrf(page), "action": action, **args})
 
 
+@pytest.mark.parametrize("legacy", ["file:///tmp/project", "https://user:pass@git.example/a/b"])
+@pytest.mark.parametrize("scope", [P, C])
+async def test_unsafe_legacy_origins_stay_private(tmp_kb, tmp_index_path, tmp_path, legacy, scope):
+    from dataclasses import replace
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    store = app._dolympus_state.agora.ctx.store
+    async with client(app) as c:
+        page = await login(c)
+        r = await c.post(
+            ROOT + "scope_create", headers=ANA, json=dict(scope=NEW, remote_url=legacy)
+        )
+        assert r.status_code == 400
+        await setup(c, page, "claim_project", project=P)
+        record = app._dolympus_state.agora.access.scope_record(scope)
+        store.put_scope(replace(record, remote_url=legacy))
+        assert legacy not in str(await api(c, ANA, "scopes"))
+        assert (await setup(c, page, "visibility", project=P, visibility="open")).status_code == 409
+        assert P not in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
+
+
+async def test_stack_prompts_and_alerts_only(tmp_kb, tmp_index_path, tmp_path):
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "participation", agent="*", save="all", mode="reply", future="ask")
+        stack = "stack:trial"
+        await api(c, {"Authorization": "Bearer t-ops"}, "scope_create", scope=stack, remote_url=URL)
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        assert (await status())["ask_scope"]
+        for mode in ("notify", "join", "reply"):
+            await setup(
+                c, page, "participation", agent="*", selection=stack, mode=mode, future="ask"
+            )
+            result = await status()
+            assert result["automatic"] == "notify" and not result["ask_scope"]
+            assert stack in {s["scope"] for s in result["subscriptions"]}
+
+
 async def test_open_defaults_claim_access_and_privacy(
     tmp_kb, tmp_index_path, tmp_path, monkeypatch
 ):
@@ -114,7 +162,10 @@ async def test_legacy_and_group_preferences(tmp_kb, tmp_index_path, tmp_path, mo
         assert P not in [s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]]
 
 
-async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path):
+async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
     ctx = app._dolympus_state.agora.ctx
     async with client(app) as c:
@@ -139,6 +190,11 @@ async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path)
         await setup(c, page, "routing", agent="ana-claude", group="local", permission="discuss")
         assert (await c.post(ROOT + "post", headers=AGENT, json=offer)).status_code == 403
         await setup(c, page, "routing", agent="ana-claude", group="local", permission="review")
+        await setup(c, page, "routing", agent="worker", group="local", permission="discuss")
+        assert (await c.post(ROOT + "post", headers=AGENT, json=offer)).status_code == 403
+        await setup(c, page, "routing", agent="worker", group="local", permission="review")
+        short = dict(offer, handover=dict(offer["handover"], revisions={"app": SHA[:12]}))
+        assert (await c.post(ROOT + "post", headers=AGENT, json=short)).status_code == 400
         t = (await api(c, AGENT, "post", **offer))["thread"]
         sid = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="local"))[
             "session"
@@ -171,6 +227,11 @@ async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path)
         await api(c, WORKER, "workspace_ready", **check)
         held = (await api(c, WORKER, "handover_respond", **accept))["thread"]
         assert held["holding_session"] == sid
+        private = (URL, P, "ana-claude", "t-worker", "t-ana", SHA, sid, t["id"])
+        assert all(value not in caplog.text for value in private)
+        audit = (tmp_path / "agora" / "audit.log").read_text()
+        assert "workspace.ready" in audit and "routing" in audit and "repository" in audit
+        assert all(value not in audit for value in (URL, SHA, "t-worker", "t-ana"))
         settings = await c.get(UI, params={"view": "workspaces", "scope": P, "saved": "1"})
         assert "Review" in settings.text
         assert "Settings saved." in settings.text
@@ -454,6 +515,15 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
             )
         )["thread"]
         assert pending["state"] == "claim_pending"
+        start = ctx.clock()
+        ctx.clock = lambda: start + 301
+        delayed = dict(
+            thread_id=t["id"], action="approve_claim", expected_version=pending["version"]
+        )
+        assert (
+            await c.post(ROOT + "handover_respond", headers=ANA, json=delayed)
+        ).status_code == 403
+        await api(c, WORKER, "workspace_ready", **params, revisions=pins)
         approved = (
             await api(
                 c,
@@ -489,6 +559,10 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
         else:
             await api(c, WORKER, "session_end", session=dest)
         assert ctx.store.get_session(dest).state == "ended"
+        app._dolympus_state.agora.handovers.run_timers()
+        stalled = ctx.store.get_thread(t["id"])
+        assert stalled.stalled and stalled.holder == "worker"
+        assert stalled.holding_session == dest
         ended = await c.post(
             ROOT + "workspace_ready", headers=WORKER, json=dict(session=dest, thread_id=t["id"])
         )
@@ -511,6 +585,9 @@ async def test_protect_public_history(tmp_kb, tmp_index_path, tmp_path, monkeypa
             body="A public discussion.",
         )
 
+        assert len((await api(c, ANA, "threads", scope=P))["threads"]) == 1
+        await api(c, ANA, "session_start", scope=P, tool="codex", host="local")
+        assert app._dolympus_state.agora.ctx.store.get_scope(P).owner is None
         refusal = await setup(c, page, "claim_project", project=P)
         assert refusal.status_code == 403
         assert refusal.text == (await setup(c, page, "claim_project", project=NEW)).text
@@ -588,6 +665,43 @@ async def test_pool_requires_authorized_sender(tmp_kb, tmp_index_path, tmp_path,
         assert (await api(c, WORKER, "post", **offer))["thread"]["state"] == "offered"
 
 
+@pytest.mark.parametrize("visibility", ["open", "restricted"])
+@pytest.mark.parametrize("blocked", ["ana", "worker"])
+async def test_instance_block_overrides_active_membership(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch, visibility, blocked
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", visibility)
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        await api(c, ANA, "scope_create", scope=NEW)
+        message = dict(scope=NEW, kind="discussion", audience="everyone", title="Open", body="Test")
+        post = (await api(c, WORKER, "post", **message))["thread"]
+        await api(
+            c,
+            {"Authorization": "Bearer t-ops"},
+            "membership",
+            action="block",
+            project="*",
+            participant=blocked,
+        )
+        for user in (ANA, WORKER) if blocked == "ana" else (WORKER,):
+            for op, args in (
+                ("scopes", {}),
+                ("thread_get", {"thread_id": post["id"]}),
+                ("post", message),
+                ("inbox", {}),
+            ):
+                assert (await c.post(ROOT + op, headers=user, json=args)).status_code == 403
+        if blocked == "worker":
+            assert NEW in {s["id"] for s in (await api(c, ANA, "scopes"))["scopes"]}
+
+
 async def test_open_project_resave_and_instance_block(
     tmp_kb, tmp_index_path, tmp_path, monkeypatch
 ):
@@ -624,6 +738,15 @@ async def test_open_project_resave_and_instance_block(
         status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
         assert status.json()["automatic"] == "manual"
         assert NEW not in {s["scope"] for s in status.json()["subscriptions"]}
+        for choice in ({"save": "all"}, {"selection": "*"}):
+            await setup(
+                c, page, "participation", agent="*", mode="notify", future="include", **choice
+            )
+            status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            assert status.json()["automatic"] == "manual"
+            assert NEW not in {s["scope"] for s in status.json()["subscriptions"]}
+            form = (await c.get(UI, params={"view": "workspaces"})).text
+            assert f'name="pick" value="{NEW}" checked' not in form
         post = (
             await api(
                 c,

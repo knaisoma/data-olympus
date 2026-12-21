@@ -21,7 +21,7 @@ from data_olympus.agora.models import (
     Subscription,
 )
 from data_olympus.agora.safety import validate_text
-from data_olympus.agora.scopes import parse_scope
+from data_olympus.agora.scopes import parse_scope, valid_origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,9 +39,6 @@ SHORT_TEXT_MAX_CHARS = 200
 NOTE_MAX_CHARS = 500
 REMOTE_URL_MAX_CHARS = 500
 AUTONOMY_LEVELS = ("notify", "reply", "act")
-# A git remote (git@host:org/repo.git, ssh://, https://) returned as a plain
-# value, so it may not carry spaces or fence characters.
-REMOTE_URL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/~+%=#-]{0,499}")
 THREAD_KINDS = ("discussion", "question", "decision", "handover")
 
 MembershipAction = Literal[
@@ -203,9 +200,8 @@ class AgoraService:
         if self.access.exists(ref.id):
             raise AgoraError("conflict", f"scope {ref.id!r} already exists")
         url = short_text(remote_url, field="remote_url", max_chars=REMOTE_URL_MAX_CHARS)
-        if url and not REMOTE_URL_PATTERN.fullmatch(url):
-            raise AgoraError("invalid", "remote_url must be a git or http(s) URL "
-                             "without spaces")
+        if url and not valid_origin(url):
+            raise AgoraError("invalid", "Enter an SSH or HTTPS origin without credentials.")
         now = self.ctx.clock()
         store = self.ctx.store
         event = EventSpec("membership", actor.name, addressed=(actor.name,))

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import project_of
 from data_olympus.agora.views import e, form, hidden, select
-from data_olympus.agora.workspaces import FUTURE, MODES, PERMISSIONS
+from data_olympus.agora.workspaces import FUTURE, MODES, PERMISSIONS, inheritable
 
 if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
@@ -44,7 +44,7 @@ def participation(
         + hidden(csrf=csrf, action="participation", agent=agent, scope=scope)
         + fields
         + '<button name="save" value="selected">Save checked scopes</button>'
-        + '<button name="save" value="all">Apply to all current scopes</button></form>'
+        + '<button name="save" value="all">Apply to my scopes</button></form>'
         + reset
     )
 
@@ -112,15 +112,16 @@ def workspace_view(
     rules = store.policies("participation", actor.name)
     routes = store.policies("routing", actor.name)
     # Never turn an unjoined open project into explicit consent on a form resave.
-    inherit = set(scopes)
-    if ctx.settings.auth_on:
-        members = agora.access.effective_projects(actor.name)
-        inherit = {s for s in scopes if not project_of(s) or project_of(s) in members}
+    inherit = inheritable(agora, actor, set(scopes))
     general = (
         "<h2>Subscriptions</h2><p>Apply to all linked agents. Individual settings "
         "override this list. Project choices in Preferences take priority. "
         "Notify sends alerts. Join also shares presence. Reply allows discussion "
-        "from a running client. New scopes can ask, inherit or stay manual.</p>"
+        "from a running client. New scopes can ask, inherit or stay manual. "
+        "Apply to my scopes replaces the selection with universal, stacks, "
+        "joined projects and their components. "
+        "To follow an open project you have not joined, check it individually "
+        "and use Save checked scopes.</p>"
         + participation(csrf, "*", scope, scopes, rules.get("*", {}), inherit)
     )
     rows = ""

@@ -13,6 +13,18 @@ from data_olympus.agora.errors import AgoraError
 SEGMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 ScopeTier = Literal["T1", "T2", "T3", "T4"]
+_REMOTE = re.compile(
+    r"(?:(?:https://|ssh://git@)[A-Za-z0-9.-]+(?::[0-9]+)?/|git@[A-Za-z0-9.-]+:)"
+    r"(?P<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)"
+)
+
+
+def valid_origin(remote: str) -> bool:
+    """Only share credential-free HTTPS or Git SSH origins, including legacy records."""
+    match = _REMOTE.fullmatch(remote) if len(remote) <= 500 else None
+    return match is not None and all(
+        p not in (".", "..") and not p.startswith("-") for p in match["path"].split("/")
+    )
 
 
 @dataclass(frozen=True, slots=True)

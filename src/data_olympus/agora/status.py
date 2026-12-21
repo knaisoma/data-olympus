@@ -9,6 +9,7 @@ from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.identity import resolve_participant
 from data_olympus.agora.preferences import automatic, choices, disabled
 from data_olympus.agora.render import render_subscription
+from data_olympus.agora.scopes import valid_origin
 from data_olympus.git_ops import normalize_remote_url
 from data_olympus.principals import CAP_AGORA_READ
 
@@ -74,7 +75,8 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
     remote = normalize_remote_url(remote_url)
     if remote:
         matched.update(s.id for s in scopes.values()
-                       if s.remote_url and normalize_remote_url(s.remote_url) == remote)
+                       if valid_origin(s.remote_url)
+                       and normalize_remote_url(s.remote_url) == remote)
         matched.update(s for s, repos in store.repositories().items()
                        if s in scopes and any(normalize_remote_url(url) == remote
                                               for url in repos.values()))
@@ -115,6 +117,9 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
             ask = mode == "ask"
             if ask:
                 mode = "manual"
+    # Only projects and components support attendance sessions.
+    if scope and not project_of(scope) and mode in ("join", "reply"):
+        mode = "notify"
     # A third party can register a familiar origin in a different open project.
     # Only deliberate alert selections may start a listener without membership.
     if (scope and agora.ctx.settings.auth_on and (pid := project_of(scope))

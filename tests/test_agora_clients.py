@@ -504,6 +504,23 @@ def test_quiet_hours_hold_then_release_one_digest(monkeypatch):
     assert len(sent) == 1 and "2 events" in sent[0]
 
 
+def test_stack_hook_prompts_and_listens_without_a_session(peer):
+    requests, replies, streams = peer
+    scope = "stack:trial"
+    replies["status"].update(scope=scope, automatic="manual", ask_scope=True)
+    assert "New scope" in run(HOOK, "session-start", "--agent", "codex")
+    replies["status"].update(automatic="notify", ask_scope=False)
+    streams.append("")
+    line = run(HOOK, "session-start", "--agent", "codex")
+    assert "Alerts requested" in line and "not attending" in line
+    for _ in range(150):
+        if any(r[0] == "events" for r in requests):
+            break
+        time.sleep(0.01)
+    assert not any(r[0] == "session_start" for r in requests)
+    assert any(r[0] == "events" and r[1]["scope"] == [scope] for r in requests)
+
+
 @pytest.mark.parametrize("policy", ["manual", "notify", "join", "reply"])
 def test_account_preference_at_session_start(peer, tmp_path, policy):
     requests, replies, streams = peer

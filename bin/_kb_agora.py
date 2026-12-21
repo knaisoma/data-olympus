@@ -33,7 +33,7 @@ TRACKER_GUIDANCE = (
 )
 CONFIG = Path.home() / ".config/kb"
 FAILURES = (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, AttributeError)
-SCOPE = re.compile(r"(project|component):[a-zA-Z0-9._/-]{1,129}")
+SCOPE = re.compile(r"(project|component|stack):[a-zA-Z0-9._/-]{1,129}")
 
 
 def token() -> str:
@@ -274,6 +274,8 @@ def attend(client, status, parent, conversation, locks):
         return
     settings = tomllib.loads(config.read_text()) if config.is_file() else {}
     policy = status.get("automatic")
+    if scope.startswith("stack:") and policy != "notify":
+        return  # A stack has alerts, never an attendance session.
     if policy is None:
         if status.get("onboarding") is False:
             return

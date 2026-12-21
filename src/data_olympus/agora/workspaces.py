@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import Access, project_of
 from data_olympus.agora.errors import AgoraError
-from data_olympus.agora.scopes import SEGMENT_PATTERN
+from data_olympus.agora.scopes import SEGMENT_PATTERN, valid_origin
 from data_olympus.git_ops import normalize_remote_url
 
 if TYPE_CHECKING:
@@ -19,10 +19,14 @@ ACTIONS = {"claim_project", "visibility", "repository", "participation", "routin
 PERMISSIONS = ("discuss", "review", "implement")
 MODES = ("manual", "notify", "join", "reply")
 FUTURE = ("ask", "include", "exclude")
-_REMOTE = re.compile(
-    r"(?:(?:https://|ssh://git@)[A-Za-z0-9.-]+(?::[0-9]+)?/|git@[A-Za-z0-9.-]+:)"
-    r"(?P<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)"
-)
+
+
+def inheritable(agora: Agora, actor: Participant, scopes: set[str]) -> set[str]:
+    """An unjoined open project needs an individual choice, even for alerts."""
+    if not agora.ctx.settings.auth_on:
+        return scopes
+    members = agora.access.effective_projects(actor.name)
+    return {s for s in scopes if not project_of(s) or project_of(s) in members}
 
 
 def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
@@ -54,7 +58,11 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                         raise AgoraError("invalid", "Choose participation and new scope defaults.")
                     known = {s.id for s in agora.core.scopes(actor)}
                     selection = data.get("selection", "").strip()
-                    ids = known if selection == "*" else set(selection.replace(",", " ").split())
+                    if selection == "*":
+                        known = inheritable(agora, actor, known)
+                        ids = known
+                    else:
+                        ids = set(selection.replace(",", " ").split())
                     if not ids <= known:
                         raise AgoraError("invalid", "Choose only accessible scopes.")
                     value = {
@@ -90,6 +98,13 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                 return
             if mode == "open" and store.has_history(pid):
                 raise AgoraError("conflict", "Keep private history restricted. Use a new project.")
+            if mode == "open" and any(
+                project_of(s.id) == pid and s.remote_url and not valid_origin(s.remote_url)
+                for s in store.list_scopes()
+            ):
+                raise AgoraError(
+                    "conflict", "Keep legacy repository details private. Use a new project."
+                )
             store.set_policy("visibility", "", pid, mode)
             ctx.record(action, actor, scope=pid, visibility=mode)
         elif action == "repository":
@@ -100,14 +115,7 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
             if data.get("remove") == "1":
                 repos.pop(alias, None)
             else:
-                if (
-                    len(remote) > 512
-                    or not (match := _REMOTE.fullmatch(remote))
-                    or any(
-                        p in (".", "..") or p.startswith("-")
-                        for p in match["path"].split("/")
-                    )
-                ):
+                if not valid_origin(remote):
                     raise AgoraError("invalid", "Enter an SSH or HTTPS origin without credentials.")
                 repos[alias] = remote
                 if len(repos) > 16 or len({normalize_remote_url(u) for u in repos.values()}) != len(

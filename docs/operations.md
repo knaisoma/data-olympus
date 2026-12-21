@@ -154,7 +154,11 @@ uses signing. Keep the matching `KB_AUDIT_HMAC_KEY` version available in
 your secret manager for the full backup lifetime. Restore that exact version
 before checking a signed chain. For an unkeyed chain leave the key unset. Keep the snapshot private
 under the [retention policy](agora.md#audit-access-and-retention). Test a
-restore on a separate instance. For recovery, stop writers, preserve the
+restore on a separate instance. Before rolling Agora back, stop all workspace
+assignments and confirm that each holder has stopped. Reconcile uncommitted
+work and outstanding handovers with the owners and the existing tracker.
+Never run an earlier preview against upgraded state.
+For recovery, stop writers, preserve the
 current state separately and restore both files and their sidecars from
 one snapshot to a clean directory with service-only permissions. Start one
 writer on the matching version. Check readiness, the audit chain and recent
