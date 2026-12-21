@@ -96,7 +96,10 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                 raise AgoraError("invalid", "Choose open or restricted.")
             if mode == store.policies("visibility", "").get(pid):
                 return
-            if mode == "open" and store.has_history(pid):
+            if mode == "open" and (
+                store.has_history(pid)
+                or ((project := store.get_scope(pid)) is None or project.owner != actor.name)
+            ):
                 raise AgoraError("conflict", "Keep private history restricted. Use a new project.")
             if mode == "open" and any(
                 project_of(s.id) == pid and s.remote_url and not valid_origin(s.remote_url)
@@ -137,6 +140,8 @@ def selection(ctx: AgoraContext, actor: Participant) -> dict[str, Any]:
 
 
 def preference(policy: dict[str, Any], scope: str) -> str:
+    if policy.get("paused"):
+        return "manual"
     if scope in policy["selected"]:
         return str(policy["mode"])
     if scope in policy["known"]:

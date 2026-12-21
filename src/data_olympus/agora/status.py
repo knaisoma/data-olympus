@@ -88,6 +88,8 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
                 matched.add(f"component:{parts[1]}/{parts[3]}")
             elif len(parts) >= 2 and doc["tier"] == "T3":
                 matched.add(f"project:{parts[1]}")
+            elif len(parts) >= 2 and doc["tier"] == "T2" and parts[0] == "tech-stacks":
+                matched.add("stack:" + parts[1].removesuffix(".md"))
     matched.intersection_update(scopes)
     # Third-party registrations must not displace a trusted match.
     if len(matched) > 1 and agora.ctx.settings.auth_on:

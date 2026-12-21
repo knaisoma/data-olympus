@@ -69,5 +69,10 @@ def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
     elif mode == "inherit":
         raise AgoraError("invalid", "Only a project can inherit the default.")
     with agora.ctx.store.audited():
-        agora.ctx.store.set_preference(actor.name, project, mode)
+        store = agora.ctx.store
+        if not project and mode == "manual":
+            # Preserve selections for deliberate reactivation in Workspaces.
+            for agent, rule in store.policies("participation", actor.name).items():
+                store.set_policy("participation", actor.name, agent, {**rule, "paused": True})
+        store.set_preference(actor.name, project, mode)
         agora.ctx.record("preference", actor, mode=mode, preference_project=project)

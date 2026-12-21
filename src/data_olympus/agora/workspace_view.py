@@ -39,8 +39,14 @@ def participation(
         if rule
         else ""
     )
+    paused = (
+        "<p>Paused. Saving this rule reactivates its participation settings.</p>"
+        if rule.get("paused")
+        else ""
+    )
     return (
-        '<form action="/agora/" method="post">'
+        paused
+        + '<form action="/agora/" method="post">'
         + hidden(csrf=csrf, action="participation", agent=agent, scope=scope)
         + fields
         + '<button name="save" value="selected">Save checked scopes</button>'

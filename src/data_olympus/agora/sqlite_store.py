@@ -1145,11 +1145,27 @@ class SQLiteAgoraStore:
                              (kind, subject, key, json.dumps(value)))
 
     def has_history(self, project: str) -> bool:
+        """Only the founding owner's initial membership may precede opening."""
         prefix = "component:" + project.removeprefix("project:") + "/"
         with self._read() as conn:
-            return conn.execute(
-                "SELECT 1 FROM threads WHERE scope=? OR instr(scope,?)=1 LIMIT 1",
-                (project, prefix)).fetchone() is not None
+            return conn.execute("""
+                WITH owner AS (SELECT owner AS name FROM scopes WHERE id=:project),
+                activity(scope) AS (
+                    SELECT scope FROM threads
+                    UNION ALL SELECT scope FROM agent_sessions
+                    UNION ALL SELECT scope FROM highlights
+                    UNION ALL SELECT scope FROM subscriptions
+                    UNION ALL SELECT scope FROM events
+                        WHERE type != 'membership' OR actor IS NOT (SELECT name FROM owner)
+                    UNION ALL SELECT project FROM memberships
+                        WHERE participant IS NOT (SELECT name FROM owner)
+                           OR role != 'owner' OR state != 'active'
+                    UNION ALL SELECT id FROM scopes
+                        WHERE created_by IS NOT NULL AND created_by IS NOT (SELECT name FROM owner)
+                )
+                SELECT 1 FROM activity
+                WHERE scope=:project OR instr(scope,:prefix)=1 LIMIT 1
+            """, {"project": project, "prefix": prefix}).fetchone() is not None
 
     def preferences(self, person: str) -> dict[str, str]:
         with self._read() as conn:

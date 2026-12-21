@@ -57,6 +57,108 @@ async def test_unsafe_legacy_origins_stay_private(tmp_kb, tmp_index_path, tmp_pa
         assert P not in {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
 
 
+async def test_indexed_stack_origin(tmp_kb, tmp_index_path, tmp_path):
+    path = tmp_kb / "tech-stacks" / "python" / "README.md"
+    path.parent.mkdir()
+    path.write_text(
+        f"---\nid: stack-python\ntier: T2\ncategory: stack:python\ngit_remote_url: {URL}\n"
+        "title: Python\n---\n# Python\n"
+    )
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(
+            c, page, "participation", agent="*", save="selected", mode="notify", future="ask"
+        )
+        # Newly configured agent rule with a stack becoming visible after initial selection.
+        store = app._dolympus_state.agora.ctx.store
+        policy = store.policies("participation", "ana")["*"]
+        policy["known"].remove("stack:python")
+        store.set_policy("participation", "ana", "*", policy)
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        first = await status()
+        assert first["scope"] == "stack:python" and first["ask_scope"]
+        await setup(
+            c,
+            page,
+            "participation",
+            agent="*",
+            save="selected",
+            pick="stack:python",
+            mode="notify",
+            future="ask",
+        )
+        selected = await status()
+        assert selected["scope"] == "stack:python" and selected["automatic"] == "notify"
+
+
+async def test_declining_open_invite_records_removal(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        await api(c, BEN, "scope_create", scope=NEW)
+
+        async def access(expected):
+            for user in (ANA, WORKER):
+                assert (
+                    NEW in {s["id"] for s in (await api(c, user, "scopes"))["scopes"]}
+                ) == expected
+
+        await access(True)
+        await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+        await access(True)
+        await api(c, ANA, "membership", action="decline", project=NEW, participant="ana")
+        await access(False)
+        await api(c, BEN, "membership", action="invite", project=NEW, participant="ana")
+        await api(c, ANA, "membership", action="accept", project=NEW, participant="ana")
+        await access(True)
+
+
+async def test_preferences_describe_and_pause_agent_rules(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+
+        async def rule():
+            await setup(
+                c,
+                page,
+                "participation",
+                agent="worker",
+                save="selected",
+                pick=NEW,
+                mode="reply",
+                future="exclude",
+            )
+
+        async def mode():
+            return (
+                await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            ).json()["automatic"]
+
+        async def settings():
+            return (await c.get(UI, params={"view": "preferences", "scope": NEW})).text
+
+        await rule()
+        assert await mode() == "reply"
+        assert "Set up Agora" not in (await c.get(UI)).text
+        await setup(c, page, "preferences", mode="manual", project=NEW)
+        assert await mode() == "manual"
+        assert "worker · Join and allow replies" in await settings()
+        await setup(c, page, "preferences", mode="inherit", project=NEW)
+        assert await mode() == "reply"
+        await setup(c, page, "preferences", mode="manual")
+        assert await mode() == "manual"
+        assert "worker · Use manually" in await settings()
+        assert "Paused" in (await c.get(UI, params={"view": "workspaces"})).text
+        await rule()
+        assert await mode() == "reply"
+
+
 async def test_stack_prompts_and_alerts_only(tmp_kb, tmp_index_path, tmp_path):
     admin = {
         "name": "ops",
@@ -577,6 +679,35 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
             ROOT + "workspace_ready", headers=WORKER, json=dict(session=dest, thread_id=t["id"])
         )
         assert ended.status_code == 404 and ended.json()["error"] == "not_found"
+
+
+@pytest.mark.parametrize("history", ["empty", "invite", "removed", "project", "component", "ended"])
+async def test_open_only_pristine_projects(tmp_kb, tmp_index_path, tmp_path, history):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        if history in ("invite", "removed"):
+            await api(c, ANA, "membership", action="invite", project=P, participant="ben")
+            if history == "removed":
+                await api(c, BEN, "membership", action="accept", project=P, participant="ben")
+                await api(c, ANA, "membership", action="block", project=P, participant="ben")
+        elif history != "empty":
+            start = await api(
+                c,
+                WORKER,
+                "session_start",
+                scope=P if history == "project" else C,
+                host="local",
+                tool="codex",
+            )
+            if history == "ended":
+                await api(c, WORKER, "session_end", session=start["session"]["id"])
+        assert not (await api(c, ANA, "threads", scope=P))["threads"]
+        response = await setup(c, page, "visibility", project=P, visibility="open")
+        assert response.status_code == (303 if history == "empty" else 409)
+        scopes = {s["id"] for s in (await api(c, BEN, "scopes"))["scopes"]}
+        assert (P in scopes) == (C in scopes) == (history == "empty")
 
 
 async def test_protect_public_history(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
