@@ -116,10 +116,13 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
             if ask:
                 mode = "manual"
     # A third party can register a familiar origin in a different open project.
-    # Require positive membership before launching any project automation.
+    # Only deliberate alert selections may start a listener without membership.
     if (scope and agora.ctx.settings.auth_on and (pid := project_of(scope))
             and not agora.access.is_effective_member(pid, actor.name)):
-        mode, ask = "manual", True
+        alerts = mode == "notify" and policy and scope in policy["selected"]
+        if not alerts:
+            ask = ask or mode in ("notify", "join", "reply")
+            mode = "manual"
     if revision != store.notification_revision(actor.name, owner):
         raise AgoraError("conflict", "Notification settings changed. Retry status.")
     return {"ok": True, "enabled": True, "scope": scope, "attending": attending,

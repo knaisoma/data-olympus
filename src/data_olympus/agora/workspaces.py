@@ -58,7 +58,6 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
                     if not ids <= known:
                         raise AgoraError("invalid", "Choose only accessible scopes.")
                     value = {
-                        "all": selection == "*",
                         "known": sorted(known),
                         "selected": sorted(ids),
                         "mode": mode,
@@ -143,7 +142,12 @@ def followed(ctx: AgoraContext, actor: Participant, scopes: set[str]) -> set[str
     return {
         s
         for s in scopes
-        if (members is None or not project_of(s) or project_of(s) in members)
+        if (
+            s in policy["selected"]
+            or members is None
+            or not project_of(s)
+            or project_of(s) in members
+        )
         and prefs.get(project_of(s) or "__", preference(policy, s)) in ("notify", "join", "reply")
     }
 
@@ -156,23 +160,28 @@ def route(ctx: AgoraContext, name: str) -> dict[str, str]:
 
 
 def check_route(ctx: AgoraContext, sender: str, receiver: str, intent: str) -> None:
-    origin, target = ctx.known(sender), ctx.known(receiver)
-    dest = route(ctx, receiver)
-    if (
-        not origin
-        or not target
-        or not target.owner
-        or not dest
-        or (
-            sender != target.owner
-            and (origin.owner != target.owner or route(ctx, sender).get("group") != dest["group"])
-        )
-    ):
-        raise AgoraError("forbidden", "Choose a linked peer in the same delegation group.")
-    if sender != target.owner and (
-        PERMISSIONS.index(route(ctx, sender)["permission"]) < PERMISSIONS.index(intent)
+    origin = ctx.known(sender)
+    if not origin:
+        raise AgoraError("forbidden", "Unknown sender.")
+    source = route(ctx, sender)
+    if origin.kind == "agent" and (
+        not origin.owner
+        or not source
+        or not source.get("group")
+        or PERMISSIONS.index(source["permission"]) < PERMISSIONS.index(intent)
     ):
         raise AgoraError("forbidden", "The sender needs permission for this operation.")
+    if not receiver:
+        return  # Pool offers check the recipient when a session claims the work.
+    target = ctx.known(receiver)
+    dest = route(ctx, receiver)
+    if (
+        not target
+        or not dest
+        or target.owner != (origin.owner or sender)
+        or (origin.kind == "agent" and source["group"] != dest["group"])
+    ):
+        raise AgoraError("forbidden", "Choose a linked peer in the same delegation group.")
     if PERMISSIONS.index(dest["permission"]) < PERMISSIONS.index(intent):
         raise AgoraError("forbidden", "The owner must enable this workspace operation.")
 
@@ -191,8 +200,7 @@ def task(
     for alias, sha in revisions.items():
         if alias not in repos or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", sha):
             raise AgoraError("invalid", "Use a registered repository ID and full commit ID.")
-    if recipient:
-        check_route(ctx, actor.name, recipient, intent)
+    check_route(ctx, actor.name, recipient, intent)
     return {"intent": intent, "revisions": revisions, "origins": {k: repos[k] for k in revisions}}
 
 

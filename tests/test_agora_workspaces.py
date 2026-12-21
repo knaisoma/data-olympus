@@ -164,6 +164,12 @@ async def test_handover_requires_bound_session(tmp_kb, tmp_index_path, tmp_path)
         assert (
             await c.post(ROOT + "handover_respond", headers=WORKER, json=accept)
         ).status_code == 403
+        assert sid in ctx.store.policies("ready", t["id"])
+        other = (await api(c, WORKER, "session_start", scope=P, tool="codex", host="second"))[
+            "session"
+        ]["id"]
+        await api(c, WORKER, "workspace_ready", **dict(check, session=other))
+        assert set(ctx.store.policies("ready", t["id"])) == {other}
         await api(c, WORKER, "workspace_ready", **check)
         held = (await api(c, WORKER, "handover_respond", **accept))["thread"]
         assert held["holding_session"] == sid
@@ -499,12 +505,14 @@ async def test_new_scopes_survive_form_resave(tmp_kb, tmp_index_path, tmp_path):
     async with client(app) as c:
         page = await login(c)
         await setup(
-            c, page, "participation", agent="*", selection="*", mode="notify", future="include"
+            c, page, "participation", agent="*", save="all", mode="reply", future="include"
         )
         await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
         form = (await c.get(UI, params={"view": "workspaces"})).text
         shared = form.split('value="participation"')[1].split("</form>")[0]
-        assert '<option value="all" selected>' in shared
+        assert 'name="save" value="selected"' in shared
+        assert 'name="save" value="all"' in shared
+        assert 'name="all"' not in shared
         picked = re.findall(r'name="pick" value="([^"]+)" checked', shared)
         assert NEW in picked
         await setup(
@@ -512,12 +520,89 @@ async def test_new_scopes_survive_form_resave(tmp_kb, tmp_index_path, tmp_path):
             page,
             "participation",
             agent="*",
-            all="selected",
+            save="selected",
             pick=picked,
             mode="join",
             future="include",
         )
         status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
         assert status.json()["automatic"] == "join"
+        await setup(c, page, "participation", agent="*", save="all", mode="reply", future="include")
+        status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert status.json()["automatic"] == "reply"
+        await setup(
+            c, page, "participation", agent="*", save="selected",
+            pick=[s for s in picked if s != NEW], mode="reply", future="include",
+        )
+        status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert status.json()["automatic"] == "manual"
         await setup(c, page, "preferences", mode="off")
         assert not (await c.get(ROOT + "status", headers=WORKER)).json()["enabled"]
+
+
+@pytest.mark.parametrize("audience", ["everyone", "capability:python"])
+async def test_pool_requires_authorized_sender(tmp_kb, tmp_index_path, tmp_path, audience):
+    async with client(_app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)) as c:
+        page = await login(c)
+        await setup(c, page, "claim_project", project=P)
+        await setup(c, page, "repository", scope=P, alias="app", remote=URL)
+        offer = dict(
+            scope=P,
+            kind="handover",
+            audience=audience,
+            title="Implementation",
+            handover={"summary": "Work", "intent": "implement", "revisions": {"app": SHA}},
+        )
+        for permission in ("", "discuss", "review"):
+            if permission:
+                await setup(
+                    c, page, "routing", agent="worker", group="local", permission=permission
+                )
+            result = await c.post(ROOT + "post", headers=WORKER, json=offer)
+            assert result.status_code == 403
+        assert not (await api(c, ANA, "threads", scope=P))["threads"]
+        await setup(c, page, "routing", agent="worker", group="local", permission="implement")
+        assert (await api(c, WORKER, "post", **offer))["thread"]["state"] == "offered"
+
+
+async def test_explicit_open_alerts_and_excluded_future(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await setup(
+            c, page, "participation", agent="*", selection="*", mode="notify", future="exclude"
+        )
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+        post = (
+            await api(
+                c,
+                BEN,
+                "post",
+                scope=NEW,
+                kind="discussion",
+                audience="everyone",
+                title="Open",
+                body="Announcement",
+            )
+        )["thread"]
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        new = await status()
+        assert new["scope"] == NEW and new["automatic"] == "manual"
+        assert not new["ask_scope"]
+        assert NEW not in {s["scope"] for s in new["subscriptions"]}
+        await setup(
+            c, page, "participation", agent="worker", selection=NEW, mode="notify", future="ask"
+        )
+        opted = await status()
+        assert NEW in {s["scope"] for s in opted["subscriptions"]}
+        assert opted["automatic"] == "notify" and not opted["attending"]
+        assert post["id"] in {i["thread_id"] for i in (await api(c, WORKER, "inbox"))["items"]}
+        await api(c, BEN, "membership", action="block", project=NEW, participant="ana")
+        assert NEW not in {s["scope"] for s in (await status())["subscriptions"]}
+        assert post["id"] not in {i["thread_id"] for i in (await api(c, WORKER, "inbox"))["items"]}

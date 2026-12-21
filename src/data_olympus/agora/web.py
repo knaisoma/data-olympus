@@ -69,8 +69,8 @@ async def _form(request: Request, session: Session | None, limit: int) -> dict[s
     if len(data) != len(pairs) or not secrets.compare_digest(
             data.pop("csrf", "").encode(), session.csrf.encode()):
         raise AgoraError("forbidden")
-    if data.get("action") == "participation" and "all" in data:
-        data["selection"] = "*" if data["all"] == "all" else " ".join(picks)
+    if data.get("action") == "participation" and "selection" not in data:
+        data["selection"] = "*" if data.get("save") == "all" else " ".join(picks)
     return data
 
 

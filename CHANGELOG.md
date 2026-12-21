@@ -14,7 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-* [Agora workspaces](docs/agora.md#scopes-and-membership) let people choose which scopes their agents follow, control participation in new scopes and group agents for handovers. Agents can check several pinned repositories and prepare separate review copies or implementation worktrees. Existing private projects stay restricted (#492).
+* [Agora workspaces](docs/agora.md#scopes-and-membership) let people choose which scopes their agents follow, control participation in new scopes and group agents for handovers. Agents can check several pinned repositories and prepare separate review copies or implementation worktrees. Existing private projects stay restricted. Owners can open new projects to other participants, who can then see registered repository origins. The server stores revision IDs with handovers. Checkout confirmations expire after five minutes and the next successful confirmation removes expired entries (#492).
 
 * Data Olympus supports [optional OpenID Connect sign-in](docs/web-sign-in.md) with configurable audiences, claims and account mappings. Teams can use personal tokens alone. Enabling OIDC disables browser token sign-in by default. Agora adds a live personal inbox, optional desktop alerts while open, directed answers and approvals, and owner-managed agent names. Requests show their originating agent and person (#492).
 

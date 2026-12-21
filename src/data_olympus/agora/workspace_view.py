@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import project_of
-from data_olympus.agora.views import e, form, select
+from data_olympus.agora.views import e, form, hidden, select
 from data_olympus.agora.workspaces import FUTURE, MODES, PERMISSIONS
 
 if TYPE_CHECKING:
@@ -19,7 +19,6 @@ def participation(
     selected = set(rule.get("selected", []))
     if rule.get("future") == "include":
         selected.update(set(scopes) - set(rule["known"]))
-    choice = "all" if rule.get("all") and set(scopes) <= selected else "selected"
     items = "".join(
         f'<label><input type="checkbox" name="pick" value="{e(s)}"'
         + (" checked" if s in selected else "")
@@ -27,11 +26,9 @@ def participation(
         for s in scopes
     )
     fields = (
-        "<label>Scope selection"
-        + select("all", ["selected", "all"], choice, "Scope selection")
-        + '</label><div class="scope-picks">'
+        '<fieldset><legend>Scopes</legend><div class="scope-picks">'
         + items
-        + "</div><label>Participation"
+        + "</div></fieldset><label>Participation"
         + select("mode", list(MODES), rule.get("mode", "manual"), "Participation")
         + "</label><label>New scopes"
         + select("future", list(FUTURE), rule.get("future", "ask"), "New scopes")
@@ -43,7 +40,12 @@ def participation(
         else ""
     )
     return (
-        form(csrf, "participation", "Save participation", fields, agent=agent, scope=scope) + reset
+        '<form action="/agora/" method="post">'
+        + hidden(csrf=csrf, action="participation", agent=agent, scope=scope)
+        + fields
+        + '<button name="save" value="selected">Save checked scopes</button>'
+        + '<button name="save" value="all">Apply to all current scopes</button></form>'
+        + reset
     )
 
 
