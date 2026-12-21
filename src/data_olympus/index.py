@@ -2598,12 +2598,25 @@ class Index:
             conn.close()
         return {r["category"] for r in rows if r["category"]}
 
+    def scope_origins(self) -> set[tuple[str, str]]:
+        """Read scope categories and their origins from one index generation."""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT category, COALESCE(git_remote_url, '') FROM docs "
+                "WHERE category = 'universal' OR category LIKE 'stack:%' "
+                "OR category LIKE 'project:%' OR category LIKE 'component:%'"
+            )
+            return {(category, origin) for category, origin in rows}
+        finally:
+            conn.close()
+
     def list_with_remote_url(self) -> builtins.list[dict[str, Any]]:
         """Return all docs that have a non-null git_remote_url."""
         conn = self._connect()
         try:
             rows = conn.execute(
-                "SELECT id, path, tier, category, git_remote_url FROM docs "
+                "SELECT id, path, tier, git_remote_url FROM docs "
                 "WHERE git_remote_url IS NOT NULL AND git_remote_url != ''"
             ).fetchall()
         except sqlite3.Error:
@@ -2612,5 +2625,5 @@ class Index:
             conn.close()
         return [{
             "id": r["id"], "path": r["path"], "tier": r["tier"] or "",
-            "category": r["category"] or "", "git_remote_url": r["git_remote_url"],
+            "git_remote_url": r["git_remote_url"],
         } for r in rows]

@@ -168,12 +168,12 @@ class AgoraService:
         return updated
 
     # --- scopes -----------------------------------------------------------
-    def _candidate_scopes(self) -> list[Scope]:
+    def _candidate_scopes(self, categories: set[str] | None = None) -> list[Scope]:
         stored = {s.id: s for s in self.ctx.store.list_scopes()}
         now = self.ctx.clock()
         if "universal" not in stored:
             stored["universal"] = Scope("universal", "T1", None, None, "", True, now)
-        for cat in self.ctx.categories():
+        for cat in self.ctx.categories() if categories is None else categories:
             if cat in stored:
                 continue
             try:
@@ -183,9 +183,9 @@ class AgoraService:
             stored[cat] = Scope(cat, ref.tier, None, None, "", True, now)
         return [stored[k] for k in sorted(stored)]
 
-    def scopes(self, actor: Participant) -> list[Scope]:
+    def scopes(self, actor: Participant, *, categories: set[str] | None = None) -> list[Scope]:
         with self.ctx.store.read_batch():
-            return self.access.readable_scopes(actor, self._candidate_scopes())
+            return self.access.readable_scopes(actor, self._candidate_scopes(categories))
 
     @audited
     def scope_create(self, actor: Participant, raw: str, *, remote_url: str = "") -> Scope:

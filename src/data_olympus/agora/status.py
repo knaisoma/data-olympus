@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import project_of
@@ -70,9 +71,18 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         return {"ok": True, "enabled": False}
     cursor = store.max_event_seq()
     summary = counts(agora, actor)
-    scopes = {s.id: s for s in agora.core.scopes(actor)}
-    matched: set[str] = set()
     remote = normalize_remote_url(remote_url)
+    matched: set[str] = set()
+    categories = None
+    if remote:
+        # Never combine current origins with a stale category cache after an index swap.
+        try:
+            indexed = idx.scope_origins()
+        except sqlite3.Error as exc:
+            raise AgoraError("unavailable", "Scope index unavailable. Retry status.") from exc
+        categories = {category for category, _ in indexed}
+        matched = {category for category, url in indexed if normalize_remote_url(url) == remote}
+    scopes = {s.id: s for s in agora.core.scopes(actor, categories=categories)}
     if remote:
         matched.update(s.id for s in scopes.values()
                        if valid_origin(s.remote_url)
@@ -80,11 +90,6 @@ def status(agora: Agora, actor: Participant, idx: Index, remote_url: str,
         matched.update(s for s, repos in store.repositories().items()
                        if s in scopes and any(normalize_remote_url(url) == remote
                                               for url in repos.values()))
-        for doc in idx.list_with_remote_url():
-            if normalize_remote_url(doc["git_remote_url"]) != remote:
-                continue
-            # Use the same taxonomy and frontmatter overrides as scope discovery.
-            matched.add(doc["category"])
     matched.intersection_update(scopes)
     # Third-party registrations must not displace a trusted match.
     if len(matched) > 1 and agora.ctx.settings.auth_on:

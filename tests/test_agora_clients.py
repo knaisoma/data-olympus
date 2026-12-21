@@ -504,9 +504,9 @@ def test_quiet_hours_hold_then_release_one_digest(monkeypatch):
     assert len(sent) == 1 and "2 events" in sent[0]
 
 
-def test_stack_hook_prompts_and_listens_without_a_session(peer):
+@pytest.mark.parametrize("scope", ["stack:trial", "universal"])
+def test_stack_hook_prompts_and_listens_without_a_session(peer, scope):
     requests, replies, streams = peer
-    scope = "stack:trial"
     replies["status"].update(scope=scope, automatic="manual", ask_scope=True)
     assert "New scope" in run(HOOK, "session-start", "--agent", "codex")
     replies["status"].update(automatic="notify", ask_scope=False)

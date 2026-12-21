@@ -208,6 +208,10 @@ async def test_bulk_does_not_follow_pending_reinvite(
         assert f'name="pick" value="{NEW}" checked' not in form
         stale = await setup(c, page, "participation", save="selected", pick=NEW, **rule)
         assert stale.status_code == 409
+        stale = await setup(c, page, "participation", pick=NEW, **rule)
+        assert stale.status_code == 409
+        invalid = await setup(c, page, "participation", pick="*", **rule)
+        assert invalid.status_code == 400
         assert (await status())["automatic"] == "manual"
         chosen = await setup(c, page, "participation", save="selected", alert=NEW, **rule)
         assert chosen.status_code == 303 and (await status())["automatic"] == "notify"
@@ -264,6 +268,69 @@ async def test_blocked_sender_cannot_assign_work(tmp_kb, tmp_index_path, tmp_pat
         assert (
             await c.post(ROOT + "handover_respond", headers=WORKER, json=accept)
         ).status_code == 403
+
+
+async def test_launch_refreshes_indexed_scopes(tmp_kb, tmp_index_path, tmp_path):
+    from data_olympus.index import Index
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+        await setup(
+            c, page, "participation", agent="worker", selection=NEW, mode="reply", future="exclude"
+        )
+
+        async def status():
+            return (await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})).json()
+
+        assert (await status())["automatic"] == "reply"
+        ctx = app._dolympus_state.agora.ctx
+        assert "stack:infra" not in ctx.categories()
+        doc = tmp_kb / "tech-stacks" / "infra.md"
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text(
+            f"---\nid: infra\ntier: T2\ncategory: stack:infra\ngit_remote_url: {URL}\n"
+            "title: Infrastructure\n---\n# Infrastructure\n"
+        )
+        idx = Index(tmp_index_path)
+        idx.build(tmp_kb, source_commit="updated")
+        changed = await status()
+        assert set(changed["matches"]) == {NEW, "stack:infra"}
+        assert changed["scope"] is None and changed["automatic"] is None
+        doc.unlink()
+        idx.build(tmp_kb, source_commit="removed")
+        assert (await status())["automatic"] == "reply"
+        tmp_index_path.unlink()
+        unavailable = await status()
+        assert unavailable["error"] == "unavailable" and "automatic" not in unavailable
+
+
+async def test_universal_launch_is_notification_only(tmp_kb, tmp_index_path, tmp_path):
+    doc = tmp_kb / "universal" / "origin.md"
+    doc.write_text(
+        f"---\nid: all\ntier: T1\ncategory: universal\ngit_remote_url: {URL}\n"
+        "title: Common\n---\n# Common\n"
+    )
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        for mode in ("notify", "join", "reply"):
+            await setup(
+                c,
+                page,
+                "participation",
+                agent="worker",
+                selection="universal",
+                mode=mode,
+                future="exclude",
+            )
+            result = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            state = result.json()
+            assert state["scope"] == "universal" and state["automatic"] == "notify"
+            assert not state["attending"]
+            assert "universal" in {s["scope"] for s in state["subscriptions"]}
+        await check_stack_collision(c, page, "universal")
 
 
 async def test_indexed_stack_origin(tmp_kb, tmp_index_path, tmp_path):

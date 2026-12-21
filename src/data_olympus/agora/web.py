@@ -70,9 +70,11 @@ async def _form(request: Request, session: Session | None, limit: int) -> dict[s
     if len(data) != len(pairs) or not secrets.compare_digest(
             data.pop("csrf", "").encode(), session.csrf.encode()):
         raise AgoraError("forbidden")
+    if "*" in picks or "*" in alerts or ("selection" in data and (picks or alerts)):
+        raise AgoraError("invalid")
     if data.get("action") == "participation" and "selection" not in data:
         data["selection"] = "*" if data.get("save") == "all" else " ".join(picks + alerts)
-        if data.get("save") == "selected":
+        if data.get("save") != "all":
             # A stale checked membership must not become consent for open-project alerts.
             data["alert_picks"] = " ".join(alerts)
     return data
