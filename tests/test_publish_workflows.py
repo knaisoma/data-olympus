@@ -166,10 +166,21 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(RC_VERSION="0.13.12-rc.12")
     for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
         assert not allowed(RC_VERSION=version)
+    # Each trigger must independently reject an attempt to reuse the cut.
+    other = "c" * 40
+    cut = env["BEFORE"]
     for version in ("0.14.0-rc.1", "0.12.4-rc.2", "0.13.1-hotfix.rc.1"):
         assert not allowed(RC_VERSION=version)
-        assert not allowed(RC_VERSION=version, BEFORE="a" * 40, PIPELINE="enabled",
-                           GITHUB_RUN_ATTEMPT="2")
+        assert not allowed(RC_VERSION=version, PARENTS=other)
+        for parents in (cut, f"{cut} {other}", f"{other} {cut}"):
+            assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=parents)
+            assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=parents,
+                               PIPELINE="enabled", GITHUB_RUN_ATTEMPT="2")
+    for version in ("0.13.0-rc.11", "0.13.0-rc.12", "0.13.0-rc.13", "0.13.1-rc.1"):
+        assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=other)
+    # A work-branch dispatch for a different line cannot publish (rc_decide preflight).
+    assert allowed(RC_VERSION="0.14.0-rc.1", GITHUB_REF="refs/heads/work",
+                   GITHUB_EVENT_NAME="workflow_dispatch", BEFORE="")
     # Other release lines on unrelated parents and the real hotfix branch stay independent.
     for version in ("0.14.0-rc.1", "0.12.4-rc.2"):
         assert allowed(RC_VERSION=version, PIPELINE="enabled", BEFORE="c" * 40, PARENTS="c" * 40)
