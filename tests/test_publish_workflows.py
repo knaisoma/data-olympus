@@ -130,8 +130,18 @@ def test_preview_requires_manual_publication() -> None:
         "BEFORE": "82e19fb48a37025fac2715d3b65e24a5aacc3e99", "RC_VERSION": "0.13.0-rc.12",
     }
 
+    # Supply the output of git show without depending on the test checkout's history.
+    env.update(GITHUB_SHA="b" * 40, PARENTS=env["BEFORE"])
+    git = """
+    git() {
+      [[ "$*" == "--no-replace-objects show -s --format=%P $GITHUB_SHA" ]] || return 1
+      printf '%s' "$PARENTS"
+    }
+    """
+
     def allowed(**changes: str) -> bool:
-        return subprocess.run(["/bin/bash", "-c", guard["run"]], env=env | changes).returncode == 0
+        result = subprocess.run(["/bin/bash", "-c", git + guard["run"]], env=env | changes)
+        return result.returncode == 0
 
     assert allowed()
     assert not allowed(PIPELINE="enabled")
@@ -140,6 +150,9 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(GITHUB_RUN_ATTEMPT="2")
     assert not allowed(BEFORE="16b948ca5bcdd703fc1b8176edb85bb0a355b6f7")
     assert not allowed(BEFORE="a" * 40)
+    assert not allowed(PARENTS="")
+    assert not allowed(PARENTS="a" * 40)
+    assert not allowed(PARENTS=env["BEFORE"] + " " + "c" * 40)
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
     assert not allowed(GITHUB_EVENT_NAME="workflow_dispatch")
@@ -153,9 +166,15 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(RC_VERSION="0.13.12-rc.12")
     for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
         assert not allowed(RC_VERSION=version)
-    for version in ("0.14.0-rc.1", "0.13.1-hotfix.rc.1", "0.12.4-rc.2"):
-        assert allowed(RC_VERSION=version, PIPELINE="enabled", BEFORE="")
-        assert allowed(RC_VERSION=version, GITHUB_EVENT_NAME="workflow_dispatch", BEFORE="")
+    for version in ("0.14.0-rc.1", "0.12.4-rc.2", "0.13.1-hotfix.rc.1"):
+        assert not allowed(RC_VERSION=version)
+        assert not allowed(RC_VERSION=version, BEFORE="a" * 40, PIPELINE="enabled",
+                           GITHUB_RUN_ATTEMPT="2")
+    # Other release lines on unrelated parents and the real hotfix branch stay independent.
+    for version in ("0.14.0-rc.1", "0.12.4-rc.2"):
+        assert allowed(RC_VERSION=version, PIPELINE="enabled", BEFORE="c" * 40, PARENTS="c" * 40)
+    assert allowed(RC_VERSION="0.13.1-hotfix.rc.1", GITHUB_REF="refs/heads/hotfix/new",
+                   PIPELINE="enabled", BEFORE="a" * 40)
 
 
 def test_retired_old_path_workflows_stay_absent() -> None:

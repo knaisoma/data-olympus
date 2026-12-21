@@ -176,11 +176,20 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$RC_VERSION"
-          if [[ "$RC_VERSION" == 0.13.* && "$RC_VERSION" != *-hotfix.rc.* ]]; then
+          cut=82e19fb48a37025fac2715d3b65e24a5aacc3e99
+          parents=""
+          if [[ "$GITHUB_REF" == refs/heads/release/new ]]; then
+            parents=$(git --no-replace-objects show -s --format=%P "$GITHUB_SHA")
+          fi
+          # A different version cannot reuse this cut, even with a stale push event.
+          if [[ ( "$GITHUB_REF" == refs/heads/release/new &&
+                  ( "$BEFORE" == "$cut" || " $parents " == *" $cut "* ) ) ||
+                ( "$RC_VERSION" == 0.13.* && "$RC_VERSION" != *-hotfix.rc.* ) ]]; then
             test "$RC_VERSION" = 0.13.0-rc.12
             test "$GITHUB_EVENT_NAME" = push
             test "$GITHUB_REF" = refs/heads/release/new
-            test "$BEFORE" = 82e19fb48a37025fac2715d3b65e24a5aacc3e99
+            test "$BEFORE" = "$cut"
+            test "$parents" = "$cut"
             test "$GITHUB_RUN_ATTEMPT" = 1
             test "$PIPELINE" = disabled
             test -z "$CHANNEL"
