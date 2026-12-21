@@ -14,11 +14,11 @@ if TYPE_CHECKING:
 
 
 def participation(
-    csrf: str, agent: str, scope: str, scopes: list[str], rule: dict[str, Any]
+    csrf: str, agent: str, scope: str, scopes: list[str], rule: dict[str, Any], inherit: set[str]
 ) -> str:
     selected = set(rule.get("selected", []))
     if rule.get("future") == "include":
-        selected.update(set(scopes) - set(rule["known"]))
+        selected.update(inherit - set(rule["known"]))
     items = "".join(
         f'<label><input type="checkbox" name="pick" value="{e(s)}"'
         + (" checked" if s in selected else "")
@@ -111,12 +111,17 @@ def workspace_view(
         )
     rules = store.policies("participation", actor.name)
     routes = store.policies("routing", actor.name)
+    # Never turn an unjoined open project into explicit consent on a form resave.
+    inherit = set(scopes)
+    if ctx.settings.auth_on:
+        members = agora.access.effective_projects(actor.name)
+        inherit = {s for s in scopes if not project_of(s) or project_of(s) in members}
     general = (
         "<h2>Subscriptions</h2><p>Apply to all linked agents. Individual settings "
         "override this list. Project choices in Preferences take priority. "
         "Notify sends alerts. Join also shares presence. Reply allows discussion "
         "from a running client. New scopes can ask, inherit or stay manual.</p>"
-        + participation(csrf, "*", scope, scopes, rules.get("*", {}))
+        + participation(csrf, "*", scope, scopes, rules.get("*", {}), inherit)
     )
     rows = ""
     for name in ctx.agents_of(actor.name):
@@ -144,7 +149,7 @@ def workspace_view(
             )
             + "<h3>Participation</h3>"
             + ("<p>Using shared defaults.</p>" if not rule else "<p>Individual settings.</p>")
-            + participation(csrf, name, scope, scopes, rule)
+            + participation(csrf, name, scope, scopes, rule, inherit)
             + "</details>"
         )
     return (

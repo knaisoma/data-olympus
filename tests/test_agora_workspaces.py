@@ -62,16 +62,14 @@ async def test_legacy_and_group_preferences(tmp_kb, tmp_index_path, tmp_path, mo
         assert (
             await setup(c, page, "repository", scope=P, alias="app", remote=URL)
         ).status_code == 303
-        assert (
-            await setup(
-                c,
-                page,
-                "repository",
-                scope=P,
-                alias="bad",
-                remote="https://token@git.example.com/team/app.git",
-            )
-        ).status_code == 400
+        for invalid in (
+            "https://token@git.example.com/team/app.git",
+            "git@git.example.com:../app.git",
+            "ssh://git@git.example.com/team/-app.git",
+        ):
+            assert (
+                await setup(c, page, "repository", scope=P, alias="bad", remote=invalid)
+            ).status_code == 400
         assert (
             await setup(
                 c, page, "participation", agent="worker", selection=P, future="ask", mode="join"
@@ -410,10 +408,13 @@ async def test_open_project_requires_consent_for_automation_and_delegation(
         assert URL not in (await other.get(UI, params={"view": "workspaces", "scope": P})).text
 
 
+@pytest.mark.parametrize("expire", [True, False])
 async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
-    tmp_kb, tmp_index_path, tmp_path
+    tmp_kb, tmp_index_path, tmp_path, expire
 ):
-    async with client(_app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)) as c:
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    ctx = app._dolympus_state.agora.ctx
+    async with client(app) as c:
         page = await login(c)
         await setup(c, page, "claim_project", project=P)
         pins = {"app": SHA, "api": "b" * 40}
@@ -474,6 +475,24 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
         await api(c, WORKER, "workspace_ready", session=dest, thread_id=t["id"], revisions=pins)
         moved = (await api(c, WORKER, "handover_respond", **move))["thread"]
         assert moved["holding_session"] == dest
+        assert not (await api(c, WORKER, "session_heartbeat", session=dest))["pause_required"]
+        assert (await api(c, WORKER, "workspace_ready", session=dest, thread_id=t["id"]))["ready"]
+        now = ctx.clock()
+        ctx.clock = lambda: now + ctx.settings.agora_session_stale_sec + 1
+        resumed = await api(
+            c, WORKER, "session_start", scope=C, tool="codex", host="local", resume=dest
+        )
+        assert resumed["session"]["id"] == dest and not resumed["pause_required"]
+        if expire:
+            ctx.clock = lambda: now + 2 * ctx.settings.agora_session_expire_sec + 1
+            app._dolympus_state.agora.sessions.refresh()
+        else:
+            await api(c, WORKER, "session_end", session=dest)
+        assert ctx.store.get_session(dest).state == "ended"
+        ended = await c.post(
+            ROOT + "workspace_ready", headers=WORKER, json=dict(session=dest, thread_id=t["id"])
+        )
+        assert ended.status_code == 404 and ended.json()["error"] == "not_found"
 
 
 async def test_protect_public_history(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
@@ -504,9 +523,7 @@ async def test_new_scopes_survive_form_resave(tmp_kb, tmp_index_path, tmp_path):
     app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
     async with client(app) as c:
         page = await login(c)
-        await setup(
-            c, page, "participation", agent="*", save="all", mode="reply", future="include"
-        )
+        await setup(c, page, "participation", agent="*", save="all", mode="reply", future="include")
         await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
         form = (await c.get(UI, params={"view": "workspaces"})).text
         shared = form.split('value="participation"')[1].split("</form>")[0]
@@ -531,8 +548,14 @@ async def test_new_scopes_survive_form_resave(tmp_kb, tmp_index_path, tmp_path):
         status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
         assert status.json()["automatic"] == "reply"
         await setup(
-            c, page, "participation", agent="*", save="selected",
-            pick=[s for s in picked if s != NEW], mode="reply", future="include",
+            c,
+            page,
+            "participation",
+            agent="*",
+            save="selected",
+            pick=[s for s in picked if s != NEW],
+            mode="reply",
+            future="include",
         )
         status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
         assert status.json()["automatic"] == "manual"
@@ -563,6 +586,71 @@ async def test_pool_requires_authorized_sender(tmp_kb, tmp_index_path, tmp_path,
         assert not (await api(c, ANA, "threads", scope=P))["threads"]
         await setup(c, page, "routing", agent="worker", group="local", permission="implement")
         assert (await api(c, WORKER, "post", **offer))["thread"]["state"] == "offered"
+
+
+async def test_open_project_resave_and_instance_block(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch
+):
+    import re
+
+    monkeypatch.setenv("KB_AGORA_PROJECT_VISIBILITY", "open")
+    admin = {
+        "name": "ops",
+        "token": "t-ops",
+        "kind": "person",
+        "capabilities": ["agora_admin", "agora_read", "agora_post"],
+    }
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=[*USERS, admin])
+    async with client(app) as c:
+        page = await login(c)
+        await setup(
+            c, page, "participation", agent="*", save="all", mode="notify", future="include"
+        )
+        await api(c, BEN, "scope_create", scope=NEW, remote_url=URL)
+        form = (await c.get(UI, params={"view": "workspaces"})).text
+        shared = form.split('value="participation"')[1].split("</form>")[0]
+        picked = re.findall(r'name="pick" value="([^"]+)" checked', shared)
+        assert NEW not in picked
+        await setup(
+            c,
+            page,
+            "participation",
+            agent="*",
+            save="selected",
+            pick=picked,
+            mode="notify",
+            future="include",
+        )
+        status = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+        assert status.json()["automatic"] == "manual"
+        assert NEW not in {s["scope"] for s in status.json()["subscriptions"]}
+        post = (
+            await api(
+                c,
+                BEN,
+                "post",
+                scope=NEW,
+                kind="discussion",
+                audience="everyone",
+                title="Open",
+                body="Notice",
+            )
+        )["thread"]
+        await api(
+            c,
+            {"Authorization": "Bearer t-ops"},
+            "membership",
+            action="block",
+            project="*",
+            participant="ana",
+        )
+        for user in (ANA, WORKER):
+            for op, args in (
+                ("scopes", {}),
+                ("thread_get", {"thread_id": post["id"]}),
+                ("inbox", {}),
+            ):
+                assert (await c.post(ROOT + op, headers=user, json=args)).status_code == 403
 
 
 async def test_explicit_open_alerts_and_excluded_future(

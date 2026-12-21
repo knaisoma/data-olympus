@@ -21,7 +21,7 @@ MODES = ("manual", "notify", "join", "reply")
 FUTURE = ("ask", "include", "exclude")
 _REMOTE = re.compile(
     r"(?:(?:https://|ssh://git@)[A-Za-z0-9.-]+(?::[0-9]+)?/|git@[A-Za-z0-9.-]+:)"
-    r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+"
+    r"(?P<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)"
 )
 
 
@@ -102,8 +102,11 @@ def configure(agora: Agora, actor: Participant, data: dict[str, str]) -> None:
             else:
                 if (
                     len(remote) > 512
-                    or not _REMOTE.fullmatch(remote)
-                    or any(p in (".", "..") for p in remote.split("/"))
+                    or not (match := _REMOTE.fullmatch(remote))
+                    or any(
+                        p in (".", "..") or p.startswith("-")
+                        for p in match["path"].split("/")
+                    )
                 ):
                     raise AgoraError("invalid", "Enter an SSH or HTTPS origin without credentials.")
                 repos[alias] = remote

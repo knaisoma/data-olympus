@@ -57,6 +57,7 @@ class Access:
         return (scope_id == "universal" or self.ctx.store.get_scope(scope_id) is not None
                 or scope_id in self.ctx.categories())
 
+    @audited
     def _ensure(self, ref: ScopeRef) -> Scope:
         store = self.ctx.store
         scope = store.get_scope(ref.id)
