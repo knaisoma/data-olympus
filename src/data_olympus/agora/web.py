@@ -192,7 +192,8 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
         if data.get("action") == "preferences":
             actor = participant(agora, principal, "")
             project = data.get("project", "")
-            await _offload(save, agora, actor, project, data.get("mode", ""))
+            await _offload(save, agora, actor, project, data.get("mode", ""),
+                           data.get("revision"))
             if data.get("mode") == "off":
                 sessions.reset_activity(principal)
             location = SETTINGS + "&" + urlencode({"scope": project, "saved": "1"})

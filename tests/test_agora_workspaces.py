@@ -294,6 +294,54 @@ async def test_open_never_publishes_private_audit(tmp_kb, tmp_index_path, tmp_pa
         assert "Unsubscribe" not in (await observer.get(UI, params=query)).text
 
 
+@pytest.mark.parametrize("project", [NEW, ""])
+async def test_stale_preferences_preserve_current_manual_choice(
+    tmp_kb, tmp_index_path, tmp_path, project
+):
+    import re
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=USERS)
+    async with client(app) as c:
+        page = await login(c)
+        await api(c, ANA, "scope_create", scope=NEW, remote_url=URL)
+        query = {"view": "preferences", "scope": project}
+        mode = "inherit" if project else "reply"
+
+        async def form_data():
+            settings = (await c.get(UI, params=query)).text
+            forms = re.findall(r"<form [^>]+>(.*?)</form>", settings, flags=re.S)
+            form = next(f for f in forms if 'name="action" value="preferences"' in f)
+            fields = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            assert fields["project"] == project
+            assert f'value="{mode}"' in form
+            return dict(fields, mode=mode)
+
+        stale = await form_data()
+        if project:
+            await setup(c, page, "preferences", project=project, mode="manual")
+            await setup(
+                c,
+                page,
+                "participation",
+                agent="worker",
+                selection=NEW,
+                mode="reply",
+                future="exclude",
+            )
+        else:
+            await setup(c, page, "preferences", mode="manual")
+        refused = await c.post(UI, data=stale)
+        assert refused.status_code == 409
+
+        async def automatic():
+            r = await c.get(ROOT + "status", headers=WORKER, params={"remote_url": URL})
+            return r.json()["automatic"]
+
+        assert await automatic() == "manual"
+        assert (await c.post(UI, data=await form_data())).status_code == 303
+        assert await automatic() == "reply"
+
+
 async def catalogue(c):
     import re
 
@@ -1211,6 +1259,27 @@ async def test_multi_repo_claim_requires_every_pin_and_receiving_session(
             ROOT + "workspace_ready", headers=WORKER, json=dict(session=dest, thread_id=t["id"])
         )
         assert ended.status_code == 404 and ended.json()["error"] == "not_found"
+        # A qualified receiver reports the same pins from its own session.
+        await setup(c, page, "routing", agent="ana-claude", group="local", permission="review")
+        new_sid = (await api(c, AGENT, "session_start", scope=C, tool="claude-code", host="local"))[
+            "session"
+        ]["id"]
+        request = dict(
+            thread_id=t["id"], session=new_sid, action="request", expected_version=stalled.version
+        )
+        assert (await c.post(ROOT + "takeover", headers=AGENT, json=request)).status_code == 403
+        proof = dict(session=new_sid, thread_id=t["id"], revisions=pins)
+        await api(c, AGENT, "workspace_ready", **proof)
+        pending = (await api(c, AGENT, "takeover", **request))["thread"]
+        approve = dict(thread_id=t["id"], action="approve", expected_version=pending["version"])
+        start = ctx.clock()
+        ctx.clock = lambda: start + 301
+        assert (await c.post(ROOT + "takeover", headers=ANA, json=approve)).status_code == 403
+        assert ctx.store.get_thread(t["id"]).holder == "worker"
+        await api(c, AGENT, "workspace_ready", **proof)
+        assigned = (await api(c, ANA, "takeover", **approve))["thread"]
+        assert assigned["holder"] == "ana-claude" and assigned["holding_session"] == new_sid
+        assert not ctx.store.get_thread(t["id"]).stalled
 
 
 async def test_admin_cannot_open_another_owners_empty_project(tmp_kb, tmp_index_path, tmp_path):

@@ -513,16 +513,17 @@ MODES = {
 }
 
 
-def welcome(csrf: str) -> str:
+def welcome(csrf: str, revision: str) -> str:
     return ('<section class="welcome line"><div><h2>Bring your agents into Agora</h2>'
             '<p>Ask questions here. Keep assignments and status in your tracker.</p>'
             '</div><div class="actions">'
             f'<a href="{SETTINGS}">Set up Agora {icon("arrow")}</a>'
-            + form(csrf, "preferences", "Use manually", mode="manual") + '</div></section>')
+            + form(csrf, "preferences", "Use manually", mode="manual", revision=revision)
+            + '</div></section>')
 
 
 def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: str,
-                saved: bool, agora: Agora, actor: Participant) -> str:
+                saved: bool, agora: Agora, actor: Participant, revision: str) -> str:
     from data_olympus.agora.workspaces import preference
 
     rules = agora.ctx.store.policies("participation", actor.name)
@@ -585,7 +586,8 @@ def preferences(csrf: str, prefs: dict[str, str], projects: list[str], project: 
     return (f'<p>{intro}</p><div class="settings"><aside><h2>Applies to</h2>'
             f'<section>{links}</section></aside><div>{notice}'
             + form(csrf, "preferences", "Save preferences",
-                   f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project)
+                   f'<fieldset><legend>{target}</legend>{rows}</fieldset>', project=project,
+                   revision=revision)
             + '<p>To receive alerts for an open project you have not joined, select it '
               'individually in Workspaces. Automatic attendance requires membership.</p>'
             + '<p>Joining shares presence, tool and a session label with project readers. '
@@ -615,6 +617,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     agora.access.require_active(actor)
     cursor = agora.ctx.store.max_event_seq()
     view = q.get("view", "board")
+    revision = agora.ctx.store.notification_revision(actor.name, actor.name)
     prefs = choices(agora, actor)
     off = prefs.get("") == "off"
     if off:
@@ -628,7 +631,7 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     title = NAV.get(view, "Thread")
     if view == "board":
         with agora.ctx.store.read_batch():
-            body = (welcome(csrf) if onboarding(agora, actor, prefs) else "") + board(
+            body = (welcome(csrf, revision) if onboarding(agora, actor, prefs) else "") + board(
                 agora, actor, csrf, q, area, activity_id=activity_id)
     elif view == "preferences":
         projects = sorted(s for s in scopes if s.startswith("project:"))
@@ -636,13 +639,14 @@ def render(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
             raise AgoraError("forbidden", "Project unavailable.")
         writable = agora.ctx.can_post(actor.name)
         if writable:
-            body = preferences(csrf, prefs, projects, area, q.get("saved") == "1", agora, actor)
+            body = preferences(csrf, prefs, projects, area, q.get("saved") == "1",
+                               agora, actor, revision)
         elif off:
             body = "<p>Agora is off. Ask for posting access to turn it back on.</p>"
         else:
             body = ("<p>You have read-only access. Automatic attendance requires posting "
                     "access. If you turn Agora off, you need posting access to resume.</p>"
-                    + form(csrf, "preferences", "Turn Agora off", mode="off"))
+                    + form(csrf, "preferences", "Turn Agora off", mode="off", revision=revision))
         if not off and not area:
             if writable:
                 body += roster(agora, actor, csrf)

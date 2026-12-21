@@ -53,7 +53,8 @@ def automatic(prefs: dict[str, str], scope: str | None) -> str | None:
     return prefs.get(project, prefs.get("")) if project else None
 
 
-def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
+def save(agora: Agora, actor: Participant, project: str, mode: str,
+         revision: str | None = None) -> None:
     agora.access.require_active(actor)
     if actor.kind != "person" or actor.owner:
         raise AgoraError("forbidden", "Sign in as a person to change preferences.")
@@ -70,6 +71,8 @@ def save(agora: Agora, actor: Participant, project: str, mode: str) -> None:
         raise AgoraError("invalid", "Only a project can inherit the default.")
     with agora.ctx.store.audited():
         store = agora.ctx.store
+        if revision is not None and revision != store.notification_revision(actor.name, actor.name):
+            raise AgoraError("conflict", "Settings changed. Refresh and check your choices.")
         if not project and mode == "manual":
             # Preserve selections for deliberate reactivation in Workspaces.
             for agent, rule in store.policies("participation", actor.name).items():
