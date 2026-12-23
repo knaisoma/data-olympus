@@ -64,9 +64,10 @@ def render_session(s: AgentSession, nonce: str) -> dict[str, Any]:
     }
 
 
-def render_status(st: HandoverStatus, nonce: str) -> dict[str, Any]:
+def render_status(st: HandoverStatus, nonce: str, *, claim_approver: str | None) -> dict[str, Any]:
     return {
-        "thread": render_thread(st.thread, nonce), "holder": st.holder,
+        "thread": render_thread(st.thread, nonce, claim_approver=claim_approver),
+        "holder": st.holder,
         "session": render_session(st.session, nonce) if st.session else None,
         "last_progress_at": st.last_progress_at, "stalled": st.stalled,
         "last_note": render_message(st.last_note, st.thread.scope, nonce) if st.last_note else None,
@@ -136,11 +137,12 @@ def _payload(thread: Thread, nonce: str) -> dict[str, Any]:
     return {}
 
 
-def render_thread(thread: Thread, nonce: str) -> dict[str, Any]:
+def render_thread(thread: Thread, nonce: str, *,
+                  claim_approver: str | None = None) -> dict[str, Any]:
     return {
         "id": thread.id, "scope": thread.scope, "audience": _audience(thread),
         "kind": thread.kind, "state": thread.state, "originator": thread.originator,
-        "source": thread.source, "waiting_for": thread.waiting_for,
+        "source": thread.source, "waiting_for": claim_approver or thread.waiting_for,
         "title": _q(thread.title, author=thread.originator, scope=thread.scope,
                     nonce=nonce),
         "topics": list(thread.topics),
@@ -159,7 +161,7 @@ def render_thread(thread: Thread, nonce: str) -> dict[str, Any]:
 def render_message(m: Message, scope: str, nonce: str) -> dict[str, Any]:
     return {"id": m.id, "author": m.author, "session": m.session,
             "via": _q(m.via, author=m.author, scope=scope, nonce=nonce),
-            "created_at": m.created_at,
+            "created_at": m.created_at, "handover_action": m.handover_action,
             "refs": list(m.refs), "body": _q(m.body, author=m.author, scope=scope,
                                               nonce=nonce)}
 
@@ -176,10 +178,11 @@ def render_tally(tally: Tally) -> dict[str, Any]:
             "agent_votes": list(tally.agent_votes), "tentative": list(tally.tentative)}
 
 
-def render_thread_view(view: ThreadView, tally: Tally | None, nonce: str) -> dict[str, Any]:
+def render_thread_view(view: ThreadView, tally: Tally | None, nonce: str, *,
+                       claim_approver: str | None = None) -> dict[str, Any]:
     scope = view.thread.scope
     out: dict[str, Any] = {
-        "thread": render_thread(view.thread, nonce),
+        "thread": render_thread(view.thread, nonce, claim_approver=claim_approver),
         "messages": [render_message(m, scope, nonce) for m in view.messages],
         "messages_truncated": bool(view.older or view.newer),
         "older": view.older, "newer": view.newer,

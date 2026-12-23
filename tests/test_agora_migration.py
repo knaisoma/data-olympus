@@ -103,18 +103,18 @@ def version_of(path):
         return conn.execute("SELECT version FROM schema_version").fetchone()[0]
 
 
-def test_new_database_is_version_2(tmp_path):
+def test_new_database_is_version_3(tmp_path):
     path = tmp_path / "new.db"
     SQLiteAgoraStore(str(path)).initialize()
-    assert version_of(path) == 2
+    assert version_of(path) == 3
 
 
-def test_migrate_v1_to_v2_is_idempotent(tmp_path):
+def test_migrate_v1_to_v3_is_idempotent(tmp_path):
     path = build_v1_database(tmp_path)
     for _ in range(2):
         store = SQLiteAgoraStore(str(path))
         store.initialize()
-        assert version_of(path) == 2
+        assert version_of(path) == 3
         t = store.get_thread("th_accepted")
         assert (t.state, t.holder, t.renewed_at, t.holding_session) == (
             "in_progress", "ben", 50, None)
@@ -150,7 +150,27 @@ def test_failed_migration_rolls_back_schema_and_data(tmp_path):
 
 
 def test_newer_schema_is_still_refused(tmp_path):
-    path = build_v1_database(tmp_path, version=3)
+    path = build_v1_database(tmp_path, version=4)
     with pytest.raises(RuntimeError, match="newer than this server"):
         SQLiteAgoraStore(str(path)).initialize()
-    assert version_of(path) == 3
+    assert version_of(path) == 4
+
+
+def test_migrate_v2_recovers_progress_action_from_events(tmp_path):
+    path = tmp_path / "v2.db"
+    store = SQLiteAgoraStore(str(path))
+    store.initialize()
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("ALTER TABLE messages DROP COLUMN handover_action")
+        conn.execute("UPDATE schema_version SET version = 2")
+        for mid in ("note", "chat"):
+            conn.execute(
+                "INSERT INTO messages (id, thread_id, author, via, body, refs, created_at) "
+                "VALUES (?, 'th_1', 'ben', '', 'A message', '[]', 80)", (mid,))
+        conn.execute(
+            "INSERT INTO events (type, reason, scope, thread_id, message_id, actor, created_at) "
+            "VALUES ('progress', '', 'project:alpha', 'th_1', 'note', 'ben', 80)")
+        conn.commit()
+    store.initialize()
+    assert store.get_message("note").handover_action == "progress"
+    assert store.get_message("chat").handover_action is None

@@ -79,13 +79,15 @@ WRITE_TOOL_CAPABILITY: dict[str, str] = {
 _AGORA_READ_TOOLS = (
     "agora_inbox", "agora_thread_get", "agora_threads", "agora_search",
     "agora_profile_get", "agora_directory", "agora_scopes", "agora_catch_up",
+    # Invite responses need only read access. Other actions check agora_post inside the tool.
+    "agora_membership",
 )
 _AGORA_POST_TOOLS = (
     "agora_mark_seen", "agora_caught_up", "agora_workspace_ready",
     "agora_post", "agora_reply", "agora_thread_state", "agora_handover_respond",
     "agora_option_add", "agora_recommend", "agora_vote", "agora_vote_review",
     "agora_decide", "agora_withdraw", "agora_profile_set", "agora_scope_create",
-    "agora_subscribe", "agora_unsubscribe", "agora_membership", "agora_contact",
+    "agora_subscribe", "agora_unsubscribe", "agora_contact",
     "agora_pin", "agora_unpin", "agora_session_start", "agora_session_heartbeat",
     "agora_session_end", "agora_status_request", "agora_takeover",
 )

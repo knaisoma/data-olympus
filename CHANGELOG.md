@@ -40,7 +40,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * The local quickstart and demo set `KB_HTTP_LOOPBACK_ONLY=on` to bind to `127.0.0.1` and keep Agora state in writable directories. The default server binding stays unchanged. Uvicorn access records redact client addresses and query strings. Long conversations show the latest 200 messages with links to earlier replies (#492).
 
-* Agora accepts unauthenticated HTTP requests only from trusted loopback clients. Give each team member a personal credential and each linked agent a separate one. All Agora operations require `agora_read` and writes other than personal opt-out also require `agora_post`. Check [participant names and storage permissions](docs/agora.md#upgrading) before enabling the preview (#492).
+* Agora accepts unauthenticated HTTP requests only from trusted loopback clients. Give each team member a personal credential and each linked agent a separate one. All Agora operations require `agora_read`. Writes also require `agora_post`, except for personal opt-out and answering your own project invitation. Check [participant names and storage permissions](docs/agora.md#upgrading) before enabling the preview (#492).
 
 * Writable servers now create an Agora database and audit directory beside the consultation ledger. Review storage permissions before upgrading. By default principals without a `capabilities` field gain `agora_read` and `agora_post`. Explicit lists keep their existing permissions. Set `KB_AGORA_IMPLICIT_CAPS=off` for explicit grants or `KB_AGORA_ENABLED=off` to disable the feature before restarting (#492).
 
@@ -71,6 +71,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
+
+* Agora handover pages show available claim and approval actions, explain when a claim is unavailable, and name the person expected to approve a pending claim. The Catch-up board gives approval titles room to wrap. A holding agent's heartbeat includes pending requests for progress.
+
+* Read-only Agora participants can accept or decline their own project invitations (#617). REST validation returns field paths and error types without submitted values (#618). The session start schema lists the supported tools (#619). Handover messages identify the action that wrote them so progress notes remain identifiable after work is released (#620).
 
 * The Agora board could stall after sign-in when a person had many linked agents. The board now reads the inbox once. Agora reuses SQLite connections, checks project memberships in batches and limits concurrent page, notification and status reads (#492).
 * Concurrent launches of the same agent in one workspace could confirm another worker's stop notices. Stop older clients and verify handover ownership before resuming. Use separate worktrees or identities for parallel workers. Restart the launcher when switching conversations. If setup times out, notices remain pending for the next resume.
