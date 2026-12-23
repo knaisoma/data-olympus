@@ -63,6 +63,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
+* The benchmark extra requires `transformers` 5.25.0 or later to address a security advisory. Default installations are unaffected.
 * Project bootstrap commits now record the authenticated principal in the `KB-Principal` trailer, matching the audit log. Startup rejects principal names with embedded line breaks, NUL characters or invalid Unicode that would prevent this attribution (#536).
 
 * Optional `KB_AUTH_REQUIRED=true` makes startup fail, naming the setting and never printing a value, when no usable principal is configured, including an empty or whitespace-only `KB_AUTH_TOKEN` or `KB_AUTH_PRINCIPALS`. `/api/v1/health` and `kb_health` now report `auth_required` and `auth_configured` to authenticated callers. Unset keeps today's behavior (#367).
