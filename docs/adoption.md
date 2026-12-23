@@ -416,16 +416,17 @@ example `master`). It names the branch that is fetched, fast-forwarded, rebased
 onto and pushed to; see the core configuration reference in
 [serving.md](serving.md).
 
-The remote does not have to be GitHub. The server pushes to any git remote it
-can reach over SSH, so an in-house host keeps the corpus entirely on your
-network. With the published container image, point `KB_REMOTE_URL` at the
-in-house host and name it in `KB_SSH_KEYSCAN_HOST` so the container trusts
-its host key:
+You can use a self-hosted Git remote over SSH. Point `KB_REMOTE_URL` at the
+remote and set `KB_SSH_KEYSCAN_HOST` to the same host. Verify the host key
+with your Git administrator before mounting the `known_hosts` file. Mount the
+deploy key separately:
 
 ```bash
-docker compose -f deploy/docker/compose.yaml run \
+docker compose -f deploy/docker/compose.yaml run --service-ports \
   -e KB_REMOTE_URL="git@git.example.com:team/kb.git" \
   -e KB_SSH_KEYSCAN_HOST=git.example.com \
+  -v /path/to/known_hosts:/state/known_hosts:ro \
+  -v /path/to/deploy-key:/etc/git-key-mount:ro \
   data-olympus-mcp
 ```
 
