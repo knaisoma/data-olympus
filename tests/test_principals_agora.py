@@ -132,7 +132,7 @@ def test_agora_caps_in_all_capabilities() -> None:
 def test_agora_tool_capability_map() -> None:
     reads = {"agora_inbox", "agora_thread_get", "agora_threads", "agora_search",
              "agora_profile_get", "agora_directory", "agora_scopes",
-             "agora_catch_up"}
+             "agora_catch_up", "agora_membership"}
     for name in reads:
         assert AGORA_TOOL_CAPABILITY[name] == CAP_AGORA_READ
     posts = set(AGORA_TOOL_CAPABILITY) - reads
