@@ -61,7 +61,7 @@ Changelog = "https://github.com/knaisoma/data-olympus/blob/main/CHANGELOG.md"
 # 3.15 the extra installs nothing and the feature stays unavailable. Drop the
 # marker once onnxruntime ships cp315 wheels.
 embeddings = [
-    "fastembed>=0.9.1,<0.10; python_version < '3.15'",
+    "fastembed>=0.10,<0.11; python_version < '3.15'",
     # Apply the advisory floor to installers that do not consume uv.lock.
     "filelock>=4.4.2; python_version < '3.15'",
 ]
@@ -86,7 +86,7 @@ dev = [
     # runtime; the tests opt in via KB_EMBEDDINGS_MODE and skip if the model
     # cannot be fetched in the sandbox). Same Python marker as the embeddings
     # extra: on 3.15 the embeddings tests skip because fastembed is absent.
-    "fastembed>=0.9.1,<0.10; python_version < '3.15'",
+    "fastembed>=0.10,<0.11; python_version < '3.15'",
     "filelock>=4.4.2; python_version < '3.15'",
     # Exercise the Prometheus /metrics path in CI (the exposition-format test
     # skips when this is absent; the no-op-shim tests run regardless).
@@ -96,6 +96,7 @@ bench = [
     "filelock>=4.4.2",
     "tiktoken>=0.8",
     "sentence-transformers>=3.0",
+    "transformers>=5.25.0",
     "numpy>=1.26",
 ]
 
