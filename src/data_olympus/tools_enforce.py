@@ -14,6 +14,7 @@ from data_olympus.enforce_policy import (
     PROMPT_HOOK_TRIGGER,
     uncovered_signals,
 )
+from data_olympus.index import SearchDetails
 from data_olympus.maintenance import pending_actions_for
 from data_olympus.models import (
     ComplianceResponse,
@@ -144,6 +145,7 @@ def kb_consult_fn(
     coverage = classifier.coverage(intent)
     rules = []
     rule_ids: list[str] = []
+    receipt = SearchDetails(collect_rule_revisions=audit_log is not None)
     if result.is_governed_decision:
         # in_force=True (issues #109 + #110 slice 2): a consult must surface only
         # CURRENTLY GOVERNING rules. Without this, a draft/superseded/
@@ -158,7 +160,8 @@ def kb_consult_fn(
         # the same guarantee for a graph-excluded doc. The same flag also
         # applies the issue #109 memory-inbox floor, so an unreviewed
         # agent-written memory (or forged inbox frontmatter) is excluded too.
-        search = kb_search_fn(idx=idx, query=intent, limit=limit, in_force=True)
+        search = kb_search_fn(idx=idx, query=intent, limit=limit, in_force=True, receipt=receipt)
+        receipt.source_commit = search.source_commit
         rules = list(search.hits)
         rule_ids = [h.id for h in search.hits]
     ledger.record(
@@ -174,6 +177,12 @@ def kb_consult_fn(
             # Issue #309: what this consult covered, so `kb enforce report`
             # can judge a commit by the same coverage rule as the live gate.
             "coverage": coverage,
+            "rule_ids": rule_ids,
+            "kb_commit": (
+                receipt.source_commit if receipt.source_commit is not None
+                else str(idx.health()["source_commit"])
+            ),
+            "rule_revisions": receipt.rule_revisions,
         })
     pending_actions = pending_actions_for(getattr(idx, "maintenance_state", None))
     # Governed-lane feedback loop (issue #112): when THIS session has demoted

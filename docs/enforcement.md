@@ -115,6 +115,17 @@ guidance.
 reads this field to judge commits by the same rule as the gate (see "Detection
 floor" below).
 
+Consultation receipts are available through `kb_audit` and
+`GET /api/v1/audit`. A new `consult` event carries `rule_ids` in the
+order returned, `kb_commit` from the index that served the rules, and
+`rule_revisions` in the same order. Each revision has an `id` and
+`content_sha256`, the SHA-256 digest of the UTF-8 indexed Markdown,
+including frontmatter. The index normalizes line endings on ingest.
+A consult with no rules records empty arrays. A non-governed consult records
+the current index commit. Older audit events report these fields as null.
+The receipt stays with the event when another consult replaces the session's
+entry in the enforcement ledger.
+
 **Not a security boundary.** An agent can name every keyword in one intent and
 cover everything. The gate makes consulting the governing rules the path of
 least resistance; it does not authenticate intent. A consult still retrieves
