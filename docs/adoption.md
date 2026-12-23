@@ -92,6 +92,46 @@ applies_when:
 Add it to every `standard` and `decision` document you expect an agent to hit
 mid-task, phrased as that moment, not as a topic label.
 
+### Dating a rule: the `validity` block
+
+A document leaves force in exactly three ways: a successor retires it through
+`supersedes` (see Cross-links below), its `status` is retired
+(`deprecated` or `superseded`), or its `validity.valid_until` date passes.
+Age alone changes nothing: a document with no `validity` block stays in
+force however long it has stood, and no tooling derives staleness from
+`generated.at` or a file's modification time. The full semantics live in
+`SPEC.md` section 4.2.
+
+Add a `validity` block when a rule is time-bounded or wants a periodic
+confirmation:
+
+```yaml
+validity:
+  valid_until: "2027-06-30"
+  recheck_by: "2027-01-15"
+  last_verified: "2026-12-01"
+  verification_source: "Q4 platform review"
+```
+
+The two deadline fields do opposite jobs, and choosing between them is the
+main authoring decision:
+
+- `valid_until` is a hard expiry. The day itself is still in force; the day
+  after, the document drops out of default `kb_search` results entirely, not
+  just downranked, because an expired rule has no named successor to outrank
+  it and left visible it could incorrectly govern. `kb_get` by id always
+  resolves it, and `include_expired=true` (or the `validity_state` facet)
+  brings it back for audit queries.
+- `recheck_by` is a soft deadline. A past date keeps the document in force
+  and visible: search hits carry a `stale` freshness marker and `kb lint`
+  warns, so the confirmation is scheduled while the guidance still governs.
+  Use `recheck_by` when you expect the rule to still hold and want a nudge
+  to re-verify it; use `valid_until` when the rule truly expires, for
+  example guidance tied to a tool version that reaches end of life.
+
+`last_verified` and `verification_source` record when and how the rule was
+last confirmed. They are advisory: no filter reads them.
+
 ### Reserved files
 
 Three filenames have special meaning and must not carry concept frontmatter:
@@ -283,7 +323,11 @@ uv run data-olympus lint <your-bundle-dir> --unresolved-targets warn
 uv run data-olympus index <your-bundle-dir>
 ```
 
-This regenerates `index.md` files at each directory level. The root
+This regenerates `index.md` files at each directory level. Documents that
+are no longer in force (retired status, closed validity window, memory
+inbox) stay listed but under a separate `Not in force` heading, each with
+the reason, so the index works as a history browser without presenting a
+retired document as current (#566). The root
 `index.md` carries `spec_version` and `okf_version` frontmatter; preserve
 those lines if you edit the root index by hand.
 
@@ -371,6 +415,30 @@ If your repository's trunk is not called `main`, also set `KB_GIT_BRANCH` (for
 example `master`). It names the branch that is fetched, fast-forwarded, rebased
 onto and pushed to; see the core configuration reference in
 [serving.md](serving.md).
+
+You can use a self-hosted Git remote over SSH. Point `KB_REMOTE_URL` at the
+remote and set `KB_SSH_KEYSCAN_HOST` to the same host. Verify the host key
+with your Git administrator before mounting the `known_hosts` file. Mount the
+deploy key separately:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run --service-ports \
+  -e KB_REMOTE_URL="git@git.example.com:team/kb.git" \
+  -e KB_SSH_KEYSCAN_HOST=git.example.com \
+  -v /path/to/known_hosts:/state/known_hosts:ro \
+  -v /path/to/deploy-key:/etc/git-key-mount:ro \
+  data-olympus-mcp
+```
+
+`KB_SSH_KEYSCAN_HOST` is a published container image build-arg and a runtime
+env var: the build scans the named host into the image, and setting it at
+runtime adds a host without a rebuild (see "Running in Kubernetes" in
+[serving.md](serving.md)). For a deployment that also runs with no outbound
+network at all, `KB_DISABLE_VERSION_CHECK` turns off the public
+PyPI/GitHub version check, and `KB_AUTH_PRINCIPALS` registers per-agent
+tokens so each writer has its own credential that can be revoked alone; both
+are described in the core configuration reference and the authentication
+section of [serving.md](serving.md).
 
 Without `KB_REMOTE_URL`, the server runs in read-only mode: the pull loop runs
 but does not push, and the write pipeline is disabled. REST write routes

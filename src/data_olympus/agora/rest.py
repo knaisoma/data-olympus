@@ -14,6 +14,7 @@ from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.preferences import choices, disabled
 from data_olympus.agora.render import envelope, error
 from data_olympus.agora.safety import new_nonce, quote_untrusted
+from data_olympus.agora.sessions import SESSION_TOOLS
 from data_olympus.agora.status import participant, status
 from data_olympus.agora.transport import local_request
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_POST, CAP_AGORA_READ
@@ -42,6 +43,27 @@ HTTP_ERRORS = {
 HEARTBEAT_SECONDS = 25
 PAGE_SIZE = 256
 READ_WAIT_SECONDS = 5
+
+
+def _argument_errors(exc: ValidationError, operation: str) -> dict[str, Any]:
+    # Pydantic's input, context and messages can include submitted values.
+    issues = []
+    for item in exc.errors(include_url=False, include_context=False, include_input=False)[:8]:
+        kind = item["type"]
+        parts = item["loc"]
+        if kind in {"unexpected_keyword_argument", "extra_forbidden"}:
+            parts = ()
+        elif "revisions" in parts:
+            # Repository IDs are client-supplied mapping keys.
+            parts = parts[:parts.index("revisions") + 1]
+        field = ".".join(map(str, parts))
+        issues.append({"field": field, "type": kind})
+    summary = "; ".join(
+        f"{issue['field']}: {issue['type']}" if issue["field"] else issue["type"]
+        for issue in issues)
+    if operation == "agora_session_start" and any(i["field"] == "tool" for i in issues):
+        summary += ". Supported tools are " + ", ".join(SESSION_TOOLS)
+    return {**error("invalid", summary or "invalid operation arguments"), "details": issues}
 
 
 class ReadSlots:
@@ -222,8 +244,8 @@ def register_agora_routes(
             token = _current_principal.set(principal)
             try:
                 return _response(await _offload(operation, **args))
-            except ValidationError:
-                return _response(error("invalid", "invalid operation arguments"))
+            except ValidationError as exc:
+                return _response(_argument_errors(exc, name))
             finally:
                 _current_principal.reset(token)
 
@@ -287,3 +309,12 @@ def register_agora_routes(
             return EventStream(content, connections, actor.name)
         except AgoraError as exc:
             return _response(error(exc.code, exc.message))
+
+    @app.custom_route(ROOT + "{operation}", methods=["POST"])
+    async def unknown_operation(request: Request) -> JSONResponse:
+        _, denied = _authorize(request, registry, CAP_AGORA_READ)
+        if denied is not None:
+            return denied
+        if not registry.auth_configured and not local_request(request):
+            return _response(error("forbidden", "local Agora requires a loopback connection"))
+        return _response(error("not_found", "unknown Agora operation"))

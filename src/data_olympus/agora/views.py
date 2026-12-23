@@ -142,8 +142,23 @@ def byline(agora: Agora, name: str, source: dict[str, str | None] | None = None)
     return f"{prefix} · {qualifier}owned by {e(owner)}"
 
 
-def waiting(t: Thread) -> str:
-    return f" · Waiting for {e(t.waiting_for)}" if t.waiting_for else ""
+def waiting(agora: Agora, t: Thread) -> str:
+    name = agora.handovers.claim_approver(t) or t.waiting_for
+    return f" · Waiting for {e(name)}" if name else ""
+
+
+def approval_actions(agora: Agora, thread: Thread, kind: str, csrf: str,
+                     *, from_thread: bool = False) -> str:
+    pending = thread.payload.get("pending_" + kind)
+    if not pending:
+        return ""
+    fields = {"thread_id": thread.id, "version": str(thread.version)}
+    if from_thread:
+        fields["from_thread"] = "1"
+    buttons = (form(csrf, "approve_" + kind, "Approve " + kind, **fields)
+               + form(csrf, "reject_" + kind, "Reject", **fields))
+    return (f'<div class="approval-controls"><small>Requested by '
+            f'{byline(agora, pending["by"])}</small><div class="actions">{buttons}</div></div>')
 
 
 def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
@@ -157,14 +172,10 @@ def request_row(agora: Agora, actor: Participant, item: InboxItem, csrf: str,
         if reason in ("claim_to_approve", "takeover_to_approve"):
             thread = agora.threads.load(actor, item.thread_id)
             kind = reason.split("_")[0]
-            pending = thread.payload.get("pending_" + kind)
-            if not pending:
-                return ""
-            actions = f'<small>Requested by {byline(agora, pending["by"])}</small>'
-            actions += "".join(form(csrf, op + "_" + kind, label,
-                                   thread_id=thread.id, version=thread.version)
-                              for op, label in [("approve", "Approve " + kind),
-                                                ("reject", "Reject")])
+            if agora.ctx.can_post(actor.name):
+                actions = approval_actions(agora, thread, kind, csrf)
+            if not actions:
+                actions = link(item.thread_id, "Open")
         else:
             actions = link(item.thread_id, "Review" if item.kind == "decision" else "Open")
     elif reason == "membership_invite":
@@ -250,7 +261,7 @@ def board(agora: Agora, actor: Participant, csrf: str, q: dict[str, str], scope:
             if opened:
                 if opened.originator != h.actor:
                     detail += " · From " + byline(agora, opened.originator, opened.source)
-                detail += waiting(opened)
+                detail += waiting(agora, opened)
             headlines += row("arrow", title, detail, stamp(h.created_at))
     content += panel(headlines, "No new headlines for these filters.")
     if not feed.complete and feed.ack is None:
@@ -332,7 +343,7 @@ def browse(agora: Agora, actor: Participant, scope: str, q: dict[str, str], work
     threads = agora.threads.list(actor, scope=scope, kinds=selected, states=statuses, limit=200)
     rows = ""
     for t in threads:
-        detail = progress(t) if work else f"{e(t.kind)} · {e(t.state)}{waiting(t)}"
+        detail = progress(t) if work else f"{e(t.kind)} · {e(t.state)}{waiting(agora, t)}"
         info = f"{byline(agora, t.originator, t.source)} · {detail}"
         rows += row(t.kind, link(t.id, t.title), info, stamp(t.updated_at))
     return controls + panel(rows, "No matching threads in this scope.")
@@ -404,7 +415,7 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
     view = agora.threads.get(actor, q.get("thread_id", ""), around=q.get("around"), mark_seen=False)
     t = view.thread
     content = (f'<small>{e(t.scope)} · {byline(agora, t.originator, t.source)}'
-               f' · {e(t.state)}{waiting(t)}</small>'
+               f' · {e(t.state)}{waiting(agora, t)}</small>'
                f'<h1>{e(t.title)}</h1>')
     if t.tickets:
         content += linked_tickets(t)
@@ -412,6 +423,15 @@ def thread(agora: Agora, actor: Participant, csrf: str, q: dict[str, str],
         content += decision(agora, actor, view, csrf)
     if t.kind == "handover":
         content += panel(progress(t))
+        if t.state == "offered":
+            action, reason = agora.handovers.browser_offer(actor, t)
+            if action:
+                content += form(csrf, action, action.capitalize() + " handover",
+                                thread_id=t.id, version=t.version)
+            else:
+                content += f"<p>{e(reason)}</p>"
+        elif agora.handovers.claim_approver(t) == actor.name and agora.ctx.can_post(actor.name):
+            content += approval_actions(agora, t, "claim", csrf, from_thread=True)
         if t.payload.get("workspace") and t.state == "in_progress":
             from data_olympus.agora.workspaces import confirmed
 

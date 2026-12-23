@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 from data_olympus.agora.access import project_of
 from data_olympus.agora.context import audited
@@ -21,7 +21,8 @@ if TYPE_CHECKING:
     from data_olympus.agora.lifecycle import HandoverService
     from data_olympus.agora.models import Participant, SessionNotice, Thread
 
-SESSION_TOOLS = ("claude-code", "codex", "opencode", "gemini", "other")
+SessionTool = Literal["claude-code", "codex", "opencode", "gemini", "other"]
+SESSION_TOOLS = get_args(SessionTool)
 HOST_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 MAX_SESSIONS_PER_PARTICIPANT = 32
 
@@ -66,9 +67,10 @@ class SessionService:
             raise AgoraError("invalid", "a session attends a project or component")
         record = self.access.resolve_scope(actor, scope, claim=False)
         self.access.require(self.access.can_read_scope(actor, record), "cannot attend this scope")
-        if (tool not in SESSION_TOOLS or not isinstance(host, str)
-                or not HOST_PATTERN.fullmatch(host)):
-            raise AgoraError("invalid", "invalid session tool or host label")
+        if tool not in SESSION_TOOLS:
+            raise AgoraError("invalid", "tool must be one of " + ", ".join(SESSION_TOOLS))
+        if not isinstance(host, str) or not HOST_PATTERN.fullmatch(host):
+            raise AgoraError("invalid", "invalid session host label")
         validate_text(host, field="host", max_bytes=64, required=True)
         validate_text(tool, field="tool", max_bytes=64, required=True)
         tags = validate_tags(skills, field="skills", limit=20)

@@ -34,11 +34,12 @@ from data_olympus.agora.render import (
     render_session,
     render_status,
     render_subscription,
-    render_thread,
     render_thread_view,
     render_vote,
 )
+from data_olympus.agora.render import render_thread as render_thread_data
 from data_olympus.agora.safety import new_nonce
+from data_olympus.agora.sessions import SessionTool  # noqa: TC001
 from data_olympus.agora.threads import (
     CheckpointInput,
     DecisionInput,
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
 
     from data_olympus.agora.bundle import Agora
-    from data_olympus.agora.models import Participant
+    from data_olympus.agora.models import Participant, Thread
     from data_olympus.principals import Principal
     from data_olympus.rate_limit import SlidingWindowLimiter
 
@@ -144,6 +145,10 @@ def register_agora_tools(
     core, threads, decisions, highlights = (
         agora.core, agora.threads, agora.decisions, agora.highlights)
 
+    def render_thread(thread: Thread, nonce: str) -> dict[str, Any]:
+        return render_thread_data(
+            thread, nonce, claim_approver=agora.handovers.claim_approver(thread))
+
     def run(agent_identity: str, session: str | None, post: bool,
             fn: Callable[[Participant, str], dict[str, Any]], *,
             preview: bool = False) -> dict[str, Any]:
@@ -219,7 +224,8 @@ def register_agora_tools(
                                mark_seen=False)
             tally = decisions.tally(view.thread.id) if view.thread.kind == "decision" \
                 else None
-            return render_thread_view(view, tally, nonce)
+            return render_thread_view(
+                view, tally, nonce, claim_approver=agora.handovers.claim_approver(view.thread))
         return run(agent_identity, session, False, fn)
 
     @app.tool(title="Agora Threads", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
@@ -635,6 +641,8 @@ def register_agora_tools(
         membership: invite the owner, not the agent. Blocking a person also cuts
         their agents."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
+            if action not in ("accept", "decline") and not get_principal().has(CAP_AGORA_POST):
+                raise AgoraError("forbidden", "this membership action requires agora_post")
             return {"membership": render_membership(core.membership(
                 actor, action=action, project=project, participant=participant,
                 role=role))}
@@ -680,7 +688,8 @@ def register_agora_tools(
 
     @app.tool(title="Agora Start Session", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
     @expose
-    def agora_session_start(scope: ScopeArg, tool: str, host: str, skills: list[str] | None = None,
+    def agora_session_start(scope: ScopeArg, tool: SessionTool, host: str,
+                            skills: list[str] | None = None,
                             autonomy: str | None = None, resume: str | None = None,
                             agent_identity: AgentIdentity = "",
                             compact: bool = False) -> dict[str, Any]:
@@ -712,21 +721,23 @@ def register_agora_tools(
                                 renew_only: bool = False,
                                 ack_notices: str | None = None) -> dict[str, Any]:
         """Keep a session alive. Stop work on items listed in session_notices.
+        Pending status_requests ask for progress and remain until progress is sent.
         Background listeners use renew_only to leave notices for the working agent."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             if ack_notices is not None and not renew_only:
                 raise AgoraError("invalid", "Use renew_only to acknowledge a resume batch.")
             current = agora.sessions.heartbeat(actor, session)
+            fields = {"session": render_session(current, nonce), "session_notices": [],
+                      "status_requests": agora.handovers.session_status_requests(actor, current.id)}
             if ack_notices is not None:
                 result = agora.sessions.acknowledge(actor, current.id, ack_notices)
-                return {"session": render_session(current, nonce), "session_notices": [],
-                        **asdict(result)}
+                return {**fields, **asdict(result)}
             if renew_only:
                 # Heartbeat can restore a lease and cancel a takeover.
                 # This path does not check notices, so never report clearance.
-                return {"session": render_session(current, nonce), "session_notices": []}
+                return fields
             notices, pause = agora.sessions.deliver(session)
-            return {"session": render_session(current, nonce), "pause_required": pause,
+            return {**fields, "pause_required": pause,
                     "session_notices": [asdict(n) for n in notices]}
         return run(agent_identity, None, True, fn)
 
@@ -748,7 +759,8 @@ def register_agora_tools(
         """Read the latest checkpoint immediately and ask an active holder for progress."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             status = agora.handovers.status(actor, thread_id, session=session)
-            return {"status": render_status(status, nonce)}
+            return {"status": render_status(
+                status, nonce, claim_approver=agora.handovers.claim_approver(status.thread))}
         return run(agent_identity, session, True, fn)
 
     @app.tool(title="Agora Takeover", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)

@@ -94,6 +94,12 @@ main > a + small { margin: 20px 0 6px }
 .roster label { flex: 1 1 220px; min-width: 0 }
 #requests { scroll-margin-top: 20px }
 #requests [data-request] + [data-request] { border-top: 1px solid var(--line) }
+#requests article:has(.approval-controls) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+}
+#requests article:has(.approval-controls) > .actions { grid-column: 2; margin-left: 0 }
+.approval-controls { min-width: 0 }
+.approval-controls .actions { flex-wrap: wrap; margin: 6px 0 0 }
 #inbox { white-space: nowrap; font-weight: 600 }
 .workspace-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));
   gap:20px; margin:18px 0; align-items:start }

@@ -46,7 +46,7 @@ from data_olympus.agora.models import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # Search reads FTS rows in pages until it has enough distinct threads, but
 # never more than this many rows in one call.
 _STATUS_REQUEST_INTERVAL_SEC = 300
@@ -127,7 +127,8 @@ CREATE INDEX IF NOT EXISTS threads_updated ON threads(updated_at);
 CREATE TABLE IF NOT EXISTS messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
     thread_id TEXT NOT NULL, author TEXT NOT NULL, via TEXT NOT NULL,
-    body TEXT NOT NULL, refs TEXT NOT NULL, created_at REAL NOT NULL, session TEXT
+    body TEXT NOT NULL, refs TEXT NOT NULL, created_at REAL NOT NULL, session TEXT,
+    handover_action TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, seq);
 CREATE TABLE IF NOT EXISTS votes (
@@ -331,8 +332,16 @@ class SQLiteAgoraStore:
                     "Agora database has schema version "
                     f"{row['version']}, newer than this server ({SCHEMA_VERSION})"
                 )
-            elif row["version"] == 1:
-                self._migrate_v1(conn)
+            elif row["version"] < SCHEMA_VERSION:
+                if row["version"] == 1:
+                    self._migrate_v1(conn)
+                conn.execute("ALTER TABLE messages ADD COLUMN handover_action TEXT")
+                conn.execute("""
+                    UPDATE messages SET handover_action = 'progress' WHERE id IN (
+                        SELECT message_id FROM events WHERE type='progress'
+                        AND message_id IS NOT NULL
+                    )
+                """)
                 conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
             # Preserve the privacy of projects materialized by previous versions.
             conn.execute("""INSERT OR IGNORE INTO workspace_settings
@@ -658,10 +667,10 @@ class SQLiteAgoraStore:
     @staticmethod
     def _insert_message(conn: sqlite3.Connection, m: Message, scope: str) -> None:
         conn.execute(
-            "INSERT INTO messages (id, thread_id, author, via, body, refs, created_at, session) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO messages (id, thread_id, author, via, body, refs, created_at, session, "
+            "handover_action) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (m.id, m.thread_id, m.author, m.via, m.body, json.dumps(list(m.refs)),
-             m.created_at, m.session),
+             m.created_at, m.session, m.handover_action),
         )
         if m.body:
             conn.execute("INSERT INTO text_fts (thread_id, scope, text) VALUES (?, ?, ?)",
@@ -957,7 +966,8 @@ class SQLiteAgoraStore:
     @staticmethod
     def _message(r: sqlite3.Row) -> Message:
         return Message(r["id"], r["thread_id"], r["author"], r["via"], r["body"],
-                       tuple(json.loads(r["refs"])), r["created_at"], r["session"])
+                       tuple(json.loads(r["refs"])), r["created_at"], r["session"],
+                       r["handover_action"])
 
     def get_message(self, id: str) -> Message | None:
         with self._read() as conn:

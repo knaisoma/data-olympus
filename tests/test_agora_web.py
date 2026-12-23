@@ -355,8 +355,33 @@ async def test_board_approvals_and_audit(tmp_kb, tmp_index_path, tmp_path):
         offer = await post(ANA, "post", scope=PROJECT, kind="handover", audience="everyone",
                            title="Review release", handover={"summary": "Check the launch"})
         tid = offer["thread"]["id"]
-        await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="claim")
+        query = {"view": "thread", "thread_id": tid}
         page = await login(c)
+        own = await c.get(UI, params=query)
+        assert "You cannot claim your own hand-over." in own.text
+        assert 'value="claim"' not in own.text
+        pending = await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="claim")
+        thread = await c.get(UI, params=query)
+        assert "Waiting for ana" in thread.text
+        for action in ("approve_claim", "reject_claim"):
+            assert f'value="{action}"' in thread.text
+        rejected = await c.post(UI, data=dict(
+            action="reject_claim", csrf=csrf(thread), thread_id=tid, from_thread="1",
+            version=pending["thread"]["version"]))
+        assert rejected.status_code == 303 and f"thread_id={tid}" in rejected.headers["location"]
+        async with client(app) as other:
+            await login(other, "t-ben")
+            open_offer = await other.get(UI, params=query)
+            assert 'value="claim"' in open_offer.text
+            second = await post(AGENT, "handover_respond", thread_id=tid,
+                                session=sid, action="claim")
+            other_thread = await other.get(UI, params=query)
+            assert 'value="approve_claim"' not in other_thread.text
+            rejected = await other.post(UI, data=dict(
+                action="reject_claim", csrf=csrf(other_thread), thread_id=tid, from_thread="1",
+                version=second["thread"]["version"]))
+            assert rejected.status_code == 403
+        page = await c.get(UI)
         for action in ("approve_claim", "approve_takeover"):
             assert action in page.text, page.text
             version = int(re.search('name="version" value="([0-9]+)"', page.text)[1])
@@ -372,6 +397,32 @@ async def test_board_approvals_and_audit(tmp_kb, tmp_index_path, tmp_path):
         assert "ben" in work.text
         audit = await c.get(UI, params={"view": "audit", "scope": PROJECT, "who": "ana"})
         assert "Handover approve claim" in audit.text and "Handover takeover approve" in audit.text
+
+
+async def test_browser_claims_open_handover(tmp_kb, tmp_index_path, tmp_path):
+    from tests.test_agora_rest_parity import PROJECT
+
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with client(app) as c:
+        async def post(user, suffix, **args):
+            response = await c.post(ROOT + suffix, headers=user, json=args)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        from tests.test_agora_rest import BEN
+
+        await post(ANA, "scope_create", scope=PROJECT)
+        await post(ANA, "membership", action="invite", project=PROJECT, participant="ben")
+        await post(BEN, "membership", action="accept", project=PROJECT, participant="ben")
+        offer = (await post(ANA, "post", scope=PROJECT, kind="handover", audience="everyone",
+                            title="Test rollout", handover={"summary": "Check release"}))["thread"]
+        await login(c, "t-ben")
+        page = await c.get(UI, params={"view": "thread", "thread_id": offer["id"]})
+        data = {"action": "claim", "csrf": csrf(page), "thread_id": offer["id"],
+                "version": offer["version"]}
+        claimed = await c.post(UI, data=data)
+        assert claimed.status_code == 303
+        assert "In progress · ben" in (await c.get(claimed.headers["location"])).text
 
 
 async def test_local_requires_loopback_peer(tmp_kb, tmp_index_path, tmp_path):

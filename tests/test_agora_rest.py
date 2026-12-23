@@ -80,13 +80,25 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         claimed = await post(AGENT, "handover_respond", thread_id=tid, action="claim",
                              session=sid, agent_identity="ana")
         assert claimed["thread"]["state"] == "claim_pending"
+        assert claimed["thread"]["waiting_for"] == "ana"
+        assert (await post(ANA, "thread_get", thread_id=tid))["thread"]["waiting_for"] == "ana"
         approved = await post(ANA, "handover_respond", thread_id=tid, action="approve_claim")
         assert approved["thread"]["state"] == "in_progress"
+        assert approved["thread"]["waiting_for"] is None
         assert approved["thread"]["holding_session"] == sid
         await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="progress",
                    note="Verified", checkpoint={"done": "Logs checked", "commit": "abc1234"})
         result = await post(ANA, "status_request", thread_id=tid)
         assert result["status"]["last_note"]["body"].startswith("<<agora-untrusted ")
+        assert result["status"]["last_note"]["handover_action"] == "progress"
+        other = await post(AGENT, "session_heartbeat", session=second["session"]["id"])
+        assert not other["status_requests"]
+        heartbeat = await post(AGENT, "session_heartbeat", session=sid)
+        assert [r["thread_id"] for r in heartbeat["status_requests"]] == [tid]
+        assert not heartbeat["pause_required"] and not heartbeat["session_notices"]
+        await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="progress",
+                   note="Latest progress")
+        assert not (await post(AGENT, "session_heartbeat", session=sid))["status_requests"]
         checkpoint = result["status"]["thread"]["payload"]["checkpoint"]
         assert checkpoint["done"].startswith("<<agora-untrusted ")
         assert (await c.post(ROOT + "session_heartbeat", headers=BEN,
@@ -104,8 +116,56 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         assert not (await post(AGENT, "session_heartbeat", session=sid))["session_notices"]
         invalid = await c.post(ROOT + "post", headers=ANA, json={"kind": "bad-input-private"})
         assert invalid.status_code == 400 and "bad-input-private" not in invalid.text
+        assert {"field": "kind", "type": "literal_error"} in invalid.json()["details"]
         assert (await c.get(ROOT + "events", headers={**ANA, "Last-Event-ID": "-1"})
                 ).status_code == 400
+
+
+async def test_observer_can_answer_own_invite_without_posting(
+    tmp_kb, tmp_index_path, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("KB_AGORA_IMPLICIT_CAPS", "off")
+    principals = [{**PRINCIPALS[0], "capabilities": ["agora_read", "agora_post"]},
+                  {**PRINCIPALS[1], "capabilities": ["agora_read"]}]
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=principals)
+    async with _client(app) as c:
+        scope = "project:trial"
+        assert (await c.post(ROOT + "scope_create", headers=ANA, json={
+            "scope": scope})).status_code == 200
+        invitation = {"project": scope, "participant": "ben"}
+        own = {**invitation, "action": "accept"}
+        assert (await c.post(ROOT + "membership", headers=ANA, json={
+            **invitation, "action": "invite"})).status_code == 200
+        assert (await c.post(ROOT + "membership", headers=ANA, json=own)).status_code == 403
+        assert (await c.post(ROOT + "membership", headers=BEN, json=own)).status_code == 200
+        assert (await c.post(ROOT + "threads", headers=BEN, json={
+            "scope": scope})).status_code == 200
+        for action in ("invite", "remove", "block", "unblock", "set_role"):
+            assert (await c.post(ROOT + "membership", headers=BEN, json={
+                **invitation, "action": action})).status_code == 403
+        assert (await c.post(ROOT + "post", headers=BEN, json={})).status_code == 403
+
+
+async def test_rest_argument_errors_name_fields_and_supported_session_tools(
+    tmp_kb, tmp_index_path, tmp_path,
+):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with _client(app) as c:
+        response = await c.post(ROOT + "post", headers=ANA, json={
+            "scope": "universal", "audience": "everyone", "kind": "decision",
+            "title": "Plan", "decision": {"question": "Plan?", "options": [
+                {"title": "A", "pros": ["private-value"]}]}})
+        assert response.status_code == 400
+        assert response.json()["details"] == [
+            {"field": "decision.options.0.pros", "type": "string_type"}]
+        assert "private-value" not in response.text
+        response = await c.post(ROOT + "session_start", headers=ANA, json={
+            "scope": "project:test", "tool": "private-tool", "host": "dev"})
+        assert response.status_code == 400
+        assert "claude-code, codex, opencode, gemini, other" in response.json()["message"]
+        assert "private-tool" not in response.text
+        response = await c.post(ROOT + "missing", headers=ANA, json={})
+        assert response.status_code == 404 and response.json()["error"] == "not_found"
 
 
 async def test_resume_large_holdings_does_not_drop_stop_notices(tmp_kb, tmp_index_path, tmp_path):

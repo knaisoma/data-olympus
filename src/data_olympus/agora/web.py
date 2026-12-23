@@ -92,11 +92,15 @@ def _operation(data: dict[str, str]) -> tuple[str, dict[str, Any], str]:
         return action, dict(action="accept", other=data["other"], recipient=data["recipient"]), ROOT
     tid = data["thread_id"]
     target = ROOT + "?" + urlencode({"view": "thread", "thread_id": tid})
+    if action in {"accept", "claim"}:
+        return "handover_respond", dict(action=action, thread_id=tid,
+                                        expected_version=int(data["version"])), target
     if action in {"approve_claim", "reject_claim", "approve_takeover", "reject_takeover"}:
         takeover = action.endswith("_takeover")
         return ("takeover" if takeover else "handover_respond",
                 dict(action=action.split("_")[0] if takeover else action, thread_id=tid,
-                     expected_version=int(data["version"])), ROOT)
+                     expected_version=int(data["version"])),
+                target if data.get("from_thread") == "1" else ROOT)
     if action == "mark_seen":
         return action, {"thread_ids": [tid], "expected_version": int(data["version"])}, ROOT
     if action == "answer":

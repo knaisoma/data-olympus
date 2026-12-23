@@ -130,6 +130,13 @@ async def transfer_work(post):
     taken = await post(ANA, "takeover", thread_id=tid, action="request")
     assert taken["thread"]["holder"] == "ana"
     fenced(taken["thread"]["payload"]["checkpoint"]["done"], "Logs clean")
+    released = await post(ANA, "handover_respond", thread_id=tid,
+                          action="release", outcome="Paused")
+    assert released["thread"]["payload"]["last_progress_at"] is None
+    view = await post(BEN, "thread_get", thread_id=tid)
+    progress = [m for m in view["messages"] if m["handover_action"] == "progress"]
+    fenced(progress[-1]["body"], "Checked logs")
+    assert view["messages"][-1]["handover_action"] == "release"
 
 
 @pytest.mark.asyncio

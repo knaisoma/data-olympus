@@ -110,6 +110,32 @@ class HandoverService:
     def acts_for(self, actor: Participant, name: str) -> bool:
         return actor.name == name or actor.name == self._owner(name)
 
+    def claim_approver(self, thread: Thread) -> str | None:
+        if thread.kind == "handover" and thread.state == "claim_pending":
+            pending = thread.payload.get("pending_claim")
+            return self._owner(pending["by"]) if pending else None
+        return None
+
+    def browser_offer(self, actor: Participant, thread: Thread) -> tuple[str, str]:
+        """Name the available action or explain why it needs a different caller."""
+        if not self.access.current_parties(thread):
+            return "", "This conversation is read-only."
+        if not self.ctx.can_post(actor.name):
+            return "", "This account has read-only Agora access."
+        if thread.audience_type == "participant":
+            if not self.acts_for(actor, thread.audience_value):
+                return "", "Only the recipient or their owner can accept this handover."
+            action = "accept"
+        else:
+            try:
+                self._require_candidate(actor.name, thread, None)
+            except AgoraError as exc:
+                return "", exc.message.capitalize() + "."
+            action = "claim"
+        if thread.payload.get("workspace"):
+            return "", "Use the receiving agent’s Agora session to verify its checkout and accept."
+        return action, ""
+
     def _available(self, name: str, thread: Thread) -> bool:
         candidate = self.ctx.participant_for(name)
         return bool(candidate and self.ctx.can_post(name)
@@ -144,6 +170,7 @@ class HandoverService:
     def _transition(self, actor: Participant, before: Thread, after: Thread, *,
                     event: EventSpec, action: str | None = None, headline: str | None = None,
                     note: str = "", session: str | None = None,
+                    message_action: str,
                     notices: tuple[SessionNotice, ...] = ()) -> Thread:
         """Commit state, cancellation, message, headline and notices together."""
         for kind in ("claim", "takeover"):
@@ -159,7 +186,7 @@ class HandoverService:
             headline = fit_headline(before.title, f": started by {after.holder}")
         body = note or headline
         message = Message(new_id("msg"), before.id, actor.name, actor.via, body, (),
-                          after.updated_at, session) if body else None
+                          after.updated_at, session, message_action) if body else None
         highlight = (self.highlights.make(actor, after, action, headline, message_id=message.id)
                      if action and headline and message else None)
 
@@ -348,7 +375,7 @@ class HandoverService:
             else:
                 pending = payload["pending_claim"]
                 name = pending["by"]
-                self.access.require(actor.name == self._owner(name) or
+                self.access.require(actor.name == self.claim_approver(thread) or
                                     (action == "cancel_claim" and actor.name == name),
                                     "this claim needs its current owner")
                 payload["pending_claim"] = None
@@ -368,7 +395,7 @@ class HandoverService:
 
         result = self._transition(actor, thread, after, event=event, action=headline_action,
                                   headline=outcome or None, note=note, session=session,
-                                  notices=notices)
+                                  message_action=action, notices=notices)
         self.ctx.record(f"handover.{action}", actor, thread=thread.id, session=session,
                         **(body_fields(note) if note else {}))
         if approver:
@@ -549,10 +576,18 @@ class HandoverService:
             return request.created_at
         return None
 
+    def session_status_requests(self, actor: Participant, session: str) -> list[dict[str, Any]]:
+        requests = []
+        for thread in self.store.list_held(session):
+            if (thread.holder == actor.name and self.access.current_parties(thread)
+                    and self.access.can_read_thread(actor, thread)
+                    and (requested_at := self.pending_status(actor, thread)) is not None):
+                requests.append({"thread_id": thread.id, "requested_at": requested_at})
+        return requests
+
     def inbox_reasons(self, actor: Participant, thread: Thread) -> list[tuple[str, float]]:
         """Keep status requests actionable until progress, including later unread activity."""
-        if (thread.state == "claim_pending"
-                and actor.name == self._owner(thread.payload["pending_claim"]["by"])):
+        if actor.name == self.claim_approver(thread):
             return [("claim_to_approve", thread.updated_at)]
         if thread.state != "in_progress":
             return []
@@ -631,7 +666,8 @@ class HandoverService:
             event = EventSpec("takeover_approved", actor.name, addressed=_addressed(
                 thread.holder, name, thread.originator))
         result = self._transition(actor, thread, after, event=event, action=kind,
-                                  headline=headline, session=session, note=note, notices=notices)
+                                  headline=headline, session=session, note=note,
+                                  message_action=f"takeover_{action}", notices=notices)
         self.ctx.record(f"handover.takeover_{action}", actor, thread=thread.id,
                         **(body_fields(note) if note else {}))
         return result

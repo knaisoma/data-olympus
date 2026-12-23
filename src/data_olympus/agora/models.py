@@ -196,6 +196,7 @@ class Message:
     refs: tuple[str, ...]
     created_at: float
     session: str | None = None
+    handover_action: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
