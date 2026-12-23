@@ -127,7 +127,7 @@ def test_preview_requires_manual_publication() -> None:
     env = {
         "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/new",
         "GITHUB_RUN_ATTEMPT": "1", "PIPELINE": "disabled", "CHANNEL": "",
-        "BEFORE": "82e19fb48a37025fac2715d3b65e24a5aacc3e99", "RC_VERSION": "0.13.0-rc.12",
+        "BEFORE": "970799c83509c952bde79a0c59df3bc02c827055", "RC_VERSION": "0.13.0-rc.14",
     }
 
     # Supply the output of git show without depending on the test checkout's history.
@@ -156,13 +156,15 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
     assert not allowed(GITHUB_EVENT_NAME="workflow_dispatch")
-    # Keep every other RC12 condition valid. A generic preview pattern
+    # Keep every other RC14 condition valid. A generic preview pattern
     # would silently accept an unreviewed candidate on the same parent.
     assert not allowed(RC_VERSION="0.13.0-rc.8")
     assert not allowed(RC_VERSION="0.13.0-rc.9")
     assert not allowed(RC_VERSION="0.13.0-rc.10")
     assert not allowed(RC_VERSION="0.13.0-rc.11")
+    assert not allowed(RC_VERSION="0.13.0-rc.12")
     assert not allowed(RC_VERSION="0.13.0-rc.13")
+    assert not allowed(RC_VERSION="0.13.0-rc.15")
     assert not allowed(RC_VERSION="0.13.12-rc.12")
     for version in ("0.13.0", "0.13.0-rc.0", "0.13.00-rc.1", "0.13.0-rc.07"):
         assert not allowed(RC_VERSION=version)
@@ -176,7 +178,7 @@ def test_preview_requires_manual_publication() -> None:
             assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=parents)
             assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=parents,
                                PIPELINE="enabled", GITHUB_RUN_ATTEMPT="2")
-    for version in ("0.13.0-rc.11", "0.13.0-rc.12", "0.13.0-rc.13", "0.13.1-rc.1"):
+    for version in ("0.13.0-rc.12", "0.13.0-rc.13", "0.13.0-rc.14", "0.13.1-rc.1"):
         assert not allowed(RC_VERSION=version, BEFORE=other, PARENTS=other)
     # A work-branch dispatch for a different line cannot publish (rc_decide preflight).
     assert allowed(RC_VERSION="0.14.0-rc.1", GITHUB_REF="refs/heads/work",
