@@ -34,6 +34,7 @@ Select an agent for setup instructions or its enforcement tier for details on wh
 | [Claude Code](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
 | [Codex](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
 | [Gemini](docs/adoption.md#manual-per-agent-registration) | [hard](docs/enforcement.md#per-agent-providers) |
+| [Antigravity](docs/adoption.md#manual-per-agent-registration) | [hard (with caveat)](docs/enforcement.md#per-agent-providers) |
 | [OpenCode](docs/adoption.md#manual-per-agent-registration) | [hard (with caveat)](docs/enforcement.md#per-agent-providers) |
 | [Copilot CLI](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |
 | [Copilot IDE](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |

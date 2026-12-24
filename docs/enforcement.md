@@ -291,28 +291,27 @@ the repo whose Copilot IDE instructions you intend to manage.
 
 ### Antigravity (hard, with a fail-open caveat)
 
-Antigravity documents local hooks (`SessionStart`, `PreToolUse`, `PostToolUse`,
-`PreInvocation`, `PostInvocation`, `Stop`) configured in `.agents/hooks.json`
-per workspace or `~/.gemini/config/hooks.json` globally. The installer writes
-one managed entry into the global file. `PreToolUse` gates `write_file`,
-`edit_file`, and `run_command` (anchored matcher, like the other providers),
-and `PreInvocation` runs the prompt-hook consult that injects the governing
-rules as a system message. Two behaviours differ from the other hard tiers:
+Run `kb enforce install --agent antigravity` to install a named hook in
+`~/.gemini/config/hooks.json`. To test one workspace, use
+`--settings .agents/hooks.json` with install, doctor and uninstall from the
+project root. An existing hook with the same name keeps its name and handlers.
+The installer picks an unused name and uninstall removes only tagged handlers.
 
-- Deny is a JSON decision, not an exit code: a blocking hook must exit 0 and
-  print `{"decision": "deny", "reason": "..."}` on stdout. A non-zero exit, a
-  timeout, or invalid JSON is logged and IGNORED, so the deny rides the JSON
-  path and every managed handler carries an explicit `timeout`.
-- User/workspace hooks fail OPEN on execution errors. A crashing or
-  worktree-dangling dispatcher does not block the tool call, so the install
-  health checks in `kb enforce doctor` (managed entry present and current,
-  dispatcher executable, not worktree-bound) are the operator's only signal
-  that enforcement is live. Organization-required hooks configured by
-  enterprise administrators are fail-closed; a local install is not.
+`PreInvocation` consults the KB before each model call. The same prompt can
+appear in several calls. Automatic consultations provide context. Only an
+explicit consultation with matching coverage clears the gate.
+`PreToolUse` matches `write_file`, `edit_file` and `run_command` by exact name.
+The dispatcher blocks an action by exiting successfully and returning
+`{"decision":"deny","reason":"..."}` with the server's explanation.
 
-The hooks.json namespace is shared with the operator's own and other products'
-hooks (the file maps hook NAMES to their events, not events to blocks).
-Install merges exactly one tagged entry and uninstall removes only it.
+The [Antigravity hook contract](https://antigravity.google/docs/hooks/)
+documents that user and workspace hooks can fail open on execution errors.
+A missing dispatcher, timeout or invalid response can let the action proceed.
+Error handling [varies by CLI version](https://antigravity.google/docs/changelog/).
+Run `kb enforce doctor --agent antigravity` after installation or upgrades.
+It checks the endpoint, the enabled gate, the matcher, the installed command
+and version, and whether the dispatcher is executable and outside a temporary
+worktree. Use `/hooks` in the client to confirm it loaded the entry.
 
 ## Leaving a capped instruction file
 
@@ -343,7 +342,7 @@ To migrate:
 | Gemini | `BeforeAgent` prompt hook injects the governing rules | `BeforeTool` hook denies a governed edit until an explicit consult covers it (hard) |
 | OpenCode | No prompt hook; the agent relies on the pointer and its own `kb_consult` calls | `tool.execute.before` plugin aborts a governed edit until an explicit consult covers it (hard, with caveats) |
 | Copilot CLI, Copilot IDE | No prompt hook; a managed instructions block asks the agent to consult | Advisory only (soft): nothing blocks an edit, and compliance is observed through the audit log |
-| Antigravity | `PreInvocation` prompt hook injects the governing rules (only when a consult returns rules, so injected history does not repeat) | `PreToolUse` hook denies a governed edit until an explicit consult covers it (hard, but user/workspace hooks fail open on execution errors) |
+| Antigravity | `PreInvocation` injects any governing rules returned by the prompt consultation | `PreToolUse` hook denies a governed edit until an explicit consult covers it (hard, but user/workspace hooks fail open on execution errors) |
 
 For the soft tier, the pointer in the instructions block is the delivery
 mechanism, so keep it clear and short there. Copilot teams get the corpus and

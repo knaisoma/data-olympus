@@ -229,3 +229,67 @@ def test_doctor_reports_fail_open_caveat(tmp_path, monkeypatch) -> None:
     with contextlib.redirect_stdout(buf):
         prov.doctor(hooks_file)
     assert "fail OPEN" in buf.getvalue()
+
+
+def test_antigravity_name_collision_preserves_operator_entry(tmp_path):
+    mod = _load_module()
+    provider = mod.AntigravityProvider()
+    target = tmp_path / "hooks.json"
+    original = {MANAGED: OPERATOR_ENTRY["my-linter-hook"]}
+    target.write_text(json.dumps(original))
+    assert provider.install(target) == 0
+    installed = json.loads(target.read_text())
+    assert installed[MANAGED] == original[MANAGED]
+    assert provider.install(target) == 0
+    assert json.loads(target.read_text()) == installed
+    assert provider.uninstall(target) == 0
+    assert json.loads(target.read_text()) == original
+
+
+def test_antigravity_preserves_untagged_handlers_in_mixed_entry(tmp_path):
+    mod = _load_module()
+    provider = mod.AntigravityProvider()
+    target = tmp_path / "hooks.json"
+    provider.install(target)
+    entry = json.loads(target.read_text())[MANAGED]
+    other = {"command": "./user-task"}
+    entry["Stop"].append(other)
+    entry["PreToolUse"][0]["hooks"].append(other)
+    target.write_text(json.dumps({"renamed": entry}))
+    assert provider.install(target) == 0
+    assert provider.uninstall(target) == 0
+    retained = json.loads(target.read_text())["renamed"]
+    assert retained["Stop"] == [other]
+    assert retained["PreToolUse"][0]["hooks"] == [other]
+    assert "PreInvocation" not in retained
+
+
+def test_antigravity_doctor_checks_active_gate_with_healthy_endpoint(tmp_path, monkeypatch):
+    import shlex
+
+    mod = _load_module()
+    dispatcher = tmp_path / "path with spaces" / "kb-enforce-hook"
+    dispatcher.parent.mkdir()
+    dispatcher.write_text("#!/bin/sh\n")
+    dispatcher.chmod(0o755)
+    monkeypatch.setattr(mod, "HOOK_BIN", str(dispatcher))
+    monkeypatch.setattr(mod, "_doctor_endpoint", lambda: (True, "reachable"))
+    prov = mod.AntigravityProvider()
+    target = tmp_path / "hooks.json"
+    prov.install(target)
+    assert prov.doctor(target) == 0
+    initial = target.read_text()
+    for change in (
+        lambda spec: spec.update(enabled=False),
+        lambda spec: spec.update(PreToolUse=[]),
+        lambda spec: spec["PreToolUse"][0].update(matcher="^read_file$"),
+        lambda spec: spec["PreToolUse"][0]["hooks"][0].pop("command"),
+        lambda spec: spec["PreToolUse"][0]["hooks"][0].update(command="false"),
+        lambda spec: spec["PreToolUse"][0]["hooks"][0].update({MANAGED: "old"}),
+    ):
+        data = json.loads(initial)
+        change(data[MANAGED])
+        target.write_text(json.dumps(data))
+        assert prov.doctor(target) != 0
+    block = json.loads(initial)[MANAGED]["PreToolUse"][0]
+    assert shlex.split(block["hooks"][0]["command"])[0] == str(dispatcher)
