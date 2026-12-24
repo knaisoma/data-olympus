@@ -9,10 +9,8 @@ This plugs into the ``reranker`` seam of :class:`data_olympus.index.Index`
 (signature ``Callable[[str, list[SearchHit]], list[SearchHit]]``). The reranker
 runs AFTER the bm25-ordered ``search()`` results are produced, so:
 
-- Exact id: a single-token query is looked up directly with ``Index.get`` (the
-  match stage never guarantees the id doc is in, or at the top of, the FTS hit
-  list). If the doc exists it is prepended (or moved to the front) so it is the
-  top hit even when it is absent from the FTS results.
+- Exact id: promote an existing hit or fetch it on the active search snapshot.
+  The lookup uses the same filters even when the id is absent from the FTS pool.
 - Exact tag: docs in the current hit list that carry the token as an EXACT tag
   are moved ahead of the rest, preserving their relative bm25 order.
 
@@ -30,10 +28,10 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Protocol
 
-from data_olympus.index import SearchHit
-
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from data_olympus.index import SearchHit
 
 
 # A conservative id shape: a single token of alphanumeric segments joined by
@@ -41,7 +39,7 @@ if TYPE_CHECKING:
 # (STD-U-002, DEC-001, STD-BN-001, ADR-014) and path-derived ids
 # (tooling-AGENTS, projects-example-project-README). Does NOT match ordinary
 # single words ("caching", "worktree") or natural-language phrases. Detection
-# is only a cheap pre-filter: the authoritative check is Index.get() returning a
+# is only a cheap pre-filter: the authoritative check is Index.exact_id_hit() returning a
 # real document.
 _ID_TOKEN_RE = re.compile(r"^[A-Za-z0-9]+(?:[-._:][A-Za-z0-9]+)+$")
 
@@ -55,7 +53,7 @@ _TAG_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-._:]*$")
 class _IdTagIndex(Protocol):
     """The slice of Index this reranker depends on (keeps it testable)."""
 
-    def get(self, id: str) -> object | None: ...
+    def exact_id_hit(self, id: str) -> SearchHit | None: ...
 
     def ids_with_exact_tag(self, tag: str) -> set[str]: ...
 
@@ -84,23 +82,6 @@ def looks_like_tag(query: str) -> str | None:
     return token if _TAG_TOKEN_RE.match(token) else None
 
 
-def _hit_from_doc(doc: object) -> SearchHit:
-    """Build a synthetic top hit for a directly-fetched document.
-
-    score is set below any real bm25 score (bm25 is <= 0 and lower is better;
-    ``-inf`` guarantees the id doc sorts first if a caller re-sorts by score).
-    """
-    return SearchHit(
-        id=getattr(doc, "id", ""),
-        path=getattr(doc, "path", ""),
-        title=getattr(doc, "title", ""),
-        snippet=getattr(doc, "description", "") or "",
-        score=float("-inf"),
-        status=getattr(doc, "status", "") or "",
-        doc_type=getattr(doc, "doc_type", "") or "",
-    )
-
-
 def make_id_tag_reranker(
     index: _IdTagIndex,
     *,
@@ -121,13 +102,11 @@ def make_id_tag_reranker(
         # --- exact id: single id-shaped token that resolves to a real doc ---
         id_token = looks_like_id(query)
         if id_token is not None:
-            doc = index.get(id_token)
-            if doc is not None:
-                doc_id = getattr(doc, "id", id_token)
-                existing = next((h for h in hits if h.id == doc_id), None)
-                rest = [h for h in hits if h.id != doc_id]
-                top = existing if existing is not None else _hit_from_doc(doc)
-                return [top, *rest]
+            top = next((h for h in hits if h.id == id_token), None)
+            if top is None:
+                top = index.exact_id_hit(id_token)
+            if top is not None:
+                return [top, *(h for h in hits if h.id != id_token)]
 
         # --- exact tag: single token that is literally a tag on some docs ---
         tag_token = looks_like_tag(query)

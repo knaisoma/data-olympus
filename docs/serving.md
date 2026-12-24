@@ -1109,6 +1109,18 @@ unreviewed, retired, expired/upcoming, memory-inbox, or graph-excluded
 document as a governing rule for a code/architectural decision. See
 `docs/enforcement.md`.
 
+**Exclusion counts.** Compact and verbose responses to `in_force=true`
+include `in_force_exclusions`. The counters cover matches from primary text
+search, exact ID lookup, query expansion, the trigram fallback when it runs, and semantic
+matches at or above the configured cosine threshold. They respect other
+explicit search filters and count matches before ranking and result limits.
+Expired and upcoming matches count toward the validity window. A document
+matching multiple paths or failing multiple checks contributes once under
+the first applicable reason. The reason order is `inbox`, `status_class`,
+`validity_window`, then `supersession_graph`. If the only match was superseded
+by an in-force document, the response has zero hits and `supersession_graph: 1`.
+The field contains aggregate counts and appears when the search runs retrieval.
+
 **Computed `in_force` on served responses.** A verbose (`verbose=true`)
 `kb_get` response and each verbose `kb_search` hit carry a computed
 `in_force: bool`: the same single-sourced predicate evaluated against the

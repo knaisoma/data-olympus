@@ -95,8 +95,9 @@ uv run data-olympus lint example-bundle
 ```
 
 Require isolated installed wheel and sdist smoke tests, exact SHA CI success,
-and zero open security alerts using `scripts/security_alerts.py`. Dependency
-vulnerability remediation and CodeQL fixes are mandatory, with zero findings.
+and a fresh `scripts/security_alerts.py` report. Require zero open security
+alerts except for the separate [RC15 and RC16 review](#optional-dependency-review-for-rc15-and-rc16)
+below. The script and all stable promotion checks remain strict.
 The reviewed head `H` (the release pull request head) needs successful `test`
 and the aggregate `CodeQL` check result, which GitHub produces only on pull
 request heads. The release squash `S` on `main` needs successful `test` and every
@@ -110,8 +111,9 @@ dismiss alerts, waive tests, or bypass the entire GitHub ruleset to meet a date.
 
 ### Candidate remediation versus post-merge closure
 
-Publication requires zero open security alerts. That requirement is never
-waived, satisfied by prediction, or replaced by any check below.
+Stable publication requires zero open security alerts. The following
+conditions concern only the handoff of a final release pull request.
+They cannot authorize publication.
 
 A repository security alert is raised against the default branch, so an alert
 whose fix lives on an unmerged branch can stay open until that branch merges.
@@ -131,7 +133,7 @@ the following hold:
   that every open finding is fixed in this candidate.
 * The pull request states plainly that closure is pending its authorized merge.
 
-No other exception exists. A pending merge is not remediation, an anticipated
+No other handoff exception exists. A pending merge is not remediation, an anticipated
 automatic closure is not evidence, and a dependency bump alone is not security
 clearance. A failed live security scan is retained as failed; it is never
 rewritten as passing.
@@ -140,10 +142,50 @@ Building and inspecting an unpublished distribution or image locally is part
 of assembling that proof and is expected before handoff. It is validation, not
 release: nothing built this way is uploaded, tagged, promoted, or served.
 
-After merge, publication still requires fresh security clearance showing zero
-open alerts, plus exact-source CI and CodeQL success, before any candidate or
-stable artifact is *published*. If closure lags behind the merge, reconcile it
-later. Never dismiss an alert or bypass the gate to reach a date.
+After merge, recheck exact-source CI, CodeQL and repository alerts. Stable
+promotion and publication always require zero open alerts, including after
+environment approval. If closure lags behind the merge, reconcile it later.
+Never dismiss an alert or bypass the gate to reach a date.
+
+### Optional dependency review for RC15 and RC16
+
+Only `0.13.0-rc.15` and `0.13.0-rc.16` from `knaisoma/data-olympus` on
+`release/new` qualify, and only before **2027-01-07 00:00 UTC**. This rule
+never applies to a hotfix, stable promotion or another preview. It changes
+only how the release manager assesses two specific Dependabot findings
+during the [one-use publication procedure](../docs/releases/rc-publication-stage.md#activation-prerequisites-must).
+
+1. Run `scripts/security_alerts.py` against this repository and retain its
+   actual exit status and output. Require complete, fresh, paginated GitHub
+   evidence with zero open CodeQL alerts. A clean result follows the normal
+   process. Only exit 5 with **every** open finding matching a row below
+   can proceed to separate review. An access error, incomplete evidence,
+   another finding or a changed advisory blocks publication.
+2. Match repository, alert number, advisory, severity, affected range,
+   pip package and `uv.lock` together.
+   Confirm the exact source, normalized lock digest, wheel and sdist metadata,
+   resolved extras and both platform image inventories against the reviewed
+   build. Check the same inputs against RC14 as the baseline. Require all
+   three packages (Transformers, FastEmbed and Pillow) absent from the core
+   installation and both runtime images.
+
+   | Finding | Required evidence |
+   | --- | --- |
+   | Dependabot 118, `transformers`, [GHSA-p9cj-vqc4-6qf6](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) | High, `< 5.25.0`. Verify the default branch awaits the fix. The candidate locks 5.25.0, requires at least 5.25.0 in the `bench` extra and resolves no affected version. Verify compatibility and regression checks. |
+   | Dependabot 119, `pillow`, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) | Medium, `<= 13.0.0`. The candidate still locks 13.0.0 only through FastEmbed 0.10.0 in the optional dev and embeddings extras. Require unchanged exposure, no available fix and no known exploitation. Check current advisory and exploitation data. Document the affected code path and why it is unreachable or how it is mitigated. Disclose the affected extras and mitigation in the preview notes. |
+
+3. An independent reviewer must record the evidence and disposition for
+   each matching alert on this exact build. For 119, name the owner, review
+   date, remediation plan and expiry within 30 days and no later than the
+   cutoff above. The release manager records a separate preview decision
+   bound to the reviewed SHA, build and publisher run IDs, artifact digests
+   and scans. Preserve the failed alert report. Never label it clean.
+4. Immediately before enabling the publisher and requesting the single
+   rerun, recheck alerts, advisory status, exposure and expiry. Stop on
+   any change and reassess. A fix, known exploitation or increased exposure
+   ends eligibility for 119. A new head or build requires fresh evidence
+   and review. Never carry RC15 approval into RC16. All other checks,
+   publication authorization and the one-use claim remain mandatory.
 
 ## Merge and content proof
 
