@@ -1034,8 +1034,13 @@ class Index:
 
     def skill_catalog(self, pins: tuple[SkillPin, ...]) -> dict[str, Skill]:
         """Fresh resolution for discovery and every resource or tool read."""
-        with closing(self._connect()) as conn:
-            return _skill_catalog(conn, pins, today_iso())
+        try:
+            with closing(self._connect()) as conn:
+                return _skill_catalog(conn, pins, today_iso())
+        except (sqlite3.Error, OSError):
+            # Withdraw KB guidance without disrupting the bundled Agora workflows.
+            logger.warning("Managed skill index unavailable")
+            return {}
 
     def _connect(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)

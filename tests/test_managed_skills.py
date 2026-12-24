@@ -211,3 +211,32 @@ async def test_no_auth_requires_local_transport(config, monkeypatch):
         with pytest.raises(MCPError):
             await client.read_resource(URI)
         assert (await client.call_tool("kb_skill_get", PIN)).data == {"status": "unavailable"}
+
+
+def test_blank_policy_disables_catalog(monkeypatch):
+    monkeypatch.setenv("KB_MANAGED_SKILLS", "  \n")
+    assert load_config().managed_skills == ()
+
+
+@pytest.mark.asyncio
+async def test_index_failure_only_withdraws_managed_skills(config, tmp_kb, tmp_path, monkeypatch):
+    import sqlite3
+
+    from tests.test_agora_mcp import _app
+
+    app = _app(tmp_kb, config.kb_index_path, tmp_path)
+    async with Client(app, extensions=[SkillsClientExtension()]) as client:
+        assert len(await client.list_skills()) == 4
+
+        def unavailable():
+            raise sqlite3.OperationalError("index unavailable")
+
+        monkeypatch.setattr(app._dolympus_state.idx, "_connect", unavailable)
+        bundled = "skill://agora-coordinate/SKILL.md"
+        assert {s.frontmatter.name for s in await client.list_skills()} == {
+            "agora-coordinate", "agora-decisions", "agora-handover",
+        }
+        assert await client.read_resource(bundled)
+        with pytest.raises(MCPError):
+            await client.read_resource(URI)
+        assert (await client.call_tool("kb_skill_get", PIN)).data == {"status": "unavailable"}

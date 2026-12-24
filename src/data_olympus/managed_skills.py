@@ -38,7 +38,7 @@ _PINS = TypeAdapter(list[SkillPin])
 
 def load_pins(raw: str) -> tuple[SkillPin, ...]:
     try:
-        pins = _PINS.validate_json(raw or "[]")
+        pins = _PINS.validate_json(raw.strip() or "[]")
         if len(pins) <= 32 and len({p.name for p in pins}) == len(pins):
             return tuple(pins)
     except ValidationError:
