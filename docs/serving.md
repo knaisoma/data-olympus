@@ -207,6 +207,11 @@ folder, or pointing the two path settings elsewhere, is optional.
 
 ## MCP skills
 
+With `KB_MANAGED_SKILLS=team`, teams manage [KB skills](managed-skills.md) through
+the instruction review process and link to exact revisions using `skill_refs`.
+The default writable paths include `skills/kb-<name>/SKILL.md`. When overriding
+`KB_INDEXED_PREFIXES`, include `skills/` to allow proposals there.
+
 Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
 The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta
 Skills extension and the standard resource methods. Both tool discovery modes
@@ -1106,8 +1111,22 @@ status class AND validity window AND not-inbox AND not-graph-excluded.
 `kb_consult` passes `in_force=true` on its internal retrieval unconditionally
 (not a caller-facing parameter): the enforcement surface must never present an
 unreviewed, retired, expired/upcoming, memory-inbox, or graph-excluded
-document as a governing rule for a code/architectural decision. See
-`docs/enforcement.md`.
+document as a governing rule for a code/architectural decision.
+[Scoped consultations](enforcement.md#scoped-consultations) apply this same
+filter to mandatory IDs and optional matches. See also
+[review-only feedback](enforcement.md#review-only-feedback).
+
+**Exclusion counts.** Compact and verbose responses to `in_force=true`
+include `in_force_exclusions`. The counters cover matches from primary text
+search, query expansion, the trigram fallback when it runs, and semantic
+matches at or above the configured cosine threshold. They respect other
+explicit search filters and count matches before ranking and result limits.
+Expired and upcoming matches count toward the validity window. A document
+matching multiple paths or failing multiple checks contributes once under
+the first applicable reason. The reason order is `inbox`, `status_class`,
+`validity_window`, then `supersession_graph`. If the only match was superseded
+by an in-force document, the response has zero hits and `supersession_graph: 1`.
+The field contains aggregate counts and appears when the search runs retrieval.
 
 **Computed `in_force` on served responses.** A verbose (`verbose=true`)
 `kb_get` response and each verbose `kb_search` hit carry a computed

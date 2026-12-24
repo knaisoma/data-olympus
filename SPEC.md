@@ -20,7 +20,7 @@ The result is a format that is portable and human-readable at rest (plain files,
 
 **Bundle.** A self-contained directory tree of markdown concept files, optionally accompanied by an `index.md` per directory, a root `log.md`, and a root `index.md` carrying version metadata. A bundle may be shipped as a git repository, a tarball, or a subdirectory inside a larger repository.
 
-**Concept.** A single markdown file that represents one unit of knowledge: a standard, a decision, a workflow, a project record, a memory entry, or a reference document.
+**Concept.** A single markdown file that represents one unit of knowledge: a standard, a decision, a workflow, a project record, a memory entry, a reference document, or a skill.
 
 **Concept ID.** The stable symbolic identifier stored in the `id` frontmatter field (for example, `STD-U-001` or `ADR-002`). This is explicitly decoupled from the file path: renaming or reorganizing a file does not change its ID.
 
@@ -77,7 +77,7 @@ The following fields are added by this profile. OKF consumers silently ignore un
 **Required fields** (a concept document that is missing any of these does not conform):
 
 - `id`: stable symbolic identifier (for example, `STD-U-001` or `ADR-002`); decoupled from path so that files can be renamed or reorganized without breaking references.
-- `type`: controlled vocabulary: `standard`, `decision`, `workflow`, `project`, `memory`, `reference`. Unknown values are a validation error against this spec (see section 9), but consumers MUST tolerate them at read time.
+- `type`: controlled vocabulary: `standard`, `decision`, `workflow`, `project`, `memory`, `reference`, `skill`. Unknown values are a validation error against this spec (see section 9), but consumers MUST tolerate them at read time.
 - `status`: lifecycle state: `draft`, `active`, `deprecated`, `superseded`, `proposed`, `accepted`, `rejected`. Standards and most concepts follow draft to active to deprecated; decisions (ADRs) follow proposed to accepted to superseded, deprecated, or rejected.
 - `tier`: scope classification: `T1`, `T2`, `T3`, `T4`, `meta`.
 
@@ -340,7 +340,7 @@ These three are mirrored as the `kb_consult`, `kb_gate_check`, and `kb_complianc
 
 1. Every `.md` file in the bundle that is not a reserved filename (`index.md`, `log.md`, `template.md`) contains a parseable YAML frontmatter block (a valid YAML mapping between opening and closing `---` delimiters at the top of the file).
 2. Every such non-reserved concept document contains all four required fields (`id`, `type`, `status`, `tier`) with values from their respective controlled vocabularies:
-   - `type`: one of `decision`, `memory`, `project`, `reference`, `standard`, `workflow`.
+   - `type`: one of `decision`, `memory`, `project`, `reference`, `skill`, `standard`, `workflow`.
    - `status`: one of `draft`, `active`, `deprecated`, `superseded`, `proposed`, `accepted`, `rejected`.
    - `tier`: one of `T1`, `T2`, `T3`, `T4`, `meta`.
 

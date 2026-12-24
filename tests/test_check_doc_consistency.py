@@ -168,7 +168,7 @@ def _write_bundle(
 
 _IN_SYNC_TYPE_LINE = (
     "`type`: controlled vocabulary: `standard`, `decision`, `workflow`, "
-    "`project`, `memory`, `reference`. Unknown values are an error."
+    "`project`, `memory`, `reference`, `skill`. Unknown values are an error."
 )
 
 
@@ -178,7 +178,7 @@ def test_check_doc_consistency_passes_when_in_sync(tmp_path: Path) -> None:
         spec_type_line=_IN_SYNC_TYPE_LINE,
         adoption_type_line=(
             "`type`: one of `standard`, `decision`, `workflow`, `project`, "
-            "`memory`, `reference`."
+            "`memory`, `reference`, `skill`."
         ),
     )
     assert check_doc_consistency(tmp_path) == []
@@ -190,11 +190,11 @@ def test_check_doc_consistency_detects_drift_in_spec(tmp_path: Path) -> None:
         # Drops 'reference', adds a stale 'obsolete-type'.
         spec_type_line=(
             "`type`: controlled vocabulary: `standard`, `decision`, `workflow`, "
-            "`project`, `memory`, `obsolete-type`. Unknown values are an error."
+            "`project`, `memory`, `obsolete-type`, `skill`. Unknown values are an error."
         ),
         adoption_type_line=(
             "`type`: one of `standard`, `decision`, `workflow`, `project`, "
-            "`memory`, `reference`."
+            "`memory`, `reference`, `skill`."
         ),
     )
     errors = check_doc_consistency(tmp_path)
@@ -211,7 +211,7 @@ def test_check_doc_consistency_detects_drift_in_adoption_doc(tmp_path: Path) -> 
         # adoption.md forgot to add 'memory' when it was introduced.
         adoption_type_line=(
             "`type`: one of `standard`, `decision`, `workflow`, `project`, "
-            "`reference`."
+            "`reference`, `skill`."
         ),
     )
     errors = check_doc_consistency(tmp_path)
@@ -226,7 +226,7 @@ def test_check_doc_consistency_detects_tier_drift_in_spec(tmp_path: Path) -> Non
         spec_type_line=_IN_SYNC_TYPE_LINE,
         adoption_type_line=(
             "`type`: one of `standard`, `decision`, `workflow`, `project`, "
-            "`memory`, `reference`."
+            "`memory`, `reference`, `skill`."
         ),
         # Drops 'meta' from the tier enum restatement.
         spec_tier_line="`tier`: one of `T1`, `T2`, `T3`, `T4`.",
@@ -241,7 +241,7 @@ def test_check_doc_consistency_detects_tier_drift_in_spec(tmp_path: Path) -> Non
 def test_check_doc_consistency_detects_reserved_drift(tmp_path: Path) -> None:
     _write_bundle(tmp_path, spec_type_line=_IN_SYNC_TYPE_LINE, adoption_type_line=(
         "`type`: one of `standard`, `decision`, `workflow`, `project`, "
-        "`memory`, `reference`."
+        "`memory`, `reference`, `skill`."
     ))
     spec_path = tmp_path / "SPEC.md"
     text = spec_path.read_text(encoding="utf-8")

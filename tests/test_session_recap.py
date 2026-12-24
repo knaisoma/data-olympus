@@ -16,10 +16,9 @@ class _FakeIndex:
 
     maintenance_state = None
 
-    def search(self, **kwargs):  # noqa: ANN003, ARG002
-        class _R:
-            hits: list = []
-        return _R()
+    def health(self) -> dict[str, str]:
+        return {"source_commit": "test-corpus"}
+
 
 
 def _audit(tmp_path):

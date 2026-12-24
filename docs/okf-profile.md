@@ -68,7 +68,7 @@ lint coverage; the table's lint column is authoritative per field.
 | Field | Required? | Lint severity if violated | Notes |
 |---|---|---|---|
 | `id` | Yes | error (missing) | Stable symbolic identifier, decoupled from path (`SPEC.md` section 4.2). |
-| `type` | Yes | error (missing or not in `{decision, memory, project, reference, standard, workflow}`) | Controlled vocabulary, `format.validate.TYPES`. |
+| `type` | Yes | error (missing or not in `{decision, memory, project, reference, skill, standard, workflow}`) | Controlled vocabulary, `format.validate.TYPES`. |
 | `status` | Yes | error (missing or not in `{draft, active, deprecated, superseded, proposed, accepted, rejected}`) | `format.validate.STATUSES`; lint-required since the `0.1` draft. What v0.4.0 added (issue #114) is write-path enforcement for new documents; see the note below. |
 | `tier` | Yes | error (missing or not in `{T1, T2, T3, T4, meta}`); warning when it disagrees with the path taxonomy (a declared `category` is checked the same way) | `format.validate.TIERS`. The index honours a declared value; the write blocklist classifies by path (issue #304). |
 | `applies_when` | Recommended | none today (see caveat below) | Highest-weight indexed field for `kb_search`; feeds the abstention gate. Not yet in `kb lint`'s checked field set. |

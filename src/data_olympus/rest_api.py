@@ -10,6 +10,9 @@ import anyio
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from data_olympus.agora.transport import local_request
+from data_olympus.consult_scope import ConsultScope
+from data_olympus.feedback import Vote
+from data_olympus.managed_skills import can_read as can_read_skills
 from data_olympus.principals import (
     CAP_BOOTSTRAP,
     CAP_PROPOSE,
@@ -955,8 +958,16 @@ def register_routes(
                 ["workspace", "intent", "source_session", "agent_identity", "trigger"],
             )) is not None:
                 return bad
+            try:
+                scope = (ConsultScope.model_validate(body["scope"])
+                         if body.get("scope") is not None else None)
+            except ValueError:
+                return JSONResponse({"error": "Invalid consult scope"}, status_code=400)
             resp = await _offload(
                 kb_consult_fn,
+                skill_pins=(state.config.managed_skills if can_read_skills(
+                    principal, local_request(request)) else ()),
+                scope=scope, policy=state.config.consult_scopes, feedback=state.feedback,
                 idx=state.idx, classifier=state.classifier, ledger=state.ledger,
                 workspace=body["workspace"], intent=body.get("intent", ""),
                 source_session=body["source_session"],
@@ -975,6 +986,37 @@ def register_routes(
                 principal=principal,
             )
             return JSONResponse(resp.model_dump(exclude_none=True))
+
+        if state.feedback is not None:
+            feedback_store = state.feedback
+
+            @app.custom_route("/api/v1/consult/feedback", methods=["POST"])
+            async def consult_feedback(request: Request) -> JSONResponse:
+                import time
+
+                principal, denied = _authorize(request, registry, CAP_RECORD_EVENT)
+                if denied is not None:
+                    return denied
+                if (throttled := _rate_limited(state, request, principal)) is not None:
+                    return throttled
+                body, big = await _read_json_capped(request, state.config.max_body_bytes)
+                if big is not None:
+                    return big
+                try:
+                    vote = Vote.model_validate(body)
+                except ValueError:
+                    return JSONResponse({"error": "Invalid vote"}, status_code=400)
+                recorded = await _offload(feedback_store.submit, principal, vote, time.time())
+                return JSONResponse({"recorded": recorded})
+
+            @app.custom_route("/api/v1/consult/feedback", methods=["GET"])
+            async def feedback_summary(request: Request) -> JSONResponse:
+                principal, denied = _authorize(request, registry, CAP_RESOLVE)
+                if denied is not None:
+                    return denied
+                if (throttled := _rate_limited(state, request, principal)) is not None:
+                    return throttled
+                return JSONResponse(await _offload(feedback_store.summary, principal))
 
         @app.custom_route("/api/v1/gate/check", methods=["POST"])
         async def gate_check(request: Request) -> JSONResponse:

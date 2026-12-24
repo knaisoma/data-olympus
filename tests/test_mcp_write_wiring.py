@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 from fastmcp import Client
 
@@ -74,6 +75,43 @@ async def test_mcp_consult_rate_limited(tmp_git_kb: Path, tmp_path: Path) -> Non
             "source_session": "s", "agent_identity": "claude",
         })
         assert "rejected_rate_limited" in str(res)
+
+
+@pytest.mark.asyncio
+async def test_search_diagnostics_and_consult_receipt_wire_parity(
+    tmp_git_kb: Path, tmp_path: Path,
+) -> None:
+    app = _app_with_pipeline(tmp_git_kb, tmp_path)
+    async with Client(app) as client:
+        consult = await client.call_tool("kb_consult", {
+            "workspace": "example-project", "intent": "schema convention for worktree",
+            "source_session": "s", "agent_identity": "claude",
+        })
+        mcp_audit = (await client.call_tool("kb_audit", {})).data
+        mcp_search = (await client.call_tool("kb_search", {
+            "query": "worktree", "in_force": True,
+        })).data
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app.http_app()), base_url="http://test",
+        ) as rest:
+            response = await rest.get("/api/v1/audit")
+            assert response.status_code == 200
+            assert response.json() == mcp_audit
+            response = await rest.get(
+                "/api/v1/search", params={"q": "worktree", "in_force": "true"},
+            )
+            assert response.status_code == 200
+            assert response.json() == mcp_search
+
+    event = next(e for e in mcp_audit["events"] if e["event_type"] == "consult")
+    rule_ids = [rule["id"] for rule in consult.data["rules"]]
+    assert rule_ids
+    assert event["rule_ids"] == rule_ids
+    assert event["kb_commit"] == mcp_search["source_commit"]
+    assert [revision["id"] for revision in event["rule_revisions"]] == rule_ids
+    assert mcp_search["in_force_exclusions"] == {
+        "inbox": 0, "status_class": 0, "validity_window": 0, "supersession_graph": 0,
+    }
 
 
 @pytest.mark.asyncio

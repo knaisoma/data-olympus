@@ -71,6 +71,8 @@ WRITE_TOOL_CAPABILITY: dict[str, str] = {
     "kb_resolve_pending": CAP_RESOLVE,
     "kb_bootstrap_project": CAP_BOOTSTRAP,
     "kb_record_event": CAP_RECORD_EVENT,
+    "kb_consult_feedback": CAP_RECORD_EVENT,
+    "kb_feedback_summary": CAP_RESOLVE,
 }
 
 # Agora MCP tools mapped to the capability they require. Checked by the MCP

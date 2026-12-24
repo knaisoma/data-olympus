@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from data_olympus.format.frontmatter import parse_frontmatter
 from data_olympus.format.validate import RESERVED, TIERS, TYPES, is_inbox_path
+from data_olympus.managed_skills import MAX_BYTES, skill_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -662,13 +663,26 @@ def validate_postimage(
     # 1. Frontmatter must parse. parse_frontmatter raises ValueError on an
     # unterminated block or a non-mapping block; either is a hard reject.
     try:
-        fm, _body = parse_frontmatter(postimage)
+        fm, body = parse_frontmatter(postimage)
     except ValueError as exc:
         return ValidationResult(
             ok=False,
             errors=({"field": "frontmatter", "code": "invalid_frontmatter",
                      "message": str(exc)},),
         )
+
+    name = skill_name(target_path)
+    if name or fm.get("type") == "skill":
+        description = fm.get("description")
+        if (not name or fm.get("name") != name or fm.get("id") != name
+                or fm.get("type") != "skill" or not isinstance(description, str)
+                or not description.strip() or not body.strip()
+                or len(postimage.encode()) > MAX_BYTES):
+            errors.append({
+                "field": "skill", "code": "invalid_skill",
+                "message": "use skills/kb-<name>/SKILL.md with matching id and name, "
+                           "type skill, description and body (32 KiB maximum)",
+            })
 
     # 2. Enum values, when present, must be in vocabulary. Reserved files are
     # schema-exempt from this check (but NOT from the duplicate-id check below).
