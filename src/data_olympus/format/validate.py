@@ -12,7 +12,7 @@ from .provenance import generated_problems, has_content_change_time
 if TYPE_CHECKING:
     from .document import Document
 
-TYPES = frozenset({"standard", "decision", "workflow", "project", "memory", "reference"})
+TYPES = frozenset({"standard", "decision", "workflow", "project", "memory", "reference", "skill"})
 STATUSES = frozenset(
     {"draft", "active", "deprecated", "superseded", "proposed", "accepted", "rejected"}
 )

@@ -249,3 +249,38 @@ async def test_same_session_reclaim_clears_stop_notice(tmp_kb, tmp_index_path, t
                 assert not done["session_notices"]
             beat = await post(AGENT, "session_heartbeat", session=sid)
             assert not beat["session_notices"] and not beat["pause_required"]
+
+
+async def test_inbox_version_tracks_reviewed_thread(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        async def post(user, operation, **args):
+            response = await c.post(ROOT + operation, headers=user, json=args)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        await post(ANA, "contact", action="request", other="ben")
+        await post(BEN, "contact", action="accept", other="ana")
+        question = (await post(ANA, "post", scope="universal", kind="question",
+                               audience="participant:ben", title="Review?", body="First"))["thread"]
+        tid = question["id"]
+        initial = (await post(BEN, "inbox"))["items"][0]
+        read = (await post(BEN, "thread_get", thread_id=tid))["thread"]
+        assert initial["thread_id"] == tid
+        assert initial["version"] == read["version"] == 0
+
+        await post(ANA, "reply", thread_id=tid, body="Second")
+        changed = (await post(BEN, "inbox"))["items"][0]
+        assert changed["version"] == read["version"] + 1
+        stale = await c.post(ROOT + "mark_seen", headers=BEN, json={
+            "thread_ids": [tid], "expected_version": read["version"]})
+        assert stale.status_code == 409
+        assert (await post(BEN, "inbox"))["items"][0]["unseen"] is True
+
+        latest = (await post(BEN, "thread_get", thread_id=tid))["thread"]
+        assert latest["version"] == changed["version"]
+        marked = await post(BEN, "mark_seen", thread_ids=[tid], expected_version=latest["version"])
+        assert marked["marked"] == 1
+        pending = (await post(BEN, "inbox"))["items"][0]
+        assert pending["reason"] == "question_to_you" and pending["unseen"] is False
+        assert pending["version"] == latest["version"]

@@ -12,6 +12,20 @@ and the unattended merges, recuts and pushes of the pipeline. The old-path
 workflows `rc-publish.yml`, `tag-release.yml` and `set-channel.yml` were
 retired in 2026-10.
 
+## RC16 recovery
+
+The [RC15 build](https://github.com/knaisoma/data-olympus/actions/runs/51655607179)
+stopped at the pause check before artifact upload. The
+[publisher](https://github.com/knaisoma/data-olympus/actions/runs/51655863042)
+skipped that build. RC15 remains unpublished. Leave both runs untouched.
+
+The version engine counts the [RC15 source commit](https://github.com/knaisoma/data-olympus/commit/2e0cc7b0b560cdbe76d2ec5672bb984ec0d64307)
+even though publication stopped. A single squash on that parent yields
+`0.13.0-rc.16`. Verify the complete recovery change against that parent,
+including the changes inherited from [#633](https://github.com/knaisoma/data-olympus/pull/633).
+Apply the prerequisites below before merging. Only the first push build
+on the reviewed parent can upload artifacts for RC16.
+
 ## Activation prerequisites (MUST)
 
 These carry the R8 boundary ("code merged to `release/new` must never run with

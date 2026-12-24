@@ -151,6 +151,116 @@ frontmatter claims. A document with no `status` field (or one outside the
 in-force class) is likewise never returned here, even though it may still
 surface via plain `kb_search`/`kb_get`.
 
+## Scoped consultations
+
+When a release review always needs the rollback rule, a search for the feature
+name may miss it. An operator can name that rule in `KB_CONSULT_SCOPES`.
+The server looks up required IDs directly before ranking other results.
+
+For example, set the variable to this JSON after reviewing the referenced IDs.
+
+```json
+[
+  {"required": ["STD-U-001"]},
+  {"workspace": "shop", "stacks": ["python"], "required": ["SHOP-001"]},
+  {"workspace": "shop", "component": "checkout", "step": "release",
+   "required": ["CHECKOUT-ROLLBACK"]}
+]
+```
+
+With a policy, include an entry for each supported workspace and component
+pair. Omit `component` for the workspace itself. An omitted `step` matches
+every step. If a component has only a release entry, requesting another step
+for that component returns `unknown_scope`. All matching entries contribute
+requirements and stacks, including
+the global and workspace entries. The combined limit is 100 distinct required
+IDs and 16 stacks per selection. Invalid configuration fails at startup.
+
+Pass this object to `kb_consult` or `POST /api/v1/consult`.
+
+```json
+{
+  "workspace": "shop",
+  "source_session": "release-check",
+  "agent_identity": "reviewer",
+  "intent": "Can the new checkout go live?",
+  "scope": {"component": "checkout", "step": "release", "limit": 5}
+}
+```
+
+* Omit `scope` for the existing behavior. With a scope, an explicit consult
+  searches even when the intent has no classifier keyword. The classifier
+  still determines `is_governed_decision` and intent coverage. Scope selects
+  guidance within the caller's corpus. It provides no access control.
+* Use a workspace slug, with an optional component slug. Steps are `general`
+  (default), `plan`, `design`, `implement`, `test`, `review`, `release` and
+  `operate`. Slugs start with an ASCII letter, digit or underscore and can
+  also contain dots and hyphens, up to 100 characters.
+* The scope includes `universal/`, `decisions/`, `workflows/`, the selected
+  `tech-stacks/<stack>/` trees, the project and only the named component.
+  With no policy, scoped searches work without stacks or mandatory IDs.
+* The first entries of `rules` match `required_ids` in order, from universal
+  through stack, project and component. They have a neutral score. Read
+  the full rule with `kb_get` before applying it. Optional hits follow.
+  The optional filters `tier` (`T1` through `T4`), `doc_type` and `limit`
+  (1 through 100, default 5) leave the required set intact.
+* If `truncated` is true, repeat the request with a larger `scope.limit`
+  and set `scope.expected_commit` to the returned `kb_commit`. The expanded
+  result replaces the first one. At 100, narrow the optional filters or
+  query. A local bundle without Git uses its index generation as the revision.
+* Stop on `unresolved`. For `revision_changed`, consult again from scratch.
+  Check the selection for `unknown_scope`, `empty_query` or
+  `explicit_required`. Ask the operator to resolve `required_unavailable`,
+  `required_conflict`, `policy_limit` or `index_unavailable`.
+  Conflict detection uses declared `contradicts` edges between required
+  IDs. Both sides of a conflict remain visible for review. Other unresolved
+  results return no rules. All unresolved results have zero TTL, create no
+  ledger entry and grant no new clearance. An enabled audit log records a separate
+  `consult_unresolved` event. An unresolved consult leaves earlier clearance
+  for the same session and workspace unchanged until its original expiry.
+  The default intent gate still checks action coverage. In legacy `pair` mode,
+  prior clearance covers the pair for its remaining lifetime.
+
+## Review-only feedback
+
+Feedback is off by default. To enable it on an authenticated writable
+server, point `KB_CONSULT_FEEDBACK_PATH` at a dedicated SQLite file in a
+private state directory outside the corpus, for example
+`/state/feedback/consult.db`. Use a separate principal for each person and
+agent. Voting requires `record_event` and summary access requires `resolve`.
+Read-only replicas omit both tools and routes.
+
+1. For a scoped consult, request `"feedback": true` inside `scope`. If
+   eligible, the caller receives a private `feedback_receipt` bound to
+   the authenticated principal and returned document revisions. Receipts
+   live in that server process for up to one hour or 1,024 consultations
+   requesting feedback. Consult again after a restart or if the receipt
+   expires. Keep the receipt private.
+2. Submit the following object as the `vote` argument to
+   `kb_consult_feedback`, or as the body of `POST /api/v1/consult/feedback`.
+   Use the returned receipt and one ID from `rules`.
+
+   ```json
+   {"receipt": "<feedback_receipt>", "document": "CHECKOUT-ROLLBACK",
+    "rating": "helpful", "reason": "useful_example"}
+   ```
+
+   Ratings are `helpful` and `unhelpful`. Reasons are `wrong_scope`,
+   `outdated`, `unclear`, `useful_example` and `other` (default).
+   Check `recorded` before relying on submission.
+3. Review `kb_feedback_summary` or `GET /api/v1/consult/feedback` weekly.
+   The report shows the 100 most common groups by document ID, content
+   hash, lifecycle step, principal kind, rating and reason. Check
+   `truncated` for omitted groups. Compare recurring concerns against
+   the current revision with `kb_get` and use `kb_curate` to plan edits.
+
+The latest vote per principal, document revision and step replaces earlier
+votes. The private file retains those votes and a hash of each principal's
+kind and name until the operator removes the data. Treat it as sensitive.
+The store omits prompts, session IDs, receipt tokens and free text.
+Missing votes convey no preference. Ratings never change ranking, governing
+rules, gate clearance or approvals.
+
 ## Server endpoints
 
 - `POST /api/v1/consult`: record a consultation for `(source_session, workspace)`
@@ -159,6 +269,7 @@ surface via plain `kb_search`/`kb_get`.
   - `intent`
   - `source_session`
   - `agent_identity`
+  - `scope` (optional object, see [Scoped consultations](#scoped-consultations))
   - `trigger` (optional; `"explicit"` default, or `"prompt_hook"` for an
     installer auto-consult; see the gate policy above). Omitting it is treated as
     `"explicit"` for backward compatibility.
@@ -180,8 +291,8 @@ surface via plain `kb_search`/`kb_get`.
 The same three are exposed as the `kb_consult`, `kb_gate_check`, and
 `kb_compliance` MCP tools.
 
-Over REST, each body field named above must be a JSON string when present, and
-only `action_path` may also be null, matching the MCP tools' typed parameters.
+Over REST, `scope` accepts an object or null. The other fields must be JSON
+strings when present, with null also accepted for `action_path`.
 Any other value is refused with HTTP 400 naming the field, and nothing is
 recorded (issue #310). `kb_audit` and `kb_compliance` (MCP and REST) skip an
 audit line they cannot read, such as one an earlier release accepted with a
@@ -234,7 +345,7 @@ tiers below are honest about what each surface can and cannot block.
 | OpenCode | hard (with caveat) | `tool.execute.before` plugin throws to abort governed `edit`/`write`/`patch`/`multiedit`/`bash`. See caveats below. |
 | Copilot CLI | soft | Managed instructions block (advisory) plus MCP; compliance is observed via the audit log, not blocked. |
 | Copilot IDE | soft | Managed instructions block in `.github/copilot-instructions.md` (advisory + audit, not blocking). Repo-scoped. |
-| Antigravity | deferred (unsupported) | No documented local hook/instructions/MCP surface. See below. |
+| Antigravity | hard (with caveat) | PreToolUse hook blocks governed `write_file`/`edit_file`/`run_command` (JSON-stdout deny, exit 0). User/workspace hooks fail open on execution errors. See below. |
 
 ### Install commands
 
@@ -244,6 +355,7 @@ kb enforce install --agent gemini       # hard, ~/.gemini/settings.json
 kb enforce install --agent opencode     # hard, ~/.config/opencode/plugin/
 kb enforce install --agent copilot-cli  # soft, ~/.copilot/copilot-instructions.md
 kb enforce install --agent copilot-ide  # soft, .github/copilot-instructions.md (current repo)
+kb enforce install --agent antigravity  # hard, ~/.gemini/config/hooks.json (merges)
 
 kb enforce install --all                # install every supported provider at once
 kb enforce status                       # fans out across all agents, one line each
@@ -251,12 +363,12 @@ kb enforce status                       # fans out across all agents, one line e
 
 `kb enforce status` with no `--agent` reports the install state, tier, and
 version for every registered provider. `kb enforce install --all` installs
-every supported provider into its default target and skips the unsupported
-ones (Antigravity), printing a per-agent tier summary. The command returns a
-nonzero exit code if a supported provider fails. Other providers may already
-be installed. If OpenCode is unavailable or its version cannot be detected,
-set `KB_OPENCODE_MAJOR=1` or `2` to match your target installation and retry.
-Use `--agent` to install a single provider instead.
+every supported provider into its default target and skips any provider that
+is later registered as unsupported again, printing a per-agent tier summary.
+The command returns a nonzero exit code if a supported provider fails. Other
+providers may already be installed. If OpenCode is unavailable or its version
+cannot be detected, set `KB_OPENCODE_MAJOR=1` or `2` to match your target
+installation and retry. Use `--agent` to install a single provider instead.
 
 ### Codex trust note
 
@@ -299,12 +411,29 @@ CWD-dependent side effect, unlike the home-rooted providers (Claude, Codex,
 Gemini, OpenCode, Copilot CLI) whose targets live under `~`. Run `--all` from
 the repo whose Copilot IDE instructions you intend to manage.
 
-### Antigravity (deferred)
+### Antigravity (hard, with a fail-open caveat)
 
-Antigravity is unsupported. It exposes no documented local hook, instructions,
-or MCP surface, so there is nothing for the installer to wire. `kb enforce`
-reports it as unsupported and `--all` skips it. Revisit when Google publishes
-an extensibility API.
+Run `kb enforce install --agent antigravity` to install a named hook in
+`~/.gemini/config/hooks.json`. To test one workspace, use
+`--settings .agents/hooks.json` with install, doctor and uninstall from the
+project root. An existing hook with the same name keeps its name and handlers.
+The installer picks an unused name and uninstall removes only tagged handlers.
+
+`PreInvocation` consults the KB before each model call. The same prompt can
+appear in several calls. Automatic consultations provide context. Only an
+explicit consultation with matching coverage clears the gate.
+`PreToolUse` matches `write_file`, `edit_file` and `run_command` by exact name.
+The dispatcher blocks an action by exiting successfully and returning
+`{"decision":"deny","reason":"..."}` with the server's explanation.
+
+The [Antigravity hook contract](https://antigravity.google/docs/hooks/)
+documents that user and workspace hooks can fail open on execution errors.
+A missing dispatcher, timeout or invalid response can let the action proceed.
+Error handling [varies by CLI version](https://antigravity.google/docs/changelog/).
+Run `kb enforce doctor --agent antigravity` after installation or upgrades.
+It checks the endpoint, the enabled gate, the matcher, the installed command
+and version, and whether the dispatcher is executable and outside a temporary
+worktree. Use `/hooks` in the client to confirm it loaded the entry.
 
 ## Leaving a capped instruction file
 
@@ -335,6 +464,7 @@ To migrate:
 | Gemini | `BeforeAgent` prompt hook injects the governing rules | `BeforeTool` hook denies a governed edit until an explicit consult covers it (hard) |
 | OpenCode | No prompt hook; the agent relies on the pointer and its own `kb_consult` calls | `tool.execute.before` plugin aborts a governed edit until an explicit consult covers it (hard, with caveats) |
 | Copilot CLI, Copilot IDE | No prompt hook; a managed instructions block asks the agent to consult | Advisory only (soft): nothing blocks an edit, and compliance is observed through the audit log |
+| Antigravity | `PreInvocation` injects any governing rules returned by the prompt consultation | `PreToolUse` hook denies a governed edit until an explicit consult covers it (hard, but user/workspace hooks fail open on execution errors) |
 
 For the soft tier, the pointer in the instructions block is the delivery
 mechanism, so keep it clear and short there. Copilot teams get the corpus and
@@ -355,13 +485,16 @@ the consult habit in the instruction file as the backstop for this case.
 ### Why it exists
 
 Some agents cannot be hard-gated locally. Closed IDE apps such as
-Copilot-in-VS-Code and Antigravity expose no local hook, instructions, or MCP
+Copilot-in-VS-Code expose no local hook, instructions, or MCP
 surface that the installer can wire, so a PreToolUse-style deny is impossible
 for them. What every agent does share is git: every governed change eventually
 becomes a commit. Git is therefore the common chokepoint. The detection floor
 uses it not to block (the gating tiers above already do that where they can)
 but to detect governed changes that have no consultation on record and report
 them, so an un-hookable agent's work is at least observable after the fact.
+It is also the backstop for gated agents whose hooks fail open (Antigravity
+user/workspace hooks): a crashed dispatcher leaves no block, but the commit
+still lands in git.
 
 ### `kb enforce report` (alias `data-olympus report`)
 

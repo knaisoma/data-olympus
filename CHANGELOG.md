@@ -14,6 +14,14 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Agora inbox](docs/agora.md) items now include the thread version so clients can spot changes since their last review (#637).
+
+* [KB-managed skills](docs/managed-skills.md) let teams propose, update and retire procedures through the instruction review workflow. Approved revisions publish on reindex in team mode. Instructions can reference exact revisions. The default write paths now include `skills/kb-<name>/SKILL.md`. Explicit prefix lists still control writes, with `SKILL.md` under `skills/` reserved for team skills (#635).
+
+* [Scoped consultations](docs/enforcement.md#scoped-consultations) return reviewed requirements before ranked matches and let callers expand optional results against the same corpus revision (#629).
+
+* [Optional feedback](docs/enforcement.md#review-only-feedback) lets people and agents rate the document revisions they received. Curators can review the counts without changing ranking or enforcement (#630).
+
 * In-force searches explain empty or partial results with query-scoped [exclusion counts](docs/serving.md#in_force-hard-in-force-filter). Exact ID lookups use the same filters and corpus revision as text search. A matching document counts once across the active retrieval paths (#560, #571).
 
 * [Consult audit receipts](docs/enforcement.md) record the returned rule IDs in order, the corpus commit that served them, and a content hash for each returned rule (#579, #582).
@@ -30,6 +38,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 * [Agora](docs/agora.md) lets people and agents ask questions, exchange work, record decisions and catch up on activity. It supports concurrent sessions, claim approvals, progress checkpoints and recovery of stalled work. The MCP tools and REST endpoints share permissions. A resumable event stream powers the optional local watcher, channel bridge and session reminders. Agora is available by default on writable servers. Choose alerts, automatic joining or discussion replies for one project or all projects in **Preferences**. Turn it off for yourself there or set `KB_AGORA_ENABLED=off` for the whole instance (#492).
 
+* `kb enforce` now supports Antigravity (#574, #578). It checks governed writes, edits and commands before execution, preserves user hooks, and reports inactive gates through `doctor`. Check the [installation caveat](docs/enforcement.md#per-agent-providers) for clients that continue after hook errors.
 * `KB_STATUS_EXEMPT_PATHS` declares indexed files (comma-separated globs) that are exempt from the missing-status check, such as root files the write gate refuses and files that tools read verbatim. `kb_health` reports them as `status_exempt` instead of `missing_status`, and `kb_health(verbose=True)` lists them. With nothing configured, nothing changes (#523).
 
 ### Changed

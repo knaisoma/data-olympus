@@ -48,7 +48,7 @@ GOVERNED_COMMAND_PATTERNS: tuple[str, ...] = (
 # Tools (lowercase) that write file content and nothing else. Their content is
 # data, not a command, so the path decides whether the action is governed.
 FILE_WRITE_TOOLS: frozenset[str] = frozenset({
-    "write", "edit", "multiedit", "notebookedit", "write_file", "replace",
+    "write", "edit", "multiedit", "notebookedit", "write_file", "edit_file", "replace",
 })
 
 # Gate clearance modes (KB_GATE_CLEARANCE, issue #296). "intent": a governed

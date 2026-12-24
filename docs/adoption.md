@@ -30,10 +30,10 @@ uv run data-olympus init <dir>
 ```
 
 This creates the tier directories (`--tiers`, default `universal,tech-stacks,
-projects,decisions,workflows,tooling`), a root `index.md` carrying the
+projects,decisions,workflows,tooling,skills`), a root `index.md` carrying the
 `spec_version`/`okf_version` frontmatter, a `template.md` authoring scaffold,
 and one example document per supported `type` (`standard`, `decision`,
-`workflow`, `project`, `memory`, `reference`), including a real
+`workflow`, `project`, `memory`, `reference`, `skill`), including a real
 `superseded`/`superseded_by`/`supersedes` pair and `applies_when` trigger
 metadata, so `data-olympus lint`, `data-olympus index`, and `kb search` all
 have something to demo against immediately. The command refuses to write into
@@ -48,7 +48,7 @@ Every concept file (every `.md` file that is not `index.md`, `log.md`, or
 - `id`: a stable, globally unique identifier for the concept (e.g.
   `STD-U-001`, `ADR-007`, `WF-onboarding`).
 - `type`: one of `standard`, `decision`, `workflow`, `project`, `memory`,
-  `reference`.
+  `reference`, `skill`.
 - `status`: one of `draft`, `active`, `deprecated`, `superseded`,
   `proposed`, `accepted`, `rejected`.
 - `tier`: one of `T1`, `T2`, `T3`, `T4`, `meta`.

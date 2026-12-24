@@ -56,6 +56,16 @@ from data_olympus.maintenance import (
     MaintenanceState,
     compute_maintenance_state,
 )
+from data_olympus.managed_skills import (
+    MAX_BYTES,
+    MAX_TEAM_SKILLS,
+    SkillPin,
+    SkillPolicy,
+    SkillReference,
+    references,
+    reviewed_skill,
+    skill_name,
+)
 from data_olympus.markdown_parse import ParsedDoc, parse_text_checked
 from data_olympus.trigram import (
     DEFAULT_FALLBACK_THRESHOLD as DEFAULT_TRIGRAM_FALLBACK_THRESHOLD,
@@ -69,6 +79,10 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from fastmcp.skills import Skill
+
+    from data_olympus.consult_scope import Selection
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs (
@@ -427,8 +441,11 @@ class SearchHit:
 class SearchDetails:
     """Optional metadata collected from the same index as the returned hits."""
 
+    selection: Selection | None = None
     collect_exclusions: bool = False
     collect_rule_revisions: bool = False
+    skill_pins: SkillPolicy = ()
+    skill_refs: list[SkillReference] = field(default_factory=list)
     source_commit: str | None = None
     exclusions: dict[str, str] = field(default_factory=dict)
     rule_revisions: list[dict[str, str]] = field(default_factory=list)
@@ -440,6 +457,7 @@ class _SearchRead:
     where: list[str]
     params: list[object]
     diagnostics: _InForceDiagnostics | None
+    selection: Selection | None = None
     vectors: dict[str, list[float]] | None = None
 
 
@@ -478,6 +496,42 @@ def _in_force_filters(today: str) -> list[tuple[str, str, tuple[object, ...]]]:
             (*_IN_FORCE_STATUS_LIST, today, today),
         ),
     ]
+
+
+def _skill_catalog(
+    conn: sqlite3.Connection, pins: SkillPolicy, today: str,
+) -> dict[str, Skill]:
+    """Resolve all approved names on one index snapshot, using the consult lifecycle filters."""
+    if not pins:
+        return {}
+    by_name = {} if pins == "team" else {pin.name: pin for pin in pins}
+    checks = _in_force_filters(today)
+    predicates = " AND ".join(f"({sql})" for _, sql, _ in checks)
+    params = [arg for _, _, args in checks for arg in args]
+    selector = "id GLOB 'kb-*'"
+    if by_name:
+        selector = "id IN (" + ", ".join("?" for _ in by_name) + ")"
+    rows = conn.execute(
+        f"""SELECT id, path, content_markdown FROM docs
+            WHERE {selector} AND type = 'skill' AND status = 'active'
+            AND path = 'skills/' || id || '/SKILL.md'
+            AND length(CAST(content_markdown AS BLOB)) <= ?
+            AND {predicates} ORDER BY id""",
+        [*by_name, MAX_BYTES, *params],
+    )
+    catalog = {}
+    for row in rows:
+        name = skill_name(row["path"])
+        if not name or name != row["id"]:
+            continue
+        text = row["content_markdown"]
+        pin = (SkillPin(name=name, sha256=hashlib.sha256(text.encode()).hexdigest())
+               if pins == "team" else by_name[name])
+        if skill := reviewed_skill(pin, text):
+            catalog[pin.path] = skill
+            if len(catalog) == MAX_TEAM_SKILLS:
+                break
+    return catalog
 
 
 def make_status_reranker(
@@ -993,6 +1047,16 @@ class Index:
             self._embedder = build_embedder(self._embeddings)
         return self._embedder
 
+    def skill_catalog(self, pins: SkillPolicy) -> dict[str, Skill]:
+        """Fresh resolution for discovery and every resource or tool read."""
+        try:
+            with closing(self._connect()) as conn:
+                return _skill_catalog(conn, pins, today_iso())
+        except (sqlite3.Error, OSError):
+            # Withdraw KB guidance without disrupting the bundled Agora workflows.
+            logger.warning("Managed skill index unavailable")
+            return {}
+
     def _connect(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self._db_path)
@@ -1479,6 +1543,45 @@ class Index:
             self._health_cache = None
         return IndexBuildResult(docs_indexed=count, source_commit=source_commit, built_at=now)
 
+    def _required_hits(
+        self, conn: sqlite3.Connection, selection: Selection, today: str,
+    ) -> list[SearchHit]:
+        """Resolve exact IDs before optional facets or ranking, on the same snapshot."""
+        ids = selection.required
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        where, params = self._facet_filters(
+            tier=None, category=None, status=None, in_force=True, doc_type=None, today=today,
+        )
+        selection.restrict(where, params)
+        rows = conn.execute(
+            f"""SELECT * FROM docs WHERE docs.id IN ({marks}) AND {" AND ".join(where)}
+                ORDER BY CASE WHEN path GLOB 'projects/*/components/*' THEN 4
+                              WHEN path GLOB 'projects/*' THEN 3
+                              WHEN path GLOB 'tech-stacks/*' THEN 2 ELSE 1 END, id""",
+            [*ids, *params],
+        ).fetchall()
+        if len(rows) != len(ids):
+            selection.unresolved = "required_unavailable"
+            return []
+        if conn.execute(
+            f"""SELECT 1 FROM edges WHERE rel='contradicts'
+                AND source_id IN ({marks}) AND target_id IN ({marks}) LIMIT 1""",
+            [*ids, *ids],
+        ).fetchone():
+            # SPEC: surface both sides for review. Only clearance is withheld.
+            selection.unresolved = "required_conflict"
+        return [
+            SearchHit(
+                id=row["id"], path=row["path"], title=row["title"] or "",
+                snippet=(row["description"] or row["applies_when"] or "")[:400],
+                score=0.0, status=row["status"], doc_type=row["type"] or "",
+                valid_from=row["valid_from"] or "", valid_until=row["valid_until"] or "",
+                recheck_by=row["recheck_by"] or "", last_verified=row["last_verified"] or "",
+            ) for row in rows
+        ]
+
     def search(
         self,
         query: str,
@@ -1567,14 +1670,20 @@ class Index:
         # unbounded MATCH. ``capped_query`` feeds every later pass that splits
         # the query again (the trigram fallback), so none of them sees the
         # uncapped text either.
+        selection = details.selection if details is not None else None
+        if selection is not None:
+            # One stable optional pool across expansions, including a truncation probe.
+            limit = 101
         primary_terms = list(dict.fromkeys(query.split()))[:MAX_QUERY_TERMS]
         if not primary_terms:
+            if selection is not None:
+                selection.unresolved = "empty_query"
             return []
         capped_query = " ".join(primary_terms)
         expansion_terms: list[str] = []
         if self.query_expander is not None:
             expanded = list(self.query_expander(primary_terms))
-            if not expanded:
+            if not expanded and selection is None:
                 return []
             # The expander keeps the originals first (order-stable), then appends
             # derived terms. Everything not in the original set is an expansion
@@ -1612,6 +1721,24 @@ class Index:
                     in_force=in_force, doc_type=doc_type, today=today,
                     include_expired=include_expired, validity_state=validity_state,
                 )
+                required: list[SearchHit] = []
+                if selection is not None and details is not None:
+                    if details.source_commit in ("", "no-git"):
+                        # A sentinel cannot distinguish rebuilds of a local bundle.
+                        generation = conn.execute(
+                            "SELECT value FROM meta WHERE key = 'index_generation'"
+                        ).fetchone()
+                        details.source_commit = f"index:{generation[0]}" if generation else None
+                    expected = selection.scope.expected_commit
+                    if not details.source_commit or expected not in (
+                        None, details.source_commit,
+                    ):
+                        selection.unresolved = "revision_changed"
+                        return []
+                    required = self._required_hits(conn, selection, today)
+                    if selection.unresolved == "required_unavailable":
+                        return []
+                    selection.optional(base_where, base_params)
                 diagnostics = None
                 if in_force and details is not None and details.collect_exclusions:
                     facets, facet_params = self._facet_filters(
@@ -1679,8 +1806,12 @@ class Index:
             except sqlite3.Error:
                 if details is not None:
                     details.exclusions.clear()
+                if selection is not None:
+                    selection.unresolved = "index_unavailable"
                 return []
-            token = self._search_read.set(_SearchRead(conn, base_where, base_params, diagnostics))
+            token = self._search_read.set(
+                _SearchRead(conn, base_where, base_params, diagnostics, selection)
+            )
             try:
                 # Stage 2c (dense candidate SOURCE, issue #42, reviewer concern 1). Only
                 # when embeddings are configured for this index (guarded on the embedder
@@ -1716,26 +1847,41 @@ class Index:
                 # doing it only inside the reranker branch let search() return more than
                 # ``limit`` hits when embeddings were configured but no reranker was set.
                 final_hits = hits[:limit]
+                if selection is not None:
+                    selection.required_ids = [hit.id for hit in required]
+                    selection.truncated = len(hits) > selection.scope.limit
+                    final_hits = required + hits[:selection.scope.limit]
                 # Stage 4 (surface, issue #110 slice 2): decorate the FINAL (already
                 # truncated) hits with `superseded_by`, purely informational and
                 # computed AFTER ranking/truncation since it has no ranking or
                 # filtering effect (unconditional -- applied regardless of
                 # ``in_force``, same as `freshness`, so a plain search still explains
                 # why a hit is historically superseded).
-                if details is not None and details.collect_rule_revisions and final_hits:
+                if (details is not None and final_hits
+                        and (details.collect_rule_revisions or details.skill_pins)):
                     placeholders = ", ".join("?" for _ in final_hits)
                     rows = conn.execute(
                         f"SELECT id, content_markdown FROM docs WHERE id IN ({placeholders})",
                         [hit.id for hit in final_hits],
                     )
-                    digests = {
-                        row["id"]: hashlib.sha256(row["content_markdown"].encode()).hexdigest()
-                        for row in rows if row["content_markdown"] is not None
-                    }
+                    digests: dict[str, str] = {}
+                    refs: dict[str, list[SkillReference]] = {}
+                    catalog = None
+                    for row in rows:
+                        text = row["content_markdown"]
+                        if text is None:
+                            continue
+                        if details.collect_rule_revisions:
+                            digests[row["id"]] = hashlib.sha256(text.encode()).hexdigest()
+                        if details.skill_pins and "skill_refs" in text:
+                            if catalog is None:
+                                catalog = _skill_catalog(conn, details.skill_pins, today)
+                            refs[row["id"]] = references(row["id"], text, catalog)
                     details.rule_revisions = [
                         {"id": hit.id, "content_sha256": digests[hit.id]}
                         for hit in final_hits if hit.id in digests
                     ]
+                    details.skill_refs = [ref for hit in final_hits for ref in refs.get(hit.id, [])]
                 return self._attach_superseded_by(conn, final_hits)
             finally:
                 self._search_read.reset(token)
@@ -2302,6 +2448,9 @@ class Index:
                 doc_type=doc_type, today=today, include_expired=include_expired,
                 validity_state=validity_state,
             )
+            read = self._search_read.get()
+            if read is not None and read.selection is not None:
+                read.selection.optional(facets, facet_params)
             reason = "NULL"
             params = facet_params
         else:

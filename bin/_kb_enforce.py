@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -296,6 +297,215 @@ def _opencode_major() -> str | None:
         return None
     match = re.match(r"(?:opencode\s+)?(?:version\s+)?v?([12])\.", version.strip(), re.I)
     return match.group(1) if match else None
+ANTIGRAVITY_FAIL_OPEN_NOTE = (
+    "NOTE (antigravity): user/workspace hooks fail OPEN on execution errors "
+    "(non-zero exit, timeout, invalid JSON are logged and ignored, the tool "
+    "call proceeds), unlike the Claude/Codex/Gemini surfaces. Keep the hook "
+    "healthy and run `kb enforce doctor`: it verifies the dispatcher is "
+    "installed, executable, and not worktree-bound. Enterprise-administrator "
+    "hooks are fail-closed; a local install is not."
+)
+
+
+class AntigravityProvider:
+    """Antigravity wires the same dispatcher as the JSON dialects, but its
+    hooks.json schema is namespaced: the file maps hook NAMES to objects whose
+    event keys hold handler lists directly ({name: {Event: [{matcher, hooks} |
+    {command}]}]}, matcher ignored for SessionStart/PreInvocation/Stop), so the
+    shared HookFileProvider (which writes event-keyed block lists under a top
+    'hooks' key) cannot express it. Install merges ONE named entry tagged with
+    the managed marker; uninstall removes only that entry, leaving operator and
+    other product's hooks (the schema's global namespace) untouched.
+    """
+
+    tier = "hard"
+    name = "antigravity"
+    enforce_mode = "hard"
+
+    def default_target(self) -> Path:
+        return Path(_home()) / ".gemini" / "config" / "hooks.json"
+
+    def _hook(self, mode: str) -> dict:
+        # Per-handler timeout (seconds) is explicit rather than the platform
+        # default 30: the dispatcher bounds its own calls (gate 2s, degraded
+        # audit 5s), so 10s leaves headroom without letting a hung hook stall
+        # the agent loop.
+        command = shlex.join([HOOK_BIN, mode, "--dialect", "antigravity", "--agent", self.name])
+        return {"type": "command",
+                "command": command,
+                MARKER: SHIM_VERSION,
+                "timeout": 10}
+
+    def _entry(self) -> dict:
+        # Matcher-less events carry handler objects directly under the event
+        # key; PreToolUse uses the {matcher, hooks} block form.
+        events: dict = {
+            "SessionStart": [self._hook("session-start")],
+            "PreInvocation": [self._hook("user-prompt")],
+            "Stop": [self._hook("stop")],
+        }
+        if self.enforce_mode != "soft":
+            # Anchored like the other providers: matcher is a regex and an
+            # un-anchored alternation substring-matches unrelated tools.
+            events["PreToolUse"] = [
+                {"matcher": "^(write_file|edit_file|run_command)$",
+                 "hooks": [self._hook("pre-tool")]}]
+        return {"enabled": True, **events}
+
+    @staticmethod
+    def _strip_managed(data: dict) -> bool:
+        """Remove tagged handlers only, including from renamed or shared entries."""
+        changed = False
+        for name, spec in list(data.items()):
+            if not isinstance(spec, dict):
+                continue
+            touched = False
+            for event, handlers in list(spec.items()):
+                if not isinstance(handlers, list):
+                    continue
+                kept = []
+                for item in handlers:
+                    if isinstance(item, dict):
+                        if MARKER in item:
+                            continue
+                        group = item.get("hooks")
+                        if isinstance(group, list) and group:
+                            remaining = [h for h in group
+                                         if not (isinstance(h, dict) and MARKER in h)]
+                            if not remaining:
+                                continue
+                            item = {**item, "hooks": remaining}
+                    kept.append(item)
+                if kept == handlers:
+                    continue
+                touched = changed = True
+                if kept:
+                    spec[event] = kept
+                else:
+                    del spec[event]
+            if touched and not spec.keys() - {"enabled"}:
+                del data[name]
+        return changed
+
+    def install(self, target: Path) -> int:
+        data = _load_json(target)
+        _backup(target)
+        self._strip_managed(data)
+        # A name alone does not establish ownership of an operator's hook.
+        name = MARKER
+        suffix = 2
+        while name in data:
+            name = f"{MARKER}-{suffix}"
+            suffix += 1
+        data[name] = self._entry()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, indent=2) + "\n")
+        print(
+            f"installed data-olympus enforcement (v{SHIM_VERSION}) into {target} "
+            f"[{self.name}, tier={self.tier}]"
+        )
+        print(ANTIGRAVITY_FAIL_OPEN_NOTE)
+        return 0
+
+    def uninstall(self, target: Path) -> int:
+        data = _load_json(target)
+        if not self._strip_managed(data):
+            print("nothing to uninstall")
+            return 0
+        _backup(target)
+        target.write_text(json.dumps(data, indent=2) + "\n")
+        print(f"uninstalled data-olympus enforcement from {target} [{self.name}]")
+        return 0
+
+    def _managed_spec(self, target: Path) -> dict:
+        data = _load_json(target)
+        for spec in data.values():
+            if isinstance(spec, dict) and self._versions(spec):
+                return spec
+        return {}
+
+    def _gate_issue(self, spec: dict) -> str:
+        if spec.get("enabled", True) is not True:
+            return "managed entry is disabled"
+        blocks = spec.get("PreToolUse")
+        if not isinstance(blocks, list) or not blocks:
+            return "no PreToolUse gate configured"
+        expected = self._entry().get("PreToolUse")
+        if not expected:
+            return "soft mode has no PreToolUse gate"
+        gate = expected[0]
+        issue = "PreToolUse matcher differs from the installed tool list"
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("matcher") != gate["matcher"]:
+                continue
+            handlers = block.get("hooks")
+            if isinstance(handlers, list) and gate["hooks"][0] in handlers:
+                return ""
+            issue = "PreToolUse command or handler settings are missing or changed"
+        return issue
+
+    def status(self, target: Path) -> int:
+        spec = self._managed_spec(target)
+        versions = self._versions(spec)
+        if not versions:
+            print(f"{self.name}: not installed")
+            return 0
+        stale = " (stale; run `kb enforce install`)" if SHIM_VERSION not in versions else ""
+        tier = "no verified gate" if self._gate_issue(spec) else self.tier
+        print(f"{self.name}: installed, tier={tier}, versions={sorted(versions)}{stale}")
+        return 0
+
+    @staticmethod
+    def _versions(spec: dict) -> set:
+        found: set = set()
+        for key, val in spec.items():
+            if key == "enabled" or not isinstance(val, list):
+                continue
+            for handler in val:
+                if not isinstance(handler, dict):
+                    continue
+                if isinstance(handler.get(MARKER), str):
+                    found.add(handler[MARKER])
+                group = handler.get("hooks")
+                if isinstance(group, list):
+                    for h in group:
+                        if isinstance(h, dict) and isinstance(h.get(MARKER), str):
+                            found.add(h[MARKER])
+        return found
+
+    def doctor(self, target: Path) -> int:
+        # Antigravity fails OPEN on every execution error, so a broken install
+        # is invisible to the agent: doctor is the only signal that enforcement
+        # is actually live. It checks the managed entry, its version, the
+        # dispatcher's presence/executability, and the worktree hazard, and
+        # prints the fail-open caveat so operators read it every run.
+        ok_ep, msg_ep = _doctor_endpoint()
+        print(f"doctor [{self.name}]: {msg_ep}")
+
+        spec = self._managed_spec(target)
+        versions = self._versions(spec)
+        if not versions:
+            print(f"doctor [{self.name}]: managed hook NOT installed in {target}")
+            ok_marker = False
+        elif SHIM_VERSION not in versions:
+            print(f"doctor [{self.name}]: managed hook in {target} is STALE "
+                  f"(found {sorted(versions)}, want {SHIM_VERSION}); run "
+                  "`kb enforce install`")
+            ok_marker = False
+        else:
+            print(f"doctor [{self.name}]: managed hook v{SHIM_VERSION} present in {target}")
+            ok_marker = True
+        if spec and (issue := self._gate_issue(spec)):
+            print(f"doctor [{self.name}]: WARNING: {issue}. "
+                  "Run kb enforce install --agent antigravity for hard mode.")
+            ok_marker = False
+
+        ok_bin, bin_msgs = _doctor_hook_bin()
+        for m in bin_msgs:
+            print(f"doctor [{self.name}]: {m}")
+        ok_worktree = not _hook_bin_in_worktree(HOOK_BIN)
+        print(f"doctor [{self.name}]: {ANTIGRAVITY_FAIL_OPEN_NOTE}")
+        return 0 if (ok_ep and ok_marker and ok_bin and ok_worktree) else 1
 
 
 class OpenCodeProvider:
@@ -589,10 +799,7 @@ def registry() -> dict:
             "copilot-cli", Path(_home()) / ".copilot" / "copilot-instructions.md"),
         "copilot-ide": InstructionsProvider(
             "copilot-ide", Path(".github/copilot-instructions.md")),
-        "antigravity": UnsupportedProvider(
-            "antigravity",
-            "no documented local hook/instructions/MCP surface as of 2026-06; "
-            "revisit when Google publishes an extensibility API"),
+        "antigravity": AntigravityProvider(),
     }
 
 
