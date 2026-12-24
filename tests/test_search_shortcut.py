@@ -130,7 +130,7 @@ def test_exact_id_first_even_when_absent_from_fts(
 ) -> None:
     # Construct a KB where the id doc does NOT contain its own id in any indexed
     # column, so a plain FTS search for the id returns other docs (or nothing),
-    # yet the reranker must still surface it via Index.get.
+    # yet the reranker must still surface it via the filtered exact lookup.
     kb = tmp_path / "kb"
     d = kb / "universal" / "foundation"
     d.mkdir(parents=True)

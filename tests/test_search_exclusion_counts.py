@@ -89,3 +89,65 @@ def test_abstention_does_not_report_exclusions(tmp_path: Path) -> None:
     assert result.abstained
     for verbose in (False, True):
         assert "in_force_exclusions" not in shape_response(result, verbose=verbose)
+
+
+def test_exact_id_respects_facets_and_counts_once_even_outside_fts(tmp_path: Path) -> None:
+    from data_olympus.search_shortcut import make_id_tag_reranker
+
+    for name in ("OLD-ONE", "OLD-TWO"):
+        file = _write(tmp_path, name, "quiet", extra="validity:\n  valid_until: 2020-01-01\n")
+        if name == "OLD-TWO":
+            file.write_text(file.read_text().replace("title: OLD-TWO", "title: Quiet"))
+    idx = Index(tmp_path / "index.db")
+    idx.build(tmp_path, source_commit="one")
+    assert not idx.search("OLD-TWO", include_expired=True)
+    idx.reranker = make_id_tag_reranker(idx)
+    for name in ("OLD-ONE", "OLD-TWO"):
+        result = kb_search_fn(idx=idx, query=name, in_force=True)
+        assert not result.hits
+        assert result.compact_dump()["in_force_exclusions"]["validity_window"] == 1
+        off_tier = kb_search_fn(idx=idx, query=name, tier="T2", in_force=True)
+        assert not off_tier.hits
+        assert not any(off_tier.compact_dump()["in_force_exclusions"].values())
+        assert not idx.search(name)
+        assert idx.search(name, include_expired=True)[0].valid_until == "2020-01-01"
+
+
+def test_exact_id_uses_one_snapshot_and_serializable_score(tmp_path: Path) -> None:
+    import json
+
+    from data_olympus.search_shortcut import make_id_tag_reranker
+
+    file = _write(tmp_path, "STD-ONE", "quiet")
+    file.write_text(file.read_text().replace("title: STD-ONE", "title: Original"))
+    idx = Index(tmp_path / "index.db")
+    idx.build(tmp_path, source_commit="one")
+
+    def rebuild(_query, hits):
+        file.write_text(file.read_text().replace("title: Original", "title: Updated"))
+        idx.build(tmp_path, source_commit="two")
+        return hits
+
+    idx.reranker = make_id_tag_reranker(idx, inner=rebuild)
+    result = kb_search_fn(idx=idx, query="STD-ONE", in_force=True)
+    assert [h.title for h in result.hits] == ["Original"]
+    json.dumps(shape_response(result, verbose=True), allow_nan=False)
+    assert idx.search("STD-ONE")[0].title == "Updated"
+
+
+def test_exact_id_does_not_restore_retired_or_inbox_documents(tmp_path: Path) -> None:
+    from data_olympus.search_shortcut import make_id_tag_reranker
+
+    _write(tmp_path, "OLD-RULE", "quiet")
+    _write(tmp_path, "NEW-RULE", "new", extra="supersedes: OLD-RULE\n")
+    _write(tmp_path, "DRAFT-RULE", "quiet", status="draft")
+    _write(tmp_path, "INBOX-RULE", "quiet", inbox=True)
+    idx = Index(tmp_path / "index.db")
+    idx.reranker = make_id_tag_reranker(idx)
+    idx.build(tmp_path, source_commit="one")
+    for name, reason in (("OLD-RULE", "supersession_graph"), ("DRAFT-RULE", "status_class"),
+                         ("INBOX-RULE", "inbox")):
+        result = kb_search_fn(idx=idx, query=name, in_force=True)
+        assert name not in {hit.id for hit in result.hits}
+        counts = result.compact_dump()["in_force_exclusions"]
+        assert counts[reason] == sum(counts.values()) == 1

@@ -437,6 +437,9 @@ class SearchDetails:
 @dataclass
 class _SearchRead:
     conn: sqlite3.Connection
+    where: list[str]
+    params: list[object]
+    diagnostics: _InForceDiagnostics | None
     vectors: dict[str, list[float]] | None = None
 
 
@@ -1677,7 +1680,7 @@ class Index:
                 if details is not None:
                     details.exclusions.clear()
                 return []
-            token = self._search_read.set(_SearchRead(conn))
+            token = self._search_read.set(_SearchRead(conn, base_where, base_params, diagnostics))
             try:
                 # Stage 2c (dense candidate SOURCE, issue #42, reviewer concern 1). Only
                 # when embeddings are configured for this index (guarded on the embedder
@@ -2469,6 +2472,39 @@ class Index:
             conn.close()
         return {row["id"]: row["path"] for row in rows}
 
+    def exact_id_hit(self, id: str) -> SearchHit | None:
+        """Resolve a missing exact hit with the active search's snapshot and filters."""
+        read = self._search_read.get()
+        if read is None:
+            return None
+        where = " AND ".join(["docs.id = ?", *read.where])
+        row = read.conn.execute(
+            f"""SELECT id, path, title, description, status, type, valid_from, valid_until,
+                       recheck_by, last_verified, is_inbox FROM docs WHERE {where}""",
+            [id, *read.params],
+        ).fetchone()
+        if row is None:
+            # An ID may exist only in frontmatter and never match an FTS pass.
+            diag = read.diagnostics
+            if diag is not None and id not in diag.exclusions:
+                facets = " AND ".join(["docs.id = ?", *diag.facets])
+                reason = read.conn.execute(
+                    f"SELECT {diag.case_sql} FROM docs WHERE {facets}",
+                    [*diag.case_params, id, *diag.facet_params],
+                ).fetchone()
+                if reason and reason[0]:
+                    diag.exclusions[id] = reason[0]
+            return None
+        # The reranker places this hit first. There is no BM25 score for a
+        # direct lookup and JSON transports require a finite number.
+        return SearchHit(
+            id=row["id"], path=row["path"], title=row["title"] or "",
+            snippet=row["description"] or "", score=0.0, status=row["status"] or "",
+            doc_type=row["type"] or "", valid_from=row["valid_from"] or "",
+            valid_until=row["valid_until"] or "", recheck_by=row["recheck_by"] or "",
+            last_verified=row["last_verified"] or "", is_inbox=bool(row["is_inbox"]),
+        )
+
     def ids_with_exact_tag(self, tag: str) -> set[str]:
         """Return the ids of docs carrying ``tag`` as an EXACT (whole) tag.
 
@@ -2484,16 +2520,16 @@ class Index:
             return set()
         # Escape LIKE metacharacters so the pre-filter matches ``tag`` literally.
         escaped = tag.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        conn = self._connect()
+        read = self._search_read.get()
+        context = nullcontext(read.conn) if read is not None else closing(self._connect())
         try:
-            rows = conn.execute(
-                "SELECT id, tags FROM docs WHERE tags LIKE ? ESCAPE '\\'",
-                (f"%{escaped}%",),
-            ).fetchall()
+            with context as conn:
+                rows = conn.execute(
+                    "SELECT id, tags FROM docs WHERE tags LIKE ? ESCAPE '\\'",
+                    (f"%{escaped}%",),
+                ).fetchall()
         except sqlite3.Error:
             return set()
-        finally:
-            conn.close()
         return {r["id"] for r in rows if tag in (r["tags"] or "").split()}
 
     def list(self, *, tier: str, category: str | None = None) -> list[dict[str, str]]:

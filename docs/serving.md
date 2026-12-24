@@ -1111,7 +1111,7 @@ document as a governing rule for a code/architectural decision. See
 
 **Exclusion counts.** Compact and verbose responses to `in_force=true`
 include `in_force_exclusions`. The counters cover matches from primary text
-search, query expansion, the trigram fallback when it runs, and semantic
+search, exact ID lookup, query expansion, the trigram fallback when it runs, and semantic
 matches at or above the configured cosine threshold. They respect other
 explicit search filters and count matches before ranking and result limits.
 Expired and upcoming matches count toward the validity window. A document

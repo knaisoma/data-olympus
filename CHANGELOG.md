@@ -14,7 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-* In-force searches explain empty or partial results with query-scoped [exclusion counts](docs/serving.md#in_force-hard-in-force-filter). A matching document counts once across the active retrieval paths (#560, #571).
+* In-force searches explain empty or partial results with query-scoped [exclusion counts](docs/serving.md#in_force-hard-in-force-filter). Exact ID lookups use the same filters and corpus revision as text search. A matching document counts once across the active retrieval paths (#560, #571).
 
 * [Consult audit receipts](docs/enforcement.md) record the returned rule IDs in order, the corpus commit that served them, and a content hash for each returned rule (#579, #582).
 
