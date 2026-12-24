@@ -37,7 +37,7 @@ OKF_VERSION = "0.2"
 # sketch). Order is both the CLI default and the order tiers are scaffolded
 # and listed in the root index.
 ALL_TIERS: tuple[str, ...] = (
-    "universal", "tech-stacks", "projects", "decisions", "workflows", "tooling",
+    "universal", "tech-stacks", "projects", "decisions", "workflows", "tooling", "skills",
 )
 DEFAULT_TIERS: tuple[str, ...] = ALL_TIERS
 
@@ -126,6 +126,8 @@ def _doc(
         lines.append(f"supersedes: [{', '.join(supersedes)}]")
     if superseded_by:
         lines.append(f"superseded_by: {superseded_by}")
+    if type_ == "skill":
+        lines.append(f"name: {id_}")
     if applies_when:
         lines.append("applies_when:")
         lines.extend(f'  - "{phrase}"' for phrase in applies_when)
@@ -143,7 +145,7 @@ def _root_index(selected: tuple[str, ...]) -> str:
         "# Knowledge bundle\n\n"
         "Scaffolded by `data-olympus init`. This bundle demonstrates every "
         "SPEC-supported concept `type` (`standard`, `decision`, `workflow`, "
-        "`project`, `memory`, `reference`), a real `superseded` / "
+        "`project`, `memory`, `reference`, `skill`), a real `superseded` / "
         "`superseded_by` / `supersedes` chain, and `applies_when` retrieval "
         "trigger metadata, so `kb search` and `kb lint` both have something "
         "to demo against out of the box. Replace the example documents with "
@@ -165,7 +167,7 @@ def _template_doc() -> str:
     return (
         "---\n"
         "id: <STABLE-ID>                # e.g. STD-U-001, ADR-007; decoupled from path\n"
-        "type: <standard|decision|workflow|project|memory|reference>\n"
+        "type: <standard|decision|workflow|project|memory|reference|skill>\n"
         "status: <draft|active|deprecated|superseded|proposed|accepted|rejected>\n"
         "tier: <T1|T2|T3|T4|meta>\n"
         "title: <short human-readable name>\n"
@@ -357,6 +359,17 @@ def _write_tooling_tier(dest: Path) -> list[Path]:
     ]
 
 
+def _write_skills_tier(dest: Path) -> list[Path]:
+    name = "kb-review"
+    doc = _doc(
+        id_=name, type_="skill", status="draft", tier="meta",
+        title="Review a change", description="Check a change against its acceptance tests.",
+        tags=["example", "skill"], generated_at="2026-01-01T00:00:00Z",
+        body="Review the acceptance tests and record the results.\n",
+    )
+    return [_write(dest / "skills" / name / "SKILL.md", doc)]
+
+
 _TIER_WRITERS = {
     "universal": _write_universal_tier,
     "tech-stacks": _write_tech_stacks_tier,
@@ -364,6 +377,7 @@ _TIER_WRITERS = {
     "decisions": _write_decisions_tier,
     "workflows": _write_workflows_tier,
     "tooling": _write_tooling_tier,
+    "skills": _write_skills_tier,
 }
 
 
@@ -373,7 +387,7 @@ def scaffold_bundle(dest: Path, tiers: Sequence[str] | None = None) -> ScaffoldR
     `dest` is created if it does not exist. Raises `ScaffoldError` if `dest`
     exists and is non-empty, if `dest` exists and is not a directory, or if
     `tiers` names an unknown tier. `tiers` defaults to `DEFAULT_TIERS` (all
-    six tier directories).
+    tier directories).
     """
     dest = Path(dest)
     selected = _validate_tiers(tiers)

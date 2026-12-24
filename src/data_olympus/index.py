@@ -58,10 +58,13 @@ from data_olympus.maintenance import (
 )
 from data_olympus.managed_skills import (
     MAX_BYTES,
+    MAX_TEAM_SKILLS,
     SkillPin,
+    SkillPolicy,
     SkillReference,
     references,
     reviewed_skill,
+    skill_name,
 )
 from data_olympus.markdown_parse import ParsedDoc, parse_text_checked
 from data_olympus.trigram import (
@@ -441,7 +444,7 @@ class SearchDetails:
     selection: Selection | None = None
     collect_exclusions: bool = False
     collect_rule_revisions: bool = False
-    skill_pins: tuple[SkillPin, ...] = ()
+    skill_pins: SkillPolicy = ()
     skill_refs: list[SkillReference] = field(default_factory=list)
     source_commit: str | None = None
     exclusions: dict[str, str] = field(default_factory=dict)
@@ -493,29 +496,38 @@ def _in_force_filters(today: str) -> list[tuple[str, str, tuple[object, ...]]]:
 
 
 def _skill_catalog(
-    conn: sqlite3.Connection, pins: tuple[SkillPin, ...], today: str,
+    conn: sqlite3.Connection, pins: SkillPolicy, today: str,
 ) -> dict[str, Skill]:
     """Resolve all approved names on one index snapshot, using the consult lifecycle filters."""
     if not pins:
         return {}
-    by_name = {pin.name: pin for pin in pins}
+    by_name = {} if pins == "team" else {pin.name: pin for pin in pins}
     checks = _in_force_filters(today)
     predicates = " AND ".join(f"({sql})" for _, sql, _ in checks)
     params = [arg for _, _, args in checks for arg in args]
-    placeholders = ", ".join("?" for _ in pins)
+    selector = "id GLOB 'kb-*'"
+    if by_name:
+        selector = "id IN (" + ", ".join("?" for _ in by_name) + ")"
     rows = conn.execute(
         f"""SELECT id, path, content_markdown FROM docs
-            WHERE id IN ({placeholders}) AND length(CAST(content_markdown AS BLOB)) <= ?
-            AND {predicates}""",
+            WHERE {selector} AND type = 'skill' AND status = 'active'
+            AND path = 'skills/' || id || '/SKILL.md'
+            AND length(CAST(content_markdown AS BLOB)) <= ?
+            AND {predicates} ORDER BY id""",
         [*by_name, MAX_BYTES, *params],
     )
     catalog = {}
     for row in rows:
-        pin = by_name[row["id"]]
-        if row["path"] != f"skills/{pin.name}/SKILL.md":
+        name = skill_name(row["path"])
+        if not name or name != row["id"]:
             continue
-        if skill := reviewed_skill(pin, row["content_markdown"]):
+        text = row["content_markdown"]
+        pin = (SkillPin(name=name, sha256=hashlib.sha256(text.encode()).hexdigest())
+               if pins == "team" else by_name[name])
+        if skill := reviewed_skill(pin, text):
             catalog[pin.path] = skill
+            if len(catalog) == MAX_TEAM_SKILLS:
+                break
     return catalog
 
 
@@ -1032,7 +1044,7 @@ class Index:
             self._embedder = build_embedder(self._embeddings)
         return self._embedder
 
-    def skill_catalog(self, pins: tuple[SkillPin, ...]) -> dict[str, Skill]:
+    def skill_catalog(self, pins: SkillPolicy) -> dict[str, Skill]:
         """Fresh resolution for discovery and every resource or tool read."""
         try:
             with closing(self._connect()) as conn:

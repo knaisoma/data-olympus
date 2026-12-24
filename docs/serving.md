@@ -207,8 +207,10 @@ folder, or pointing the two path settings elsewhere, is optional.
 
 ## MCP skills
 
-Operators can also publish [KB-managed skills](managed-skills.md) and link to exact
-reviewed revisions from instructions using `skill_refs`.
+With `KB_MANAGED_SKILLS=team`, teams manage [KB skills](managed-skills.md) through
+the instruction review process and link to exact revisions using `skill_refs`.
+The default writable paths include `skills/kb-<name>/SKILL.md`. When overriding
+`KB_INDEXED_PREFIXES`, include `skills/` to allow proposals there.
 
 Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
 The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta

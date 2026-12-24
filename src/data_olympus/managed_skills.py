@@ -1,7 +1,8 @@
-"""Reviewed Markdown skills. Only the operator can approve a name and revision."""
+"""Markdown skills approved through KB governance or an explicit revision list."""
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -14,12 +15,23 @@ if TYPE_CHECKING:
     from fastmcp.skills import Skill
 
 MAX_BYTES = 32768
+MAX_TEAM_SKILLS = 256
+NAME_PATTERN = r"^kb-[a-z0-9]+(-[a-z0-9]+)*$"
+
+
+def skill_name(path: str) -> str | None:
+    """The KB namespace never overlaps the packaged Agora names."""
+    parts = path.split("/")
+    if (len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md"
+            and len(parts[1]) <= 64 and re.fullmatch(NAME_PATTERN, parts[1])):
+        return parts[1]
+    return None
 
 
 class SkillPin(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    name: str = Field(pattern=r"^kb-[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)
+    name: str = Field(pattern=NAME_PATTERN, max_length=64)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
     @property
@@ -33,17 +45,20 @@ class SkillReference(SkillPin):
     uri: str | None = None
 
 
+SkillPolicy = tuple[SkillPin, ...] | Literal["team"]
 _PINS = TypeAdapter(list[SkillPin])
 
 
-def load_pins(raw: str) -> tuple[SkillPin, ...]:
+def load_skill_policy(raw: str) -> SkillPolicy:
+    if raw.strip() == "team":
+        return "team"
     try:
         pins = _PINS.validate_json(raw.strip() or "[]")
         if len(pins) <= 32 and len({p.name for p in pins}) == len(pins):
             return tuple(pins)
     except ValidationError:
         pass
-    raise ValueError("KB_MANAGED_SKILLS requires up to 32 unique kb- names with SHA-256 pins")
+    raise ValueError("KB_MANAGED_SKILLS requires team or up to 32 unique kb- SHA-256 pins")
 
 
 def can_read(principal: Principal, local: bool) -> bool:

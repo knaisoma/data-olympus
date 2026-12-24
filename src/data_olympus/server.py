@@ -1304,8 +1304,10 @@ def build_app(
             contest: ContestParam = None,
         ) -> dict[str, object]:
             """Propose an edit to an existing (or new) markdown file under an
-            indexed tier. High confidence auto-commits + queues for push; low
-            confidence enters the pending queue for operator review.
+            indexed tier. For team skills use skills/kb-<name>/SKILL.md,
+            type skill and matching id and name. To retire one propose status
+            deprecated. High confidence can auto-commit and queue for push
+            when policy allows. Otherwise the proposal requires review.
 
             evidence: optional supporting-context strings (max 10 items, 500
             chars each), persisted in pending meta / audit events and surfaced

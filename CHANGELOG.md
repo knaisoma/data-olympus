@@ -14,7 +14,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-* [KB-managed skills](docs/managed-skills.md) let operators publish reviewed Markdown revisions and instruction authors link to them explicitly in consultations (#635).
+* [KB-managed skills](docs/managed-skills.md) let teams propose, update and retire procedures through the instruction review workflow. Approved revisions publish on reindex in team mode. Instructions can reference exact revisions (#635).
 
 * [Scoped consultations](docs/enforcement.md#scoped-consultations) return reviewed requirements before ranked matches and let callers expand optional results against the same corpus revision (#629).
 

@@ -12,7 +12,7 @@ from fastmcp.skills.provider import SkillCatalog, SkillCatalogProvider
 from data_olympus.agora.preferences import disabled
 from data_olympus.agora.status import participant
 from data_olympus.agora.transport import trusted_mcp
-from data_olympus.managed_skills import SkillPin, can_read
+from data_olympus.managed_skills import SkillPolicy, can_read
 from data_olympus.principals import CAP_AGORA_READ
 
 if TYPE_CHECKING:
@@ -28,7 +28,7 @@ class PublishedSkills(SkillCatalogProvider):
 
     def __init__(
         self, registry: PrincipalRegistry, agora: Agora | None, idx: Index,
-        pins: tuple[SkillPin, ...],
+        pins: SkillPolicy,
     ) -> None:
         super().__init__()
         self.agora = agora
@@ -43,11 +43,9 @@ class PublishedSkills(SkillCatalogProvider):
 
     def get_pinned(self, principal: Principal, name: str, sha256: str) -> dict[str, str]:
         if can_read(principal, trusted_mcp()):
-            for pin in self.pins:
-                if pin.name == name and pin.sha256 == sha256:
-                    skill = self.idx.skill_catalog((pin,)).get(pin.path)
-                    if skill:
-                        return {"status": "available", "content": skill.files["SKILL.md"].decode()}
+            skill = self.idx.skill_catalog(self.pins).get(f"kb/{sha256}/{name}")
+            if skill:
+                return {"status": "available", "content": skill.files["SKILL.md"].decode()}
         return {"status": "unavailable"}
 
     async def load_skills(self) -> SkillCatalog:

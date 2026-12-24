@@ -12,7 +12,7 @@ from typing import Any
 
 from data_olympus.audit_log import rotated_paths
 from data_olympus.consult_scope import ScopeRule, load_policy
-from data_olympus.managed_skills import SkillPin, load_pins
+from data_olympus.managed_skills import SkillPolicy, load_skill_policy
 from data_olympus.tool_discovery import ToolDiscoveryMode, load_tool_discovery_mode
 
 _log = logging.getLogger("data_olympus.config")
@@ -110,7 +110,7 @@ class Config:
     # (session, workspace) pair clears every governed action. Validated at load.
     gate_clearance: str = "intent"
     ledger_path: str = "/state/ledger.json"
-    managed_skills: tuple[SkillPin, ...] = ()
+    managed_skills: SkillPolicy = ()
     consult_scopes: list[ScopeRule] = field(default_factory=list)
     consult_feedback_path: str = ""
     # Maintenance ledger (issue #113): committed frontmatter-only markdown doc
@@ -1049,7 +1049,7 @@ def load_config() -> Config:
         gate_clearance=gate_clearance,
         ledger_path=ledger_path,
         consult_feedback_path=os.getenv("KB_CONSULT_FEEDBACK_PATH", "").strip(),
-        managed_skills=load_pins(os.getenv("KB_MANAGED_SKILLS", "")),
+        managed_skills=load_skill_policy(os.getenv("KB_MANAGED_SKILLS", "")),
         consult_scopes=load_policy(os.getenv("KB_CONSULT_SCOPES", "")),
         maintenance_ledger_path=maintenance_ledger_path,
         maintenance_recently_expired_days=maintenance_recently_expired_days,

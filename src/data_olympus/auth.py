@@ -15,13 +15,15 @@ import fnmatch
 import os
 from pathlib import PurePosixPath
 
+from data_olympus.managed_skills import skill_name
+
 # Generic, deployment-neutral default. A deployment with extra top-level
 # directories supplies its own writable set via KB_INDEXED_PREFIXES (a
 # comma-separated list), which replaces this default wholesale.
 DEFAULT_INDEXED_PREFIXES: tuple[str, ...] = (
     "universal/", "tech-stacks/", "projects/",
     "decisions/", "workflows/", "memory/",
-    "tooling/", "templates/",
+    "tooling/", "templates/", "skills/",
 )
 
 
@@ -56,7 +58,8 @@ def normalize_target_path(raw: str) -> str | None:
     Rejections: empty/whitespace-only, NUL or any other control character
     (``\\n``, ``\\r``, ``\\t``, etc. would let a payload smuggle newlines into a
     path), absolute paths, Windows drive letters, ``.``/``..`` traversal, and any
-    structurally-excluded segment.
+    structurally-excluded segment. The skills/ namespace accepts only canonical
+    team skill paths.
     """
     if not raw or not raw.strip():
         return None
@@ -73,7 +76,10 @@ def normalize_target_path(raw: str) -> str | None:
         return None
     if any(p in STRUCTURALLY_EXCLUDED for p in parts):
         return None
-    return str(PurePosixPath(*parts))
+    canonical = str(PurePosixPath(*parts))
+    if parts[0] == "skills" and skill_name(canonical) is None:
+        return None
+    return canonical
 
 
 # Back-compat alias for the previous private name; both point at the same guard.

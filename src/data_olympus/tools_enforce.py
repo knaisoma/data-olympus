@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from data_olympus.enforce_policy import ConsultationLedger, IntentClassifier
     from data_olympus.feedback import FeedbackStore
     from data_olympus.index import Index
-    from data_olympus.managed_skills import SkillPin
+    from data_olympus.managed_skills import SkillPolicy
     from data_olympus.pending import PendingQueue
     from data_olympus.principals import Principal
 
@@ -113,7 +113,7 @@ def kb_consult_fn(
     policy: list[ScopeRule] | None = None,
     feedback: FeedbackStore | None = None,
     trigger: str = EXPLICIT_TRIGGER,
-    skill_pins: tuple[SkillPin, ...] = (),
+    skill_pins: SkillPolicy = (),
     agora: Agora | None = None,
     principal: Principal | None = None,
 ) -> ConsultResponse:

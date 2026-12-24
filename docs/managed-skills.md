@@ -1,17 +1,32 @@
-# Publish a reviewed skill from the KB
+# Manage skills through the KB
 
-An instruction can point directly to a procedure. The author names the skill and its
-revision, and the server checks that an operator approved those exact bytes.
-A client can then read the procedure without guessing from a search result.
+Teams can create, edit and retire Markdown procedures through the same review
+process as instructions. Instructions name an exact skill revision so an agent
+can read it directly. The server checks the revision on every read.
 
-Publishing is optional. It works independently of Agora. The three
-[bundled Agora skills](agora-clients.md#agent-skills) keep their own names, permissions
-and opt-out. A KB entry cannot replace them.
+## Enable team publication
 
-## 1. Write and review the procedure
+Set `KB_MANAGED_SKILLS=team` once on each server and restart it. After that,
+approved changes take effect on reindex without per-skill registration or restarts.
+Team mode trusts the committed KB, including direct Git changes. Review existing
+skills before enabling it and protect the source repository like your instructions.
+
+The [bundled Agora skills](agora-clients.md#agent-skills) ship with Data Olympus.
+Their names, files, permissions and opt-out are independent of KB writes. A team
+can publish its own procedure with a distinct `kb-` name. Only a product update
+changes the bundled files.
+
+Publishing is optional and works independently of Agora. An unset, empty or
+`[]` setting leaves the KB catalog, read tool and consultation annotations off.
+With authentication, readers need `read`. Without it, use stdio, an in-process
+client or a trusted loopback connection.
+
+## 1. Create a skill
 
 Start with a repeated task, for example one identified by `kb_suggest_skills`.
-Save the following as `skills/kb-review/SKILL.md` under the KB root.
+Use `kb_propose_edit` with `target_path` set to `skills/kb-review/SKILL.md`
+and the complete file below as `postimage`. You can also start from the draft
+created by `data-olympus init --tiers skills` in a new bundle.
 
 ```markdown
 ---
@@ -19,6 +34,7 @@ id: kb-review
 name: kb-review
 description: Check a change before review
 type: skill
+tier: meta
 status: active
 ---
 Review the acceptance tests.
@@ -30,28 +46,39 @@ between words. Use the exact path and case shown above. Only the single Markdown
 file is published, up to 32 KiB including frontmatter. There is no script runner,
 attachment lookup, installation step or external registry.
 
-Review the complete file through your normal KB process. From the KB root, compute
-the digest over the UTF-8 text including frontmatter and the final newline.
+The writer needs the usual proposal capability. If your deployment overrides
+`KB_INDEXED_PREFIXES`, include `skills/` to allow proposals. The normal path
+blocks, confidence checks, writing rules and audit log apply. With governed
+lane protection on, making a skill active and changing an active skill go to
+review even at high confidence. A reviewer uses `kb_resolve_pending` to approve
+or reject a pending edit. Pending content stays out of the published catalog.
+
+Team mode publishes up to 256 valid, active skills in name order. Only files
+in the canonical location are eligible. Check `skills/list` after reindexing.
+
+## 2. Identify the approved revision
+
+From the KB root, compute the digest over the UTF-8 text including
+frontmatter and the final newline.
 This command matches the indexer's conversion of CRLF and CR to LF.
 
 ```sh
 python -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path("skills/kb-review/SKILL.md").read_text(encoding="utf-8").encode()).hexdigest())'
 ```
 
-## 2. Approve a revision on the server
+### Optional fixed approval list
 
-After the file is indexed, set the following environment variable and restart
-each server. The digest here matches the example above with one final newline.
+For deployments that require separate operator approval, a fixed list can
+replace team mode. Set the following variable and restart each server. The
+digest matches the example above with one final newline.
 
 ```sh
-export KB_MANAGED_SKILLS='[{"name":"kb-review","sha256":"75954dfdc417e5ae71a8ef8bca5e68aaa2b4b9526113803dd67ad4934c5d2d32"}]'
+export KB_MANAGED_SKILLS='[{"name":"kb-review","sha256":"27410260060c7c62e9f86afb2e5ddc6eb72f5ba72e0f204a70716154f041a4e6"}]'
 ```
 
 Use a JSON array with up to 32 distinct names and one lowercase SHA-256 per name.
-Invalid configuration stops startup. An unset, empty or `[]` setting disables
-the managed catalog, its tool and consultation annotations. Only an authenticated
-principal with `read` can use it when authentication is configured. Without
-authentication, use stdio, an in-process client or a trusted loopback connection.
+Invalid configuration stops startup. In this mode, update the list and restart
+each server when approving or withdrawing a revision.
 
 ## 3. Reference it from an instruction
 
@@ -62,10 +89,12 @@ explicit cue in the instruction body so the agent knows when to use the procedur
 ---
 id: REVIEW-01
 title: Prepare a change for review
+type: workflow
+tier: meta
 status: active
 skill_refs:
   - name: kb-review
-    sha256: "75954dfdc417e5ae71a8ef8bca5e68aaa2b4b9526113803dd67ad4934c5d2d32"
+    sha256: "27410260060c7c62e9f86afb2e5ddc6eb72f5ba72e0f204a70716154f041a4e6"
 ---
 Before requesting review, read the pinned kb-review skill and report which
 acceptance tests you ran. If unavailable, flag it to the reviewer.
@@ -95,15 +124,19 @@ References provide guidance. They never run tools, grant permissions, change
 ranking or clear the consultation gate. Scope controls which instructions are
 returned. Published skills are visible across workspaces to authorized KB readers.
 
-## Update or withdraw a skill
+## Update or retire a skill
 
-Review the new file and update both pins. While they disagree, the old instruction
-cannot resolve to the new revision. Each request checks the current index. Edits,
-moves, removals and supersession take effect on reindex. Validity dates are
-checked on each request. Only explicitly active, in-force skills are eligible.
-To withdraw approval independently of a KB change, remove the pin and restart
-each server. Previously issued links stop working on the next read.
+Propose a replacement at the same path with `kb_propose_edit`. Supply the
+current `target_file_hash` for a stale-edit check. After review and reindexing,
+team mode publishes the new digest. Propose a separate update to each instruction's
+`skill_refs` when you want it to use that revision. Until then, the reference
+reports `unavailable`. Old links never follow the new content.
 
-Withdrawal ends catalog publication. The underlying Markdown remains subject to
-ordinary KB indexing, search and access rules. Previously downloaded copies
-cannot be recalled. Keep secrets out of the KB.
+To remove a skill from the catalog, propose changing its status to `deprecated`.
+This retains the document, Git history and review record, like retiring an
+instruction. For physical removal, delete the file through the KB repository's
+normal Git review. The catalog also drops moved, removed or superseded files
+on reindex. Validity dates are checked on each request.
+
+The underlying Markdown remains subject to ordinary KB indexing, search and
+access rules. Previously downloaded copies cannot be recalled.
