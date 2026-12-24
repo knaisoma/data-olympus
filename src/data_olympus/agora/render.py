@@ -200,7 +200,7 @@ def render_inbox(items: list[InboxItem], nonce: str) -> list[dict[str, Any]]:
                     nonce=nonce),
         "state": i.state, "updated_at": i.updated_at, "unseen": i.unseen,
         "for_participant": i.for_participant, "subject": i.subject,
-        "source": i.source, "source_basis": i.source_basis,
+        "source": i.source, "source_basis": i.source_basis, "version": i.version,
     } for i in items]
 
 

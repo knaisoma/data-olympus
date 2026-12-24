@@ -147,6 +147,7 @@ async def test_post_then_inbox_quotes_body(tmp_kb: Path, tmp_index_path: Path,
         assert item["title"].startswith("<<agora-untrusted ")
         res = await _call(client, "agora_thread_get", {"thread_id": tid})
         assert res["ok"] and res["untrusted_notice"] == UNTRUSTED_NOTICE
+        assert item["version"] == res["thread"]["version"] == 0
         body = res["messages"][0]["body"]
         assert body.startswith("<<agora-untrusted ") and body.count("<<") == 2
         assert res["thread"]["title"].startswith("<<agora-untrusted ")

@@ -8,6 +8,7 @@ import pytest
 
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import TicketRef
+from data_olympus.agora.render import render_inbox
 from data_olympus.agora.threads import HandoverInput
 from tests.agora_world import (  # noqa: F401 - pytest fixtures
     access,
@@ -276,7 +277,10 @@ def test_inbox_question_contact_and_invite(ts: ThreadService, core: AgoraService
     assert [i.reason for i in items] == ["question_to_you", "membership_invite"]
     assert items[0].thread_id == q.id and items[1].subject == "project:alpha"
     core.contact(carol, action="request", other="ana")
-    assert "contact_request" in [i.reason for i in ts.inbox(ana)]
+    rows = {item["reason"]: item for item in render_inbox(ts.inbox(ana), "nonce")}
+    assert rows["question_to_you"]["version"] == q.version
+    assert rows["contact_request"]["version"] is None
+    assert rows["membership_invite"]["version"] is None
 
 
 def test_inbox_includes_agents_items_for_person(ts: ThreadService, ana: Participant,

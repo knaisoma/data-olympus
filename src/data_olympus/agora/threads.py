@@ -144,6 +144,7 @@ class InboxItem:
     author: str | None = None
     source: dict[str, str | None] | None = None
     source_recorded: bool = False
+    version: int | None = None
 
     @property
     def source_basis(self) -> str | None:
@@ -761,7 +762,7 @@ class ThreadService:
             return InboxItem(reason, t.id, t.kind, t.scope, t.title, t.state, updated,
                              updated > seen.get(t.id, 0.0), for_participant or name,
                              author=t.originator, source=t.source or self.ctx.source(t.originator),
-                             source_recorded=t.source is not None)
+                             source_recorded=t.source is not None, version=t.version)
 
         action_ids: set[str] = set()
         for t in visible:
