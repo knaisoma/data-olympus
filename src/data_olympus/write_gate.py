@@ -671,8 +671,8 @@ def validate_postimage(
                      "message": str(exc)},),
         )
 
-    if target_path.startswith("skills/") or fm.get("type") == "skill":
-        name = skill_name(target_path)
+    name = skill_name(target_path)
+    if name or fm.get("type") == "skill":
         description = fm.get("description")
         if (not name or fm.get("name") != name or fm.get("id") != name
                 or fm.get("type") != "skill" or not isinstance(description, str)

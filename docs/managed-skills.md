@@ -52,6 +52,13 @@ blocks, confidence checks, writing rules and audit log apply. With governed
 lane protection on, making a skill active and changing an active skill go to
 review even at high confidence. A reviewer uses `kb_resolve_pending` to approve
 or reject a pending edit. Pending content stays out of the published catalog.
+If governed lane protection is off, a writer with auto-commit permission can
+publish active guidance at high confidence without a second review.
+
+By default, only canonical skill manifests are writable under `skills/`.
+An explicit prefix such as `skills/` still allows ordinary documents there,
+including `skills/onboarding.md`. The filename `SKILL.md` under that directory
+is reserved for team skills.
 
 Team mode publishes up to 256 valid, active skills in name order. Only files
 in the canonical location are eligible. Check `skills/list` after reindexing.

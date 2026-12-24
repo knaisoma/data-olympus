@@ -308,17 +308,37 @@ def test_skill_write_names_and_paths(monkeypatch):
     from data_olympus.auth import is_writable_path, path_rejection_reason
     from data_olympus.write_gate import validate_postimage
 
-    monkeypatch.setenv("KB_INDEXED_PREFIXES", "skills/")
+    monkeypatch.delenv("KB_INDEXED_PREFIXES", raising=False)
     path = "skills/kb-review/SKILL.md"
     assert is_writable_path(path)
     assert validate_postimage(target_path=path, postimage=TEXT, idx=None).ok
-    for target in ("skills/agora-handover/SKILL.md", "skills/kb-review/other.md",
+    assert not is_writable_path("skills/kb-review/other.md")
+    for target in ("skills/agora-handover/SKILL.md",
                    "skills/kb-review/nested/SKILL.md", "skills/kb--bad/SKILL.md"):
         assert not is_writable_path(target)
         assert path_rejection_reason(target) == "structurally_invalid"
     for invalid in (TEXT.replace("kb-review", "agora-handover"), TEXT.replace("kb-review", "kb-x"),
                     TEXT.replace("type: skill", "type: workflow"), TEXT + "a" * 32768):
         assert not validate_postimage(target_path=path, postimage=invalid, idx=None).ok
+
+
+def test_existing_custom_skill_prefix_keeps_ordinary_documents(monkeypatch):
+    from data_olympus.auth import is_writable_path
+    from data_olympus.write_gate import validate_postimage
+
+    path = "skills/onboarding.md"
+    ordinary = "---\nid: ONBOARD\ntype: workflow\nstatus: active\n---\nWelcome.\n"
+    monkeypatch.delenv("KB_INDEXED_PREFIXES", raising=False)
+    assert not is_writable_path(path)
+    monkeypatch.setenv("KB_INDEXED_PREFIXES", "skills/")
+    assert is_writable_path(path)
+    assert validate_postimage(target_path=path, postimage=ordinary, idx=None).ok
+    assert not validate_postimage(target_path=path, postimage=TEXT, idx=None).ok
+    assert not is_writable_path("skills/agora-handover/SKILL.md")
+    assert is_writable_path("skills/kb-review/SKILL.md")
+    monkeypatch.setenv("KB_INDEXED_PREFIXES", "skills/other/")
+    assert not is_writable_path(path)
+    assert not is_writable_path("skills/kb-review/SKILL.md")
 
 
 @pytest.mark.asyncio

@@ -23,7 +23,7 @@ from data_olympus.managed_skills import skill_name
 DEFAULT_INDEXED_PREFIXES: tuple[str, ...] = (
     "universal/", "tech-stacks/", "projects/",
     "decisions/", "workflows/", "memory/",
-    "tooling/", "templates/", "skills/",
+    "tooling/", "templates/",
 )
 
 
@@ -58,8 +58,8 @@ def normalize_target_path(raw: str) -> str | None:
     Rejections: empty/whitespace-only, NUL or any other control character
     (``\\n``, ``\\r``, ``\\t``, etc. would let a payload smuggle newlines into a
     path), absolute paths, Windows drive letters, ``.``/``..`` traversal, and any
-    structurally-excluded segment. The skills/ namespace accepts only canonical
-    team skill paths.
+    structurally-excluded segment. Under skills/, SKILL.md is reserved for
+    canonical team skills.
     """
     if not raw or not raw.strip():
         return None
@@ -77,7 +77,7 @@ def normalize_target_path(raw: str) -> str | None:
     if any(p in STRUCTURALLY_EXCLUDED for p in parts):
         return None
     canonical = str(PurePosixPath(*parts))
-    if parts[0] == "skills" and skill_name(canonical) is None:
+    if parts[0] == "skills" and parts[-1] == "SKILL.md" and skill_name(canonical) is None:
         return None
     return canonical
 
@@ -98,6 +98,10 @@ def is_writable_path(target_path: str) -> bool:
         return False
     if not canonical.endswith(".md"):
         return False
+    # Grant only the manifest by default. An explicit deployment prefix list
+    # still replaces the defaults, including for ordinary docs under skills/.
+    if skill_name(canonical) and not os.environ.get("KB_INDEXED_PREFIXES", "").strip():
+        return True
     return any(canonical.startswith(p) for p in indexed_prefixes())
 
 
