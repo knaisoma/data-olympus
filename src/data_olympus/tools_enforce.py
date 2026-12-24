@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from data_olympus.enforce_policy import ConsultationLedger, IntentClassifier
     from data_olympus.feedback import FeedbackStore
     from data_olympus.index import Index
+    from data_olympus.managed_skills import SkillPin
     from data_olympus.pending import PendingQueue
     from data_olympus.principals import Principal
 
@@ -112,6 +113,7 @@ def kb_consult_fn(
     policy: list[ScopeRule] | None = None,
     feedback: FeedbackStore | None = None,
     trigger: str = EXPLICIT_TRIGGER,
+    skill_pins: tuple[SkillPin, ...] = (),
     agora: Agora | None = None,
     principal: Principal | None = None,
 ) -> ConsultResponse:
@@ -153,7 +155,8 @@ def kb_consult_fn(
     selection = select_scope(workspace, scope, policy or []) if scope else None
     offer_feedback = scope is not None and scope.feedback and feedback is not None
     receipt = SearchDetails(
-        selection=selection, collect_rule_revisions=audit_log is not None or offer_feedback,
+        skill_pins=skill_pins, selection=selection,
+        collect_rule_revisions=audit_log is not None or offer_feedback,
     )
     if selection is not None and trigger != EXPLICIT_TRIGGER:
         selection.unresolved = "explicit_required"
@@ -255,6 +258,7 @@ def kb_consult_fn(
     if not unresolved and offer_feedback and feedback and scope and principal:
         token = feedback.issue(principal, scope.step, receipt.rule_revisions, now)
     return ConsultResponse(
+        skill_refs=receipt.skill_refs or None,
         feedback_receipt=token,
         is_governed_decision=result.is_governed_decision,
         rules=rules, consulted_at=now, ttl_seconds=0 if unresolved else int(ttl_sec),

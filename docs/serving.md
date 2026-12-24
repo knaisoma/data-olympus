@@ -207,6 +207,9 @@ folder, or pointing the two path settings elsewhere, is optional.
 
 ## MCP skills
 
+Operators can also publish [KB-managed skills](managed-skills.md) and link to exact
+reviewed revisions from instructions using `skill_refs`.
+
 Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
 The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta
 Skills extension and the standard resource methods. Both tool discovery modes

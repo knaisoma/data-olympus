@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from data_olympus.agora.transport import local_request
 from data_olympus.consult_scope import ConsultScope
 from data_olympus.feedback import Vote
+from data_olympus.managed_skills import can_read as can_read_skills
 from data_olympus.principals import (
     CAP_BOOTSTRAP,
     CAP_PROPOSE,
@@ -964,6 +965,8 @@ def register_routes(
                 return JSONResponse({"error": "Invalid consult scope"}, status_code=400)
             resp = await _offload(
                 kb_consult_fn,
+                skill_pins=(state.config.managed_skills if can_read_skills(
+                    principal, local_request(request)) else ()),
                 scope=scope, policy=state.config.consult_scopes, feedback=state.feedback,
                 idx=state.idx, classifier=state.classifier, ledger=state.ledger,
                 workspace=body["workspace"], intent=body.get("intent", ""),

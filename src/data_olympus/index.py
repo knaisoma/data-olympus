@@ -56,6 +56,13 @@ from data_olympus.maintenance import (
     MaintenanceState,
     compute_maintenance_state,
 )
+from data_olympus.managed_skills import (
+    MAX_BYTES,
+    SkillPin,
+    SkillReference,
+    references,
+    reviewed_skill,
+)
 from data_olympus.markdown_parse import ParsedDoc, parse_text_checked
 from data_olympus.trigram import (
     DEFAULT_FALLBACK_THRESHOLD as DEFAULT_TRIGRAM_FALLBACK_THRESHOLD,
@@ -69,6 +76,8 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from fastmcp.skills import Skill
 
     from data_olympus.consult_scope import Selection
 
@@ -432,6 +441,8 @@ class SearchDetails:
     selection: Selection | None = None
     collect_exclusions: bool = False
     collect_rule_revisions: bool = False
+    skill_pins: tuple[SkillPin, ...] = ()
+    skill_refs: list[SkillReference] = field(default_factory=list)
     source_commit: str | None = None
     exclusions: dict[str, str] = field(default_factory=dict)
     rule_revisions: list[dict[str, str]] = field(default_factory=list)
@@ -479,6 +490,33 @@ def _in_force_filters(today: str) -> list[tuple[str, str, tuple[object, ...]]]:
             (*_IN_FORCE_STATUS_LIST, today, today),
         ),
     ]
+
+
+def _skill_catalog(
+    conn: sqlite3.Connection, pins: tuple[SkillPin, ...], today: str,
+) -> dict[str, Skill]:
+    """Resolve all approved names on one index snapshot, using the consult lifecycle filters."""
+    if not pins:
+        return {}
+    by_name = {pin.name: pin for pin in pins}
+    checks = _in_force_filters(today)
+    predicates = " AND ".join(f"({sql})" for _, sql, _ in checks)
+    params = [arg for _, _, args in checks for arg in args]
+    placeholders = ", ".join("?" for _ in pins)
+    rows = conn.execute(
+        f"""SELECT id, path, content_markdown FROM docs
+            WHERE id IN ({placeholders}) AND length(CAST(content_markdown AS BLOB)) <= ?
+            AND {predicates}""",
+        [*by_name, MAX_BYTES, *params],
+    )
+    catalog = {}
+    for row in rows:
+        pin = by_name[row["id"]]
+        if row["path"] != f"skills/{pin.name}/SKILL.md":
+            continue
+        if skill := reviewed_skill(pin, row["content_markdown"]):
+            catalog[pin.path] = skill
+    return catalog
 
 
 def make_status_reranker(
@@ -993,6 +1031,11 @@ class Index:
         if self._embedder is None:
             self._embedder = build_embedder(self._embeddings)
         return self._embedder
+
+    def skill_catalog(self, pins: tuple[SkillPin, ...]) -> dict[str, Skill]:
+        """Fresh resolution for discovery and every resource or tool read."""
+        with closing(self._connect()) as conn:
+            return _skill_catalog(conn, pins, today_iso())
 
     def _connect(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1792,20 +1835,31 @@ class Index:
                 # filtering effect (unconditional -- applied regardless of
                 # ``in_force``, same as `freshness`, so a plain search still explains
                 # why a hit is historically superseded).
-                if details is not None and details.collect_rule_revisions and final_hits:
+                if (details is not None and final_hits
+                        and (details.collect_rule_revisions or details.skill_pins)):
                     placeholders = ", ".join("?" for _ in final_hits)
                     rows = conn.execute(
                         f"SELECT id, content_markdown FROM docs WHERE id IN ({placeholders})",
                         [hit.id for hit in final_hits],
                     )
-                    digests = {
-                        row["id"]: hashlib.sha256(row["content_markdown"].encode()).hexdigest()
-                        for row in rows if row["content_markdown"] is not None
-                    }
+                    digests: dict[str, str] = {}
+                    refs: dict[str, list[SkillReference]] = {}
+                    catalog = None
+                    for row in rows:
+                        text = row["content_markdown"]
+                        if text is None:
+                            continue
+                        if details.collect_rule_revisions:
+                            digests[row["id"]] = hashlib.sha256(text.encode()).hexdigest()
+                        if details.skill_pins and "skill_refs" in text:
+                            if catalog is None:
+                                catalog = _skill_catalog(conn, details.skill_pins, today)
+                            refs[row["id"]] = references(row["id"], text, catalog)
                     details.rule_revisions = [
                         {"id": hit.id, "content_sha256": digests[hit.id]}
                         for hit in final_hits if hit.id in digests
                     ]
+                    details.skill_refs = [ref for hit in final_hits for ref in refs.get(hit.id, [])]
                 return self._attach_superseded_by(conn, final_hits)
             finally:
                 self._search_read.reset(token)

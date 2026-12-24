@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
+from data_olympus.managed_skills import SkillReference  # noqa: TC001
+
 # Status values that mean "this guidance currently applies" (the in-force class,
 # mirrors index._IN_FORCE_STATUSES). In compact search hits, a hit's ``status``
 # is OMITTED when it is in-force or absent, and EMITTED only when it deviates
@@ -871,6 +873,7 @@ class ConsultResponse(BaseModel):
     """kb_consult response: governing rules plus a recorded consultation."""
 
     is_governed_decision: bool
+    skill_refs: list[SkillReference] | None = None
     feedback_receipt: str | None = None
     required_ids: list[str] | None = None
     truncated: bool | None = None

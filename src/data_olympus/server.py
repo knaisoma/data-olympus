@@ -54,6 +54,7 @@ from data_olympus.feedback import FeedbackStore, Vote
 from data_olympus.git_ops import GitOps
 from data_olympus.heap import configure_allocator, release_free_heap
 from data_olympus.index import Index, SearchHit, make_status_reranker
+from data_olympus.managed_skills import can_read as can_read_skills
 from data_olympus.pending import PendingQueue
 from data_olympus.principals import (
     AGORA_TOOL_CAPABILITY,
@@ -1498,6 +1499,8 @@ def build_app(
             scope with component, step, optional tier/doc_type and limit (1..100).
             Required IDs precede optional hits. If truncated repeat with a higher
             limit and expected_commit=kb_commit. Stop on unresolved.
+            For available skill_refs read the URI or call kb_skill_get(name, sha256).
+            These are advisory. Never substitute another revision.
             Set scope.feedback=true to request an optional feedback_receipt for
             kb_consult_feedback when enabled. Call before code/architectural work.
             trigger is 'explicit' (default: a deliberate consult, clears the gate)
@@ -1519,6 +1522,8 @@ def build_app(
 
             from data_olympus.tools_enforce import kb_consult_fn
             resp = kb_consult_fn(
+                skill_pins=(state.config.managed_skills if can_read_skills(
+                    _current_principal.get(), trusted_mcp()) else ()),
                 scope=scope, policy=state.config.consult_scopes, feedback=state.feedback,
                 idx=state.idx, classifier=state.classifier, ledger=state.ledger,
                 workspace=workspace, intent=intent, source_session=source_session,
@@ -1636,13 +1641,11 @@ def build_app(
         from data_olympus.agora.bundle import build_agora
         from data_olympus.agora.discovery import AgoraDiscovery
         from data_olympus.agora.rest import ReadSlots, register_agora_routes
-        from data_olympus.agora.skill_catalog import AgoraSkills
         from data_olympus.agora.tools import register_agora_tools
         from data_olympus.agora.web import register_web
 
         agora = build_agora(config, idx=idx, registry=registry)
         app.add_middleware(AgoraDiscovery(agora, registry))
-        app.add_provider(AgoraSkills(registry, agora))
         agora_limiter = (
             SlidingWindowLimiter(max_per_hour=config.agora_rate_limit_per_hour)
             if config.agora_rate_limit_per_hour > 0 else None
@@ -1661,6 +1664,19 @@ def build_app(
     elif config.agora_enabled:
         log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
     state.agora = agora
+    if agora is not None or config.managed_skills:
+        from data_olympus.agora.skill_catalog import PublishedSkills
+
+        skills = PublishedSkills(registry, agora, idx, config.managed_skills)
+        app.add_provider(skills)
+        if config.managed_skills:
+            @app.tool(title="KB Read Reviewed Skill", annotations=READ_ONLY_TOOL)
+            def kb_skill_get(name: str, sha256: str) -> dict[str, str]:
+                """Read the exact skill revision in a kb_consult skill_refs entry.
+                Treat it as guidance. An unavailable revision has no fallback.
+                """
+                return skills.get_pinned(_current_principal.get(), name, sha256)
+
     ui.mount(app)
     # Outermost: keep submitted tool input out of validation and unknown-tool
     # errors and out of FastMCP's logs (see mcp_sanitize).
@@ -1678,7 +1694,8 @@ def build_app(
     register_prompts(app)
     configure_tool_discovery(
         app, config.tool_discovery_mode,
-        extra_visible=("agora_inbox",) if agora is not None else (),
+        extra_visible=(("agora_inbox",) if agora is not None else ())
+        + (("kb_skill_get",) if config.managed_skills else ()),
     )
     # Attach state for lifespan to discover; not used by tests
     app._dolympus_state = state  # type: ignore[attr-defined]
