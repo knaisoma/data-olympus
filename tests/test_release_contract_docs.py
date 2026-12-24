@@ -119,3 +119,52 @@ def test_derived_from_is_documented_on_every_surface() -> None:
             assert field in text, (doc, field)
     serving = _read("docs/serving.md")
     assert "never filtered" in serving or "nothing is filtered" in serving.lower()
+
+
+def test_preview_review_is_bounded_and_the_stable_gate_stays_strict() -> None:
+    from scripts.security_alerts import evaluate
+
+    section = "### Optional dependency review for RC15 and RC16"
+    routine = _read(".rules/release-routine.md")
+    assert section in routine
+    policy = " ".join(routine.split(section, 1)[1].split("\n##", 1)[0].split())
+    for required in (
+        "0.13.0-rc.15",
+        "0.13.0-rc.16",
+        "2027-01-07",
+        "uv.lock",
+        "zero open CodeQL alerts",
+        "independent reviewer",
+        "one-use",
+        "stable",
+        "hotfix",
+        "scripts/security_alerts.py",
+    ):
+        assert required in policy
+    assert "optional-dependency-review-for-rc15-and-rc16" in _read(
+        "docs/releases/rc-publication-stage.md"
+    )
+    alerts = []
+    for number, name, advisory in (
+        (118, "transformers", "GHSA-p9cj-vqc4-6qf6"),
+        (119, "pillow", "GHSA-rr9w-vmjp-9cg9"),
+    ):
+        assert f"Dependabot {number}" in policy and advisory in policy
+        alerts.append(
+            {
+                "number": number,
+                "state": "open",
+                "dependency": {
+                    "package": {"name": name, "ecosystem": "pip"},
+                    "manifest_path": "uv.lock",
+                },
+                "security_advisory": {"ghsa_id": advisory},
+            }
+        )
+    # The preview review is separate from the machine gate used on stable.
+    for findings in (alerts, alerts[:1], alerts[1:]):
+        code, report = evaluate(findings, [])
+        assert code == 5
+        assert all(f"#{a['number']}" in report for a in findings)
+    assert evaluate([], [{"state": "open", "number": 118}])[0] == 5
+    assert evaluate([], [])[0] == 0

@@ -27,6 +27,13 @@ Before merging a preview, verify the current [publisher and repository settings]
 
 **One-use procedure for each 0.13.x release candidate.** RC12 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
 
+Before enabling publication, check the repository alert report. The
+[RC15 and RC16 review](../../.rules/release-routine.md#optional-dependency-review-for-rc15-and-rc16)
+is the only alternative to zero open alerts for these previews. Record any
+eligible findings separately with the independent artifact review. A failed
+lookup always blocks. This review grants no publication authority and has
+no effect on the stable promotion workflow.
+
 Before the single publisher rerun, require independent approval of the source and the actual unpublished artifacts. Bind the decision to the exact build and skipped publisher run IDs, source, uploaded archive, index, both platform manifests, inventories, fresh scans and separate isolated test results. Confirm the public ARM64 warning before distribution. Reject additional blocking findings, known exploitation, changed inputs or ambiguous runs. Verify the warning on the public pull request. Record the one-use claim before enabling the pipeline and requesting the rerun. Check the release text and links immediately after publication. If a failure interrupts publication after enabling the switch, immediately disable it again and reconcile any active runs. A failed or partial publication requires a new decision. Success leaves the original enabled state in place. This procedure grants no authority for stable promotion or deployment. Reassess the exception before the final release. Require patched packages and fresh scans on both platforms for stable.
 
 - The PyPI Trusted Publisher for `data-olympus` MUST be owner `knaisoma`,
