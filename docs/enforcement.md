@@ -115,6 +115,17 @@ guidance.
 reads this field to judge commits by the same rule as the gate (see "Detection
 floor" below).
 
+Consultation receipts are available through `kb_audit` and
+`GET /api/v1/audit`. A new `consult` event carries `rule_ids` in the
+order returned, `kb_commit` from the index that served the rules, and
+`rule_revisions` in the same order. Each revision has an `id` and
+`content_sha256`, the SHA-256 digest of the UTF-8 indexed Markdown,
+including frontmatter. The index normalizes line endings on ingest.
+A consult with no rules records empty arrays. A non-governed consult records
+the current index commit. Older audit events report these fields as null.
+The receipt stays with the event when another consult replaces the session's
+entry in the enforcement ledger.
+
 **Not a security boundary.** An agent can name every keyword in one intent and
 cover everything. The gate makes consulting the governing rules the path of
 least resistance; it does not authenticate intent. A consult still retrieves
@@ -140,6 +151,111 @@ frontmatter claims. A document with no `status` field (or one outside the
 in-force class) is likewise never returned here, even though it may still
 surface via plain `kb_search`/`kb_get`.
 
+## Scoped consultations
+
+When a release review always needs the rollback rule, a search for the feature
+name may miss it. An operator can name that rule in `KB_CONSULT_SCOPES`.
+The server looks up required IDs directly before ranking other results.
+
+For example, set the variable to this JSON after reviewing the referenced IDs.
+
+```json
+[
+  {"required": ["STD-U-001"]},
+  {"workspace": "shop", "stacks": ["python"], "required": ["SHOP-001"]},
+  {"workspace": "shop", "component": "checkout", "step": "release",
+   "required": ["CHECKOUT-ROLLBACK"]}
+]
+```
+
+With a policy, include an entry for each supported workspace and component
+pair. Omit `component` for the workspace itself. An omitted `step` matches
+every step. All matching entries contribute requirements and stacks, including
+the global and workspace entries. The combined limit is 100 distinct required
+IDs and 16 stacks per selection. Invalid configuration fails at startup.
+
+Pass this object to `kb_consult` or `POST /api/v1/consult`.
+
+```json
+{
+  "workspace": "shop",
+  "source_session": "release-check",
+  "agent_identity": "reviewer",
+  "intent": "Can the new checkout go live?",
+  "scope": {"component": "checkout", "step": "release", "limit": 5}
+}
+```
+
+* Omit `scope` for the existing behavior. With a scope, an explicit consult
+  searches even when the intent has no classifier keyword. The classifier
+  still determines `is_governed_decision` and intent coverage. Scope selects
+  guidance within the caller's corpus. It provides no access control.
+* Use a workspace slug, with an optional component slug. Steps are `general`
+  (default), `plan`, `design`, `implement`, `test`, `review`, `release` and
+  `operate`. Slugs start with an ASCII letter, digit or underscore and can
+  also contain dots and hyphens, up to 100 characters.
+* The scope includes `universal/`, `decisions/`, `workflows/`, the selected
+  `tech-stacks/<stack>/` trees, the project and only the named component.
+  With no policy, scoped searches work without stacks or mandatory IDs.
+* The first entries of `rules` match `required_ids` in order, from universal
+  through stack, project and component. They have a neutral score. Read
+  the full rule with `kb_get` before applying it. Optional hits follow.
+  The optional filters `tier` (`T1` through `T4`), `doc_type` and `limit`
+  (1 through 100, default 5) leave the required set intact.
+* If `truncated` is true, repeat the request with a larger `scope.limit`
+  and set `scope.expected_commit` to the returned `kb_commit`. The expanded
+  result replaces the first one. At 100, narrow the optional filters or
+  query. A local bundle without Git uses its index generation as the revision.
+* Stop on `unresolved`. For `revision_changed`, consult again from scratch.
+  Check the selection for `unknown_scope`, `empty_query` or
+  `explicit_required`. Ask the operator to resolve `required_unavailable`,
+  `required_conflict`, `policy_limit` or `index_unavailable`.
+  Conflict detection uses declared `contradicts` edges between required
+  IDs. Both sides of a conflict remain visible for review. Other unresolved
+  results return no rules. All unresolved results have zero TTL, create no
+  ledger entry and grant no new clearance. An enabled audit log records a separate
+  `consult_unresolved` event.
+
+## Review-only feedback
+
+Feedback is off by default. To enable it on an authenticated writable
+server, point `KB_CONSULT_FEEDBACK_PATH` at a dedicated SQLite file in a
+private state directory outside the corpus, for example
+`/state/feedback/consult.db`. Use a separate principal for each person and
+agent. Voting requires `record_event` and summary access requires `resolve`.
+Read-only replicas omit both tools and routes.
+
+1. For a scoped consult, request `"feedback": true` inside `scope`. If
+   eligible, the caller receives a private `feedback_receipt` bound to
+   the authenticated principal and returned document revisions. Receipts
+   live in that server process for up to one hour or 1,024 consultations
+   requesting feedback. Consult again after a restart or if the receipt
+   expires. Keep the receipt private.
+2. Submit the following object as the `vote` argument to
+   `kb_consult_feedback`, or as the body of `POST /api/v1/consult/feedback`.
+   Use the returned receipt and one ID from `rules`.
+
+   ```json
+   {"receipt": "<feedback_receipt>", "document": "CHECKOUT-ROLLBACK",
+    "rating": "helpful", "reason": "useful_example"}
+   ```
+
+   Ratings are `helpful` and `unhelpful`. Reasons are `wrong_scope`,
+   `outdated`, `unclear`, `useful_example` and `other` (default).
+   Check `recorded` before relying on submission.
+3. Review `kb_feedback_summary` or `GET /api/v1/consult/feedback` weekly.
+   The report shows the 100 most common groups by document ID, content
+   hash, lifecycle step, principal kind, rating and reason. Check
+   `truncated` for omitted groups. Compare recurring concerns against
+   the current revision with `kb_get` and use `kb_curate` to plan edits.
+
+The latest vote per principal, document revision and step replaces earlier
+votes. The private file retains those votes and a hash of each principal's
+kind and name until the operator removes the data. Treat it as sensitive.
+The store omits prompts, session IDs, receipt tokens and free text.
+Missing votes convey no preference. Ratings never change ranking, governing
+rules, gate clearance or approvals.
+
 ## Server endpoints
 
 - `POST /api/v1/consult`: record a consultation for `(source_session, workspace)`
@@ -148,6 +264,7 @@ surface via plain `kb_search`/`kb_get`.
   - `intent`
   - `source_session`
   - `agent_identity`
+  - `scope` (optional object, see [Scoped consultations](#scoped-consultations))
   - `trigger` (optional; `"explicit"` default, or `"prompt_hook"` for an
     installer auto-consult; see the gate policy above). Omitting it is treated as
     `"explicit"` for backward compatibility.
@@ -169,8 +286,8 @@ surface via plain `kb_search`/`kb_get`.
 The same three are exposed as the `kb_consult`, `kb_gate_check`, and
 `kb_compliance` MCP tools.
 
-Over REST, each body field named above must be a JSON string when present, and
-only `action_path` may also be null, matching the MCP tools' typed parameters.
+Over REST, `scope` accepts an object or null. The other fields must be JSON
+strings when present, with null also accepted for `action_path`.
 Any other value is refused with HTTP 400 naming the field, and nothing is
 recorded (issue #310). `kb_audit` and `kb_compliance` (MCP and REST) skip an
 audit line they cannot read, such as one an earlier release accepted with a

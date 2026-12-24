@@ -5,14 +5,17 @@ without instantiating a FastMCP server. The server module wires them in.
 """
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Protocol
 
 from data_olympus.health import snapshot
+from data_olympus.index import SearchDetails
 from data_olympus.maintenance import pending_actions_for
 from data_olympus.models import (
     CategoryCount,
     GetResponse,
     HealthResponse,
+    InForceExclusions,
     ListEntry,
     ListResponse,
     OutlineResponse,
@@ -170,9 +173,10 @@ def kb_search_fn(
     validity_state: str | None = None,
     today: str | None = None,
     review_due_after_days: int | None = None,
+    receipt: SearchDetails | None = None,
 ) -> SearchResponse:
     from data_olympus.format.validate import compute_freshness, is_in_force, today_iso
-    from data_olympus.search_gate import abstain_gate
+    from data_olympus.search_gate import has_signal
 
     # Clamp to 1..100. Clamping only the upper bound let a negative
     # ``limit`` (e.g. -1) reach SQLite as ``LIMIT -1``, which SQLite treats as
@@ -192,27 +196,21 @@ def kb_search_fn(
         "validity_state": validity_state,
         "today": today,
     }
-    abstained = False
-    abstain_reason: str | None = None
-    if abstain:
-        # Single-sourced signal gate (search_gate.abstain_gate). ``None`` means
-        # the gate fired: return an explicit abstained response, not just zero
-        # hits, so a caller can tell "no governing rule" from "search found none".
-        gated = abstain_gate(idx, query, limit=limit, **search_kwargs)
-        if gated is None:
-            hits = []
-            abstained = True
-            abstain_reason = "no_signal_match"
-        else:
-            hits = gated
-    else:
-        hits = idx.search(query, limit=limit, **search_kwargs)  # type: ignore[arg-type]
-    health = idx.health()
+    details = receipt
+    if in_force and details is None:
+        details = SearchDetails(collect_exclusions=True)
+    abstained = abstain and not has_signal(idx, query, limit=limit, **search_kwargs)
+    hits = [] if abstained else idx.search(
+        query, limit=limit, details=details, **search_kwargs,  # type: ignore[arg-type]
+    )
+    source_commit = details.source_commit if details is not None else None
+    if source_commit is None:
+        source_commit = str(idx.health()["source_commit"])
     # Graph-exclusion half of the computed per-hit `in_force` (issues #109 +
     # #110 slice 2): the full predicate is status class AND validity window
     # AND not-inbox AND not-graph-excluded, matching the in_force=True SQL
     # filter exactly. Fetched ONCE per search (not per hit).
-    graph_excluded = _graph_excluded_ids(idx, today) if hits else set()
+    graph_excluded = _graph_excluded_ids(idx, today) if hits and not in_force else set()
     hit_models = []
     for h in hits:
         freshness, freshness_reason = compute_freshness(
@@ -231,10 +229,10 @@ def kb_search_fn(
             freshness=freshness or "",
             freshness_reason=freshness_reason or "",
             in_force=(
-                h.id not in graph_excluded
-                and is_in_force(
-                    h.status, h.valid_from, h.valid_until, today,
-                    is_inbox=h.is_inbox,
+                in_force or (
+                    h.id not in graph_excluded and is_in_force(
+                        h.status, h.valid_from, h.valid_until, today, is_inbox=h.is_inbox,
+                    )
                 )
             ),
             superseded_by=list(h.superseded_by),
@@ -242,10 +240,15 @@ def kb_search_fn(
     return SearchResponse(
         query=query,
         hits=hit_models,
-        source_commit=str(health["source_commit"]),
+        source_commit=source_commit,
         total_returned=len(hits),
         abstained=abstained,
-        abstain_reason=abstain_reason,
+        abstain_reason="no_signal_match" if abstained else None,
+        in_force_exclusions=(
+            InForceExclusions(**Counter(details.exclusions.values()))
+            if details is not None and details.collect_exclusions and not abstained
+            else None
+        ),
     )
 
 

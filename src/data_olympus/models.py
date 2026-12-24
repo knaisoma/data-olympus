@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 # Status values that mean "this guidance currently applies" (the in-force class,
 # mirrors index._IN_FORCE_STATUSES). In compact search hits, a hit's ``status``
@@ -302,6 +302,13 @@ class SearchHitModel(BaseModel):
         return d
 
 
+class InForceExclusions(BaseModel):
+    status_class: int = 0
+    validity_window: int = 0
+    inbox: int = 0
+    supersession_graph: int = 0
+
+
 class SearchResponse(BaseModel):
     """kb_search response."""
 
@@ -326,6 +333,15 @@ class SearchResponse(BaseModel):
         ),
     )
 
+    in_force_exclusions: InForceExclusions | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        payload: dict[str, Any] = handler(self)
+        if self.in_force_exclusions is None:
+            payload.pop("in_force_exclusions", None)
+        return payload
+
     def compact_dump(self) -> dict[str, object]:
         """Token-lean search response (issue #65).
 
@@ -339,6 +355,8 @@ class SearchResponse(BaseModel):
             "source_commit": self.source_commit,
             "total_returned": self.total_returned,
         }
+        if self.in_force_exclusions is not None:
+            d["in_force_exclusions"] = self.in_force_exclusions.model_dump()
         if self.abstained:
             d["abstained"] = True
             d["abstain_reason"] = self.abstain_reason
@@ -700,6 +718,11 @@ class PendingListResponse(BaseModel):
     pending: list[PendingEntry]
 
 
+class AuditRuleRevision(BaseModel):
+    id: str
+    content_sha256: str
+
+
 class AuditEvent(BaseModel):
     ts: float
     event_type: str
@@ -738,6 +761,9 @@ class AuditEvent(BaseModel):
     # timing only.
     trigger: str | None = None
     coverage: list[str] | None = None
+    rule_ids: list[str] | None = None
+    kb_commit: str | None = None
+    rule_revisions: list[AuditRuleRevision] | None = None
     # Capture provenance (issue #141), on committed and pending_confirmation
     # propose_memory events only. Identifiers, hashes and enums. Typed loosely
     # so a damaged log line cannot fail a whole audit query.
@@ -845,6 +871,11 @@ class ConsultResponse(BaseModel):
     """kb_consult response: governing rules plus a recorded consultation."""
 
     is_governed_decision: bool
+    feedback_receipt: str | None = None
+    required_ids: list[str] | None = None
+    truncated: bool | None = None
+    kb_commit: str | None = None
+    unresolved: str | None = None
     rules: list[SearchHitModel] = []
     consulted_at: float
     ttl_seconds: int

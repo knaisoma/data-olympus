@@ -38,6 +38,7 @@ from data_olympus.config import (
     load_config,
     storage_file,
 )
+from data_olympus.consult_scope import ConsultScope  # noqa: TC001 - FastMCP runtime schema
 from data_olympus.cooccurrence import (
     DEFAULT_MAX_TERMS,
     compose_expanders,
@@ -49,6 +50,7 @@ from data_olympus.enforce_policy import (
     IntentClassifier,
     classifier_from_config,
 )
+from data_olympus.feedback import FeedbackStore, Vote
 from data_olympus.git_ops import GitOps
 from data_olympus.heap import configure_allocator, release_free_heap
 from data_olympus.index import Index, SearchHit, make_status_reranker
@@ -380,6 +382,7 @@ class ServerState:
         self.idx = idx
         self.git = git
         self.config = config
+        self.feedback: FeedbackStore | None = None
         self.last_git_pull_at: float | None = None
         self.last_git_push_at: float | None = None
         # Sync-failure visibility (see refresh.git_pull_loop).
@@ -537,10 +540,12 @@ def _bind_storage(config: Config) -> Config:
         config,
         kb_index_path=Path(anchor(str(config.kb_index_path))),
         ledger_path=anchor(config.ledger_path),
+        consult_feedback_path=anchor(config.consult_feedback_path, private=True),
         audit_log_path=anchor(config.audit_log_path),
-        agora_state_path=(":memory:" if config.agora_state_path == ":memory:"
-                          else anchor(config.agora_state_path, private=True)),
-        agora_audit_log_path=anchor(config.agora_audit_log_path, private=True),
+        agora_state_path=(anchor(config.agora_state_path, private=True)
+                          if config.agora_enabled else config.agora_state_path),
+        agora_audit_log_path=(anchor(config.agora_audit_log_path, private=True)
+                              if config.agora_enabled else config.agora_audit_log_path),
     )
 
 
@@ -677,7 +682,7 @@ def build_app(
         config = loaded_config
         if audit_log_path is not None and audit_log_path != config.audit_log_path:
             raise ValueError("KB_AUDIT_LOG_PATH conflicts with the supplied configuration")
-        if config.agora_enabled and not config.read_only:
+        if (config.agora_enabled or config.consult_feedback_path) and not config.read_only:
             if kb_index_path != config.kb_index_path:
                 raise ValueError("KB_INDEX_PATH conflicts with the supplied configuration")
             if ledger_path is None:
@@ -700,6 +705,8 @@ def build_app(
         principals=principals,
         agora_implicit_caps=config.agora_enabled and config.agora_implicit_caps,
     )
+    if config.consult_feedback_path and not config.read_only and not registry.auth_configured:
+        raise ValueError("KB_CONSULT_FEEDBACK_PATH requires authenticated principals")
     if config.auth_required and not registry.auth_configured:
         raise ValueError("KB_AUTH_REQUIRED is set but no usable principal was registered")
     # Composed search wiring. Expand-query seam: synonym/acronym expansion (issue
@@ -728,7 +735,7 @@ def build_app(
             model_name=config.embeddings_model, weight=config.embeddings_weight
         )
         embedder = build_embedder(emb_config)
-    if config.agora_enabled and not config.read_only:
+    if (config.agora_enabled or config.consult_feedback_path) and not config.read_only:
         config = _bind_storage(config)
         kb_index_path = config.kb_index_path
         if ledger_path is not None:
@@ -879,6 +886,14 @@ def build_app(
             max_bytes=config.audit_max_bytes,
         )
         state.audit_log = audit_log
+
+    if config.consult_feedback_path and not config.read_only:
+        state.feedback = FeedbackStore(Path(config.consult_feedback_path))
+        if state.rate_limiter is None:
+            state.rate_limiter = SlidingWindowLimiter(
+                max_per_hour=config.rate_limit_per_hour,
+                max_per_ip_per_hour=config.rate_limit_per_ip_per_hour,
+            )
 
     if bootstrap_now:
         sha = git.head_sha() if (kb_main_path / ".git").exists() else "no-git"
@@ -1476,9 +1491,15 @@ def build_app(
             workspace: WorkspaceParam, intent: QueryParam,
             source_session: SourceSessionParam,
             agent_identity: AgentIdentityParam, trigger: TriggerParam = "explicit",
+            scope: ConsultScope | None = None,
         ) -> dict[str, object]:
             """Record a consultation for (source_session, workspace) and return the
-            governing rules for the intent. Call before code/architectural work.
+            governing rules for the intent. For explicit scoped retrieval pass
+            scope with component, step, optional tier/doc_type and limit (1..100).
+            Required IDs precede optional hits. If truncated repeat with a higher
+            limit and expected_commit=kb_commit. Stop on unresolved.
+            Set scope.feedback=true to request an optional feedback_receipt for
+            kb_consult_feedback when enabled. Call before code/architectural work.
             trigger is 'explicit' (default: a deliberate consult, clears the gate)
             or 'prompt_hook' (an installer auto-consult: audited, never clears).
 
@@ -1498,6 +1519,7 @@ def build_app(
 
             from data_olympus.tools_enforce import kb_consult_fn
             resp = kb_consult_fn(
+                scope=scope, policy=state.config.consult_scopes, feedback=state.feedback,
                 idx=state.idx, classifier=state.classifier, ledger=state.ledger,
                 workspace=workspace, intent=intent, source_session=source_session,
                 agent_identity=agent_identity,
@@ -1508,6 +1530,25 @@ def build_app(
                 principal=_current_principal.get(),
             )
             return resp.model_dump(exclude_none=True)
+
+        if state.feedback is not None:
+            feedback_store = state.feedback
+
+            @app.tool(title="Rate Consult Result", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
+            def kb_consult_feedback(vote: Vote) -> dict[str, object]:
+                """Rate one returned document for curator review using feedback_receipt.
+                A repeated rating replaces your prior vote. No effect on ranking or gates."""
+                if (throttled := _mcp_rate_limited()) is not None:
+                    return throttled
+                recorded = feedback_store.submit(_current_principal.get(), vote, time.time())
+                return {"recorded": recorded}
+
+            @app.tool(title="Review Consult Feedback", annotations=READ_ONLY_TOOL)
+            def kb_feedback_summary() -> dict[str, object]:
+                """Review up to 100 most common feedback groups by revision and step."""
+                if (throttled := _mcp_rate_limited()) is not None:
+                    return throttled
+                return feedback_store.summary(_current_principal.get())
 
         @app.tool(title="KB Gate Check", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
         def kb_gate_check(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -9,6 +10,9 @@ import sqlite3
 import subprocess
 import threading
 import time
+import uuid
+from contextlib import closing, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -65,6 +69,8 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from data_olympus.consult_scope import Selection
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs (
@@ -419,6 +425,62 @@ class SearchHit:
     superseded_by: tuple[str, ...] = ()
 
 
+@dataclass
+class SearchDetails:
+    """Optional metadata collected from the same index as the returned hits."""
+
+    selection: Selection | None = None
+    collect_exclusions: bool = False
+    collect_rule_revisions: bool = False
+    source_commit: str | None = None
+    exclusions: dict[str, str] = field(default_factory=dict)
+    rule_revisions: list[dict[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class _SearchRead:
+    conn: sqlite3.Connection
+    selection: Selection | None = None
+    vectors: dict[str, list[float]] | None = None
+
+
+@dataclass
+class _InForceDiagnostics:
+    exclusions: dict[str, str]
+    case_sql: str
+    case_params: list[object]
+    facets: list[str]
+    facet_params: list[object]
+
+    def count_lexical(self, conn: sqlite3.Connection, table: str, match: str) -> None:
+        # The table is one of the two literal FTS tables at the call sites.
+        where = " AND ".join([f"{table} MATCH ?", *self.facets])
+        rows = conn.execute(
+            f"""SELECT id, reason FROM (
+                SELECT docs.id, {self.case_sql} AS reason
+                FROM {table} JOIN docs ON docs.id = {table}.id
+                WHERE {where}
+            ) WHERE reason IS NOT NULL""",
+            [*self.case_params, match, *self.facet_params],
+        )
+        self.exclusions.update((row["id"], row["reason"]) for row in rows)
+
+
+def _in_force_filters(today: str) -> list[tuple[str, str, tuple[object, ...]]]:
+    """Ordered exclusion reasons and their shared inclusion predicates."""
+    placeholders = ", ".join("?" for _ in _IN_FORCE_STATUS_LIST)
+    return [
+        ("inbox", not_inbox_sql_fragment(), ()),
+        ("status_class", f"docs.status IN ({placeholders})", _IN_FORCE_STATUS_LIST),
+        ("validity_window", in_force_sql_fragment(), (today, today)),
+        (
+            "supersession_graph",
+            f"docs.id NOT IN ({graph_excluded_ids_sql(placeholders)})",
+            (*_IN_FORCE_STATUS_LIST, today, today),
+        ),
+    ]
+
+
 def make_status_reranker(
     weights: dict[str, float] | None = None,
 ) -> Callable[[str, list[SearchHit]], list[SearchHit]]:
@@ -771,18 +833,19 @@ class Index:
         # asked get_vector() once PER candidate hit, and each call opened a fresh
         # SQLite connection; dense_candidates re-read + deserialized the whole
         # doc_vectors table on every query. Both now share a single in-memory
-        # matrix loaded once per build. The cache is keyed by the db file's
-        # (size, mtime_ns) so the atomic os.replace() swap in build() transparently
-        # invalidates it (the new inode has a different mtime), with no explicit
-        # invalidation call needed even for a rebuild by a DIFFERENT Index object.
+        # matrix loaded once per build, keyed by metadata from that same build
+        # so a concurrent atomic swap cannot cache vectors under the wrong key.
         # Guarded by a lock because query reads run concurrently in the threadpool.
         self._scope_cache: tuple[
             tuple[int, int, int, int], frozenset[tuple[str, str]]
         ] | None = None
         self._vector_lock = threading.Lock()
         self._vector_cache: tuple[
-            tuple[int, int], dict[str, builtins.list[float]]
+            str, dict[str, builtins.list[float]]
         ] | None = None
+        self._search_read: ContextVar[_SearchRead | None] = ContextVar(
+            "search_read", default=None,
+        )
         # Test/observability counter: how many times the vector matrix was
         # actually loaded from the DB (cache misses). Not part of the public
         # contract; asserted by the batch-fetch test to prove one load per build.
@@ -1352,6 +1415,10 @@ class Index:
                 (str(now),),
             )
             conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('index_generation', ?)",
+                (uuid.uuid4().hex,),
+            )
+            conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('total_docs', ?)",
                 (str(count),),
             )
@@ -1413,6 +1480,45 @@ class Index:
             self._health_cache = None
         return IndexBuildResult(docs_indexed=count, source_commit=source_commit, built_at=now)
 
+    def _required_hits(
+        self, conn: sqlite3.Connection, selection: Selection, today: str,
+    ) -> list[SearchHit]:
+        """Resolve exact IDs before optional facets or ranking, on the same snapshot."""
+        ids = selection.required
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        where, params = self._facet_filters(
+            tier=None, category=None, status=None, in_force=True, doc_type=None, today=today,
+        )
+        selection.restrict(where, params)
+        rows = conn.execute(
+            f"""SELECT * FROM docs WHERE docs.id IN ({marks}) AND {" AND ".join(where)}
+                ORDER BY CASE WHEN path GLOB 'projects/*/components/*' THEN 4
+                              WHEN path GLOB 'projects/*' THEN 3
+                              WHEN path GLOB 'tech-stacks/*' THEN 2 ELSE 1 END, id""",
+            [*ids, *params],
+        ).fetchall()
+        if len(rows) != len(ids):
+            selection.unresolved = "required_unavailable"
+            return []
+        if conn.execute(
+            f"""SELECT 1 FROM edges WHERE rel='contradicts'
+                AND source_id IN ({marks}) AND target_id IN ({marks}) LIMIT 1""",
+            [*ids, *ids],
+        ).fetchone():
+            # SPEC: surface both sides for review. Only clearance is withheld.
+            selection.unresolved = "required_conflict"
+        return [
+            SearchHit(
+                id=row["id"], path=row["path"], title=row["title"] or "",
+                snippet=(row["description"] or row["applies_when"] or "")[:400],
+                score=0.0, status=row["status"], doc_type=row["type"] or "",
+                valid_from=row["valid_from"] or "", valid_until=row["valid_until"] or "",
+                recheck_by=row["recheck_by"] or "", last_verified=row["last_verified"] or "",
+            ) for row in rows
+        ]
+
     def search(
         self,
         query: str,
@@ -1428,6 +1534,7 @@ class Index:
         today: str | None = None,
         columns: list[str] | None = None,
         column_weights: tuple[float, ...] | None = None,
+        details: SearchDetails | None = None,
     ) -> list[SearchHit]:
         """FTS5 search with column-weighted bm25.
 
@@ -1500,14 +1607,20 @@ class Index:
         # unbounded MATCH. ``capped_query`` feeds every later pass that splits
         # the query again (the trigram fallback), so none of them sees the
         # uncapped text either.
+        selection = details.selection if details is not None else None
+        if selection is not None:
+            # One stable optional pool across expansions, including a truncation probe.
+            limit = 101
         primary_terms = list(dict.fromkeys(query.split()))[:MAX_QUERY_TERMS]
         if not primary_terms:
+            if selection is not None:
+                selection.unresolved = "empty_query"
             return []
         capped_query = " ".join(primary_terms)
         expansion_terms: list[str] = []
         if self.query_expander is not None:
             expanded = list(self.query_expander(primary_terms))
-            if not expanded:
+            if not expanded and selection is None:
                 return []
             # The expander keeps the originals first (order-stable), then appends
             # derived terms. Everything not in the original set is an expansion
@@ -1533,105 +1646,179 @@ class Index:
                     _RERANK_MAX_POOL,
                 ),
             )
-        conn = self._connect()
-        try:
-            base_where, base_params = self._facet_filters(
-                tier=tier, category=category, status=status,
-                in_force=in_force, doc_type=doc_type, today=today,
-                include_expired=include_expired, validity_state=validity_state,
-            )
-            # Stage 2 (match): PRIMARY pool from the user's own terms only.
-            hits = self._fts_match(
-                conn, primary_terms, columns=columns, weights=weights,
-                base_where=base_where, base_params=base_params,
-                candidate_limit=candidate_limit,
-            )
-            # Stage 2b' (penalized expansion backfill, finding (a)): match the
-            # expansion terms separately and append ONLY docs not already found
-            # by the primary pass, each scored strictly worse than the worst
-            # primary hit. So an expansion-only hit can never outrank a doc that
-            # matched a term the user actually typed, even after the reranker
-            # re-sorts by score. This is the same rank-class backfill discipline
-            # the trigram fallback uses.
-            if expansion_terms:
-                hits = self._expansion_backfill(
-                    conn, expansion_terms, primary_hits=hits, columns=columns,
-                    weights=weights, base_where=base_where,
-                    base_params=base_params, candidate_limit=candidate_limit,
+        with closing(self._connect()) as conn:
+            try:
+                if details is not None:
+                    row = conn.execute(
+                        "SELECT value FROM meta WHERE key = 'source_commit'"
+                    ).fetchone()
+                    details.source_commit = row[0] if row else ""
+                base_where, base_params = self._facet_filters(
+                    tier=tier, category=category, status=status,
+                    in_force=in_force, doc_type=doc_type, today=today,
+                    include_expired=include_expired, validity_state=validity_state,
                 )
-            # Stage 2b (fuzzy fallback, issue #41): only when enabled AND the
-            # primary query returned few/no hits. Trigram hits are APPENDED after
-            # the primary hits and given scores strictly worse than any primary
-            # hit, so an exact/primary match is never diluted or reordered by a
-            # fuzzy hit (even if a later reranker re-sorts by score). The fallback
-            # backfills up to the same candidate_limit.
-            if (
-                self.trigram_fallback
-                and len(hits) <= self.trigram_fallback_threshold
-            ):
-                hits = self._trigram_backfill(
-                    conn,
-                    capped_query,
-                    primary_hits=hits,
-                    base_where=base_where,
-                    base_params=base_params,
+                required: list[SearchHit] = []
+                if selection is not None and details is not None:
+                    if details.source_commit in ("", "no-git"):
+                        # A sentinel cannot distinguish rebuilds of a local bundle.
+                        generation = conn.execute(
+                            "SELECT value FROM meta WHERE key = 'index_generation'"
+                        ).fetchone()
+                        details.source_commit = f"index:{generation[0]}" if generation else None
+                    expected = selection.scope.expected_commit
+                    if not details.source_commit or expected not in (
+                        None, details.source_commit,
+                    ):
+                        selection.unresolved = "revision_changed"
+                        return []
+                    required = self._required_hits(conn, selection, today)
+                    if selection.unresolved == "required_unavailable":
+                        return []
+                    selection.optional(base_where, base_params)
+                diagnostics = None
+                if in_force and details is not None and details.collect_exclusions:
+                    facets, facet_params = self._facet_filters(
+                        tier=tier, category=category, status=status, in_force=False,
+                        doc_type=doc_type, today=today, include_expired=True,
+                        validity_state=validity_state,
+                    )
+                    checks = _in_force_filters(today)
+                    cases = " ".join(
+                        f"WHEN NOT COALESCE(({predicate}), 0) THEN '{reason}'"
+                        for reason, predicate, _params in checks
+                    )
+                    case_params = [param for _, _, params in checks for param in params]
+                    diagnostics = _InForceDiagnostics(
+                        details.exclusions, f"CASE {cases} END", case_params, facets, facet_params,
+                    )
+                    diagnostics.count_lexical(
+                        conn, "fts", self._build_match_expr(primary_terms, columns),
+                    )
+                # Stage 2 (match): PRIMARY pool from the user's own terms only.
+                hits = self._fts_match(
+                    conn, primary_terms, columns=columns, weights=weights,
+                    base_where=base_where, base_params=base_params,
                     candidate_limit=candidate_limit,
                 )
-        except sqlite3.Error:
-            return []
-        finally:
-            conn.close()
-        # Stage 2c (dense candidate SOURCE, issue #42, reviewer concern 1). Only
-        # when embeddings are configured for this index (guarded on the embedder
-        # being present) do we ADD semantic neighbours to the pool; when off this
-        # whole block is skipped and search() is byte-for-byte pure FTS. A
-        # paraphrase with zero lexical overlap never entered the FTS pool above, so
-        # without this the hybrid reranker could not help it. The dense hits are
-        # UNIONED (dedup by id) into the pool; a dense-only hit (no bm25 score)
-        # gets a neutral floor score (the worst bm25 in the pool, or 0.0 for an
-        # empty pool) so the hybrid blend ranks it by its cosine component. The
-        # reranker below then blends and truncates to ``limit``.
-        if self._embeddings is not None:
-            hits = self._union_dense_candidates(
-                query,
-                hits,
-                dense_limit=self._dense_candidate_count,
-                tier=tier,
-                category=category,
-                status=status,
-                in_force=in_force,
-                doc_type=doc_type,
-                include_expired=include_expired,
-                validity_state=validity_state,
-                today=today,
-            )
-        # Stage 3 (re-rank): optional hook reorders/rescores (default identity).
-        if self.reranker is not None:
-            hits = list(self.reranker(query, hits))
-        # Truncate to the caller's ``limit`` UNCONDITIONALLY (finding (h)). The
-        # dense union and the backfill passes can push the pool past ``limit``,
-        # and that truncation must happen whether or not a reranker is installed:
-        # doing it only inside the reranker branch let search() return more than
-        # ``limit`` hits when embeddings were configured but no reranker was set.
-        final_hits = hits[:limit]
-        # Stage 4 (surface, issue #110 slice 2): decorate the FINAL (already
-        # truncated) hits with `superseded_by`, purely informational and
-        # computed AFTER ranking/truncation since it has no ranking or
-        # filtering effect (unconditional -- applied regardless of
-        # ``in_force``, same as `freshness`, so a plain search still explains
-        # why a hit is historically superseded).
-        return self._attach_superseded_by(final_hits)
+                # Stage 2b' (penalized expansion backfill, finding (a)): match the
+                # expansion terms separately and append ONLY docs not already found
+                # by the primary pass, each scored strictly worse than the worst
+                # primary hit. So an expansion-only hit can never outrank a doc that
+                # matched a term the user actually typed, even after the reranker
+                # re-sorts by score. This is the same rank-class backfill discipline
+                # the trigram fallback uses.
+                if expansion_terms:
+                    if diagnostics is not None:
+                        diagnostics.count_lexical(
+                            conn, "fts", self._build_match_expr(expansion_terms, columns),
+                        )
+                    hits = self._expansion_backfill(
+                        conn, expansion_terms, primary_hits=hits, columns=columns,
+                        weights=weights, base_where=base_where,
+                        base_params=base_params, candidate_limit=candidate_limit,
+                    )
+                # Stage 2b (fuzzy fallback, issue #41): only when enabled AND the
+                # primary query returned few/no hits. Trigram hits are APPENDED after
+                # the primary hits and given scores strictly worse than any primary
+                # hit, so an exact/primary match is never diluted or reordered by a
+                # fuzzy hit (even if a later reranker re-sorts by score). The fallback
+                # backfills up to the same candidate_limit.
+                if (
+                    self.trigram_fallback
+                    and len(hits) <= self.trigram_fallback_threshold
+                ):
+                    if diagnostics is not None:
+                        match = build_trigram_match_expr(capped_query)
+                        if match is not None:
+                            diagnostics.count_lexical(conn, "fts_trigram", match)
+                    hits = self._trigram_backfill(
+                        conn,
+                        capped_query,
+                        primary_hits=hits,
+                        base_where=base_where,
+                        base_params=base_params,
+                        candidate_limit=candidate_limit,
+                    )
+            except sqlite3.Error:
+                if details is not None:
+                    details.exclusions.clear()
+                if selection is not None:
+                    selection.unresolved = "index_unavailable"
+                return []
+            token = self._search_read.set(_SearchRead(conn, selection))
+            try:
+                # Stage 2c (dense candidate SOURCE, issue #42, reviewer concern 1). Only
+                # when embeddings are configured for this index (guarded on the embedder
+                # being present) do we ADD semantic neighbours to the pool; when off this
+                # whole block is skipped and search() is byte-for-byte pure FTS. A
+                # paraphrase with zero lexical overlap never entered the FTS pool above, so
+                # without this the hybrid reranker could not help it. The dense hits are
+                # UNIONED (dedup by id) into the pool; a dense-only hit (no bm25 score)
+                # gets a neutral floor score (the worst bm25 in the pool, or 0.0 for an
+                # empty pool) so the hybrid blend ranks it by its cosine component. The
+                # reranker below then blends and truncates to ``limit``.
+                if self._embeddings is not None:
+                    hits = self._union_dense_candidates(
+                        query,
+                        hits,
+                        dense_limit=self._dense_candidate_count,
+                        tier=tier,
+                        category=category,
+                        status=status,
+                        in_force=in_force,
+                        doc_type=doc_type,
+                        include_expired=include_expired,
+                        validity_state=validity_state,
+                        today=today,
+                        diagnostics=diagnostics,
+                    )
+                # Stage 3 (re-rank): optional hook reorders/rescores (default identity).
+                if self.reranker is not None:
+                    hits = list(self.reranker(query, hits))
+                # Truncate to the caller's ``limit`` UNCONDITIONALLY (finding (h)). The
+                # dense union and the backfill passes can push the pool past ``limit``,
+                # and that truncation must happen whether or not a reranker is installed:
+                # doing it only inside the reranker branch let search() return more than
+                # ``limit`` hits when embeddings were configured but no reranker was set.
+                final_hits = hits[:limit]
+                if selection is not None:
+                    selection.required_ids = [hit.id for hit in required]
+                    selection.truncated = len(hits) > selection.scope.limit
+                    final_hits = required + hits[:selection.scope.limit]
+                # Stage 4 (surface, issue #110 slice 2): decorate the FINAL (already
+                # truncated) hits with `superseded_by`, purely informational and
+                # computed AFTER ranking/truncation since it has no ranking or
+                # filtering effect (unconditional -- applied regardless of
+                # ``in_force``, same as `freshness`, so a plain search still explains
+                # why a hit is historically superseded).
+                if details is not None and details.collect_rule_revisions and final_hits:
+                    placeholders = ", ".join("?" for _ in final_hits)
+                    rows = conn.execute(
+                        f"SELECT id, content_markdown FROM docs WHERE id IN ({placeholders})",
+                        [hit.id for hit in final_hits],
+                    )
+                    digests = {
+                        row["id"]: hashlib.sha256(row["content_markdown"].encode()).hexdigest()
+                        for row in rows if row["content_markdown"] is not None
+                    }
+                    details.rule_revisions = [
+                        {"id": hit.id, "content_sha256": digests[hit.id]}
+                        for hit in final_hits if hit.id in digests
+                    ]
+                return self._attach_superseded_by(conn, final_hits)
+            finally:
+                self._search_read.reset(token)
 
-    def _attach_superseded_by(self, hits: list[SearchHit]) -> list[SearchHit]:
+    def _attach_superseded_by(
+        self, conn: sqlite3.Connection, hits: list[SearchHit],
+    ) -> list[SearchHit]:
         if not hits:
             return hits
-        conn = self._connect()
         try:
             by_id = _superseded_by_map(conn, [h.id for h in hits])
         except sqlite3.Error:
             return hits
-        finally:
-            conn.close()
         if not by_id:
             return hits
         return [
@@ -1653,6 +1840,7 @@ class Index:
         include_expired: bool = False,
         validity_state: str | None = None,
         today: str | None = None,
+        diagnostics: _InForceDiagnostics | None = None,
     ) -> builtins.list[SearchHit]:
         """Union dense (cosine) candidates into the FTS pool (reviewer concern 1).
 
@@ -1676,6 +1864,7 @@ class Index:
             include_expired=include_expired,
             validity_state=validity_state,
             today=today,
+            _diagnostics=diagnostics,
         )
         if not dense:
             return fts_hits
@@ -1749,19 +1938,9 @@ class Index:
             where.append("docs.status = ?")
             params.append(status)
         if in_force:
-            placeholders = ", ".join("?" for _ in _IN_FORCE_STATUS_LIST)
-            where.append(f"docs.status IN ({placeholders})")
-            params.extend(_IN_FORCE_STATUS_LIST)
-            where.append(in_force_sql_fragment())
-            params.extend([today, today])
-            # Memory-inbox floor (issue #109): no bind params, see docstring.
-            where.append(not_inbox_sql_fragment())
-            # Supersession-graph exclusion (issue #110 slice 2): composes with
-            # the fragments above -- the full in-force predicate is status
-            # class AND validity window AND not-inbox AND not-graph-excluded.
-            where.append(f"docs.id NOT IN ({graph_excluded_ids_sql(placeholders)})")
-            params.extend(_IN_FORCE_STATUS_LIST)
-            params.extend([today, today])
+            for _, predicate, bindings in _in_force_filters(today):
+                where.append(f"({predicate})")
+                params.extend(bindings)
         if doc_type:
             where.append("docs.type = ?")
             params.append(doc_type)
@@ -2035,41 +2214,34 @@ class Index:
         )
 
     def _load_vectors(self) -> dict[str, builtins.list[float]]:
-        """Return the id->vector matrix for the current build, loaded once (g).
-
-        Batch-fetches and deserializes the whole ``doc_vectors`` table in ONE
-        query and caches it, keyed by the db file's (size, mtime_ns). The atomic
-        ``os.replace`` swap in build() gives the new file a different mtime, so a
-        rebuild (even by a different Index object) transparently invalidates the
-        cache with no explicit call. Replaces the old per-hit ``get_vector`` SQL
-        (one connection per candidate) and the per-query full-table re-read in
-        ``dense_candidates``. Returns an empty dict when the db or the table is
-        absent (index predates schema v8) or the feature is off.
-        """
+        """Load the vector matrix from the search's pinned build, or the current build."""
+        read = self._search_read.get()
+        if read is not None:
+            if read.vectors is None:
+                read.vectors = self._read_vector_matrix(read.conn)
+            return read.vectors
         if not self._db_path.exists():
             return {}
+        with closing(self._connect()) as conn:
+            return self._read_vector_matrix(conn)
+
+    def _read_vector_matrix(self, conn: sqlite3.Connection) -> dict[str, builtins.list[float]]:
         try:
-            st = self._db_path.stat()
-            key = (st.st_size, st.st_mtime_ns)
-        except OSError:
-            return {}
-        with self._vector_lock:
-            cached = self._vector_cache
-            if cached is not None and cached[0] == key:
-                return cached[1]
-        # Cache miss: load the whole table once, outside the lock (a concurrent
-        # miss is harmless; both compute the same matrix from the same file).
-        conn = self._connect()
-        try:
+            meta = dict(conn.execute(
+                "SELECT key, value FROM meta "
+                "WHERE key IN ('index_generation', 'source_commit', 'built_at')"
+            ).fetchall())
+            key = meta.get("index_generation") or f"{meta['source_commit']}:{meta['built_at']}"
+            with self._vector_lock:
+                cached = self._vector_cache
+                if cached is not None and cached[0] == key:
+                    return cached[1]
             rows = conn.execute("SELECT id, vector FROM doc_vectors").fetchall()
-        except sqlite3.OperationalError:
-            # Table absent (index predates schema v8); no vectors.
-            rows = []
-        finally:
-            conn.close()
-        matrix = {r["id"]: deserialize_vector(r["vector"]) for r in rows}
-        self._vector_loads += 1
+        except (sqlite3.OperationalError, KeyError):
+            return {}
+        matrix = {row["id"]: deserialize_vector(row["vector"]) for row in rows}
         with self._vector_lock:
+            self._vector_loads += 1
             self._vector_cache = (key, matrix)
         return matrix
 
@@ -2099,6 +2271,7 @@ class Index:
         include_expired: bool = False,
         validity_state: str | None = None,
         today: str | None = None,
+        _diagnostics: _InForceDiagnostics | None = None,
     ) -> builtins.list[SearchHit]:
         """Return up to ``limit`` docs most similar to ``query`` by cosine (issue #42).
 
@@ -2129,47 +2302,21 @@ class Index:
         qvec = embedder.embed_one(query) if query.strip() else None
         if not qvec:
             return []
-        matrix = self._load_vectors()
-        if not matrix:
-            return []
-        today = today if today is not None else today_iso()
-        # Fetch only the facet-eligible doc metadata (no vector blob); the vector
-        # is pulled from the cached matrix by id. Shares the exact same
-        # tier/category/status/in_force/doc_type/validity WHERE-building as the
-        # FTS pool (single-sourced, issue #107) so the two filter sites cannot
-        # drift apart.
-        facet_where, facet_params = self._facet_filters(
-            tier=tier, category=category, status=status,
-            in_force=in_force, doc_type=doc_type, today=today,
-            include_expired=include_expired, validity_state=validity_state,
-        )
-        where = ["dv.id IS NOT NULL", *facet_where]
-        params: list[object] = list(facet_params)
-        sql = f"""
-            SELECT
-                dv.id AS id,
-                docs.path AS path,
-                COALESCE(docs.title, '') AS title,
-                COALESCE(docs.status, '') AS status,
-                COALESCE(docs.type, '') AS doc_type,
-                COALESCE(docs.description, '') AS description,
-                COALESCE(docs.valid_from, '') AS valid_from,
-                COALESCE(docs.valid_until, '') AS valid_until,
-                COALESCE(docs.recheck_by, '') AS recheck_by,
-                COALESCE(docs.last_verified, '') AS last_verified,
-                COALESCE(docs.is_inbox, 0) AS is_inbox
-            FROM doc_vectors dv
-            JOIN docs ON docs.id = dv.id
-            WHERE {' AND '.join(where)}
-        """
-        conn = self._connect()
-        try:
-            rows = conn.execute(sql, params).fetchall()
-        except sqlite3.OperationalError:
-            # doc_vectors table absent (index predates schema v8): no dense source.
-            return []
-        finally:
-            conn.close()
+        # Standalone dense calls also bind vectors and metadata to one build.
+        read = self._search_read.get()
+        context = nullcontext(read.conn) if read is not None else closing(self._connect())
+        with context as conn:
+            matrix = self._load_vectors() if read is not None else self._read_vector_matrix(conn)
+            if not matrix:
+                return []
+            try:
+                rows = self._dense_rows(
+                    conn, tier=tier, category=category, status=status, in_force=in_force,
+                    doc_type=doc_type, include_expired=include_expired,
+                    validity_state=validity_state, today=today, diagnostics=_diagnostics,
+                )
+            except sqlite3.OperationalError:
+                return []
         scored: list[tuple[float, SearchHit]] = []
         for r in rows:
             dvec = matrix.get(r["id"])
@@ -2177,6 +2324,9 @@ class Index:
                 continue
             sim = cosine(qvec, dvec)
             if sim < min_cosine:
+                continue
+            if _diagnostics is not None and r["exclusion_reason"] is not None:
+                _diagnostics.exclusions[r["id"]] = r["exclusion_reason"]
                 continue
             scored.append(
                 (
@@ -2200,6 +2350,56 @@ class Index:
         # Strongest cosine first, then truncate to ``limit``.
         scored.sort(key=lambda t: -t[0])
         return [hit for _sim, hit in scored[:limit]]
+
+    def _dense_rows(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        tier: str | None,
+        category: str | None,
+        status: str | None,
+        in_force: bool,
+        doc_type: str | None,
+        include_expired: bool,
+        validity_state: str | None,
+        today: str | None,
+        diagnostics: _InForceDiagnostics | None,
+    ) -> list[sqlite3.Row]:
+        today = today if today is not None else today_iso()
+        if diagnostics is None:
+            facets, facet_params = self._facet_filters(
+                tier=tier, category=category, status=status, in_force=in_force,
+                doc_type=doc_type, today=today, include_expired=include_expired,
+                validity_state=validity_state,
+            )
+            read = self._search_read.get()
+            if read is not None and read.selection is not None:
+                read.selection.optional(facets, facet_params)
+            reason = "NULL"
+            params = facet_params
+        else:
+            facets = diagnostics.facets
+            reason = diagnostics.case_sql
+            params = [*diagnostics.case_params, *diagnostics.facet_params]
+        sql = f"""
+            SELECT
+                dv.id AS id,
+                docs.path AS path,
+                COALESCE(docs.title, '') AS title,
+                COALESCE(docs.status, '') AS status,
+                COALESCE(docs.type, '') AS doc_type,
+                COALESCE(docs.description, '') AS description,
+                COALESCE(docs.valid_from, '') AS valid_from,
+                COALESCE(docs.valid_until, '') AS valid_until,
+                COALESCE(docs.recheck_by, '') AS recheck_by,
+                COALESCE(docs.last_verified, '') AS last_verified,
+                COALESCE(docs.is_inbox, 0) AS is_inbox,
+                {reason} AS exclusion_reason
+            FROM doc_vectors dv
+            JOIN docs ON docs.id = dv.id
+            WHERE {' AND '.join(['dv.id IS NOT NULL', *facets])}
+        """
+        return conn.execute(sql, params).fetchall()
 
     def make_hybrid_reranker(
         self, embedder: Embedder, *, weight: float,
