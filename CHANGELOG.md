@@ -14,6 +14,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Scoped consultations](docs/enforcement.md#scoped-consultations) return reviewed requirements before ranked matches and let callers expand optional results against the same corpus revision (#629).
+
+* [Optional feedback](docs/enforcement.md#review-only-feedback) lets people and agents rate the document revisions they received. Curators can review the counts without changing ranking or enforcement (#630).
+
 * In-force searches explain empty or partial results with query-scoped [exclusion counts](docs/serving.md#in_force-hard-in-force-filter). A matching document counts once across the active retrieval paths (#560, #571).
 
 * [Consult audit receipts](docs/enforcement.md) record the returned rule IDs in order, the corpus commit that served them, and a content hash for each returned rule (#579, #582).

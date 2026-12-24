@@ -871,6 +871,11 @@ class ConsultResponse(BaseModel):
     """kb_consult response: governing rules plus a recorded consultation."""
 
     is_governed_decision: bool
+    feedback_receipt: str | None = None
+    required_ids: list[str] | None = None
+    truncated: bool | None = None
+    kb_commit: str | None = None
+    unresolved: str | None = None
     rules: list[SearchHitModel] = []
     consulted_at: float
     ttl_seconds: int

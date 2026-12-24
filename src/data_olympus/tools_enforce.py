@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from data_olympus.consult_scope import ConsultScope, ScopeRule, select_scope
 from data_olympus.enforce_policy import (
     EXPLICIT_TRIGGER,
     GATE_CLEARANCE_INTENT,
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from data_olympus.agora.bundle import Agora
     from data_olympus.audit_log import AuditLog
     from data_olympus.enforce_policy import ConsultationLedger, IntentClassifier
+    from data_olympus.feedback import FeedbackStore
     from data_olympus.index import Index
     from data_olympus.pending import PendingQueue
     from data_olympus.principals import Principal
@@ -106,6 +108,9 @@ def kb_consult_fn(
     audit_log: AuditLog | None = None,
     pending_queue: PendingQueue | None = None,
     limit: int = 5,
+    scope: ConsultScope | None = None,
+    policy: list[ScopeRule] | None = None,
+    feedback: FeedbackStore | None = None,
     trigger: str = EXPLICIT_TRIGGER,
     agora: Agora | None = None,
     principal: Principal | None = None,
@@ -145,8 +150,15 @@ def kb_consult_fn(
     coverage = classifier.coverage(intent)
     rules = []
     rule_ids: list[str] = []
-    receipt = SearchDetails(collect_rule_revisions=audit_log is not None)
-    if result.is_governed_decision:
+    selection = select_scope(workspace, scope, policy or []) if scope else None
+    offer_feedback = scope is not None and scope.feedback and feedback is not None
+    receipt = SearchDetails(
+        selection=selection, collect_rule_revisions=audit_log is not None or offer_feedback,
+    )
+    if selection is not None and trigger != EXPLICIT_TRIGGER:
+        selection.unresolved = "explicit_required"
+    retrieve = result.is_governed_decision if selection is None else not selection.unresolved
+    if retrieve:
         # in_force=True (issues #109 + #110 slice 2): a consult must surface only
         # CURRENTLY GOVERNING rules. Without this, a draft/superseded/
         # deprecated/rejected doc -- or one graph-excluded via a supersedes
@@ -160,29 +172,38 @@ def kb_consult_fn(
         # the same guarantee for a graph-excluded doc. The same flag also
         # applies the issue #109 memory-inbox floor, so an unreviewed
         # agent-written memory (or forged inbox frontmatter) is excluded too.
-        search = kb_search_fn(idx=idx, query=intent, limit=limit, in_force=True, receipt=receipt)
+        search = kb_search_fn(
+            idx=idx, query=intent, limit=limit, in_force=True, receipt=receipt,
+            tier=scope.tier if scope else None, doc_type=scope.doc_type if scope else None,
+        )
         receipt.source_commit = search.source_commit
         rules = list(search.hits)
         rule_ids = [h.id for h in search.hits]
-    ledger.record(
-        session_id=source_session, workspace=workspace, rule_ids=rule_ids, now=now,
-        trigger=trigger, signals=coverage,
-    )
+    unresolved = selection.unresolved if selection else None
+    if not unresolved:
+        ledger.record(
+            session_id=source_session, workspace=workspace, rule_ids=rule_ids, now=now,
+            trigger=trigger, signals=coverage,
+        )
     if audit_log is not None:
         audit_log.append({
-            "ts": now, "event_type": "consult", "status": "recorded",
+            # Reports consume only successful consult events as clearance evidence.
+            "ts": now, "event_type": "consult_unresolved" if unresolved else "consult",
+            "status": "unresolved" if unresolved else "recorded",
             "agent_identity": agent_identity, "source_session": source_session,
             "target_path": workspace, "trigger": trigger,
-            "reason": ",".join(result.signals) if result.signals else "",
+            "reason": unresolved or ",".join(result.signals),
             # Issue #309: what this consult covered, so `kb enforce report`
             # can judge a commit by the same coverage rule as the live gate.
             "coverage": coverage,
             "rule_ids": rule_ids,
             "kb_commit": (
-                receipt.source_commit if receipt.source_commit is not None
+                receipt.source_commit if receipt.source_commit is not None or unresolved
                 else str(idx.health()["source_commit"])
             ),
             "rule_revisions": receipt.rule_revisions,
+            **({"scope": selection.scope.model_dump(exclude_none=True),
+                "required_ids": selection.required_ids} if selection else {}),
         })
     pending_actions = pending_actions_for(getattr(idx, "maintenance_state", None))
     # Governed-lane feedback loop (issue #112): when THIS session has demoted
@@ -230,10 +251,18 @@ def kb_consult_fn(
         from data_olympus.agora.status import reminder
         if notice := reminder(agora, principal, agent_identity):
             pending_actions = [*(pending_actions or []), notice]
+    token = None
+    if not unresolved and offer_feedback and feedback and scope and principal:
+        token = feedback.issue(principal, scope.step, receipt.rule_revisions, now)
     return ConsultResponse(
+        feedback_receipt=token,
         is_governed_decision=result.is_governed_decision,
-        rules=rules, consulted_at=now, ttl_seconds=int(ttl_sec),
+        rules=rules, consulted_at=now, ttl_seconds=0 if unresolved else int(ttl_sec),
+        unresolved=unresolved,
         pending_actions=pending_actions,
+        required_ids=selection.required_ids if selection else None,
+        truncated=selection.truncated if selection else None,
+        kb_commit=receipt.source_commit if selection else None,
     )
 
 

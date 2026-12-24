@@ -1106,8 +1106,10 @@ status class AND validity window AND not-inbox AND not-graph-excluded.
 `kb_consult` passes `in_force=true` on its internal retrieval unconditionally
 (not a caller-facing parameter): the enforcement surface must never present an
 unreviewed, retired, expired/upcoming, memory-inbox, or graph-excluded
-document as a governing rule for a code/architectural decision. See
-`docs/enforcement.md`.
+document as a governing rule for a code/architectural decision.
+[Scoped consultations](enforcement.md#scoped-consultations) apply this same
+filter to mandatory IDs and optional matches. See also
+[review-only feedback](enforcement.md#review-only-feedback).
 
 **Exclusion counts.** Compact and verbose responses to `in_force=true`
 include `in_force_exclusions`. The counters cover matches from primary text

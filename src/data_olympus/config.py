@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from data_olympus.audit_log import rotated_paths
+from data_olympus.consult_scope import ScopeRule, load_policy
 from data_olympus.tool_discovery import ToolDiscoveryMode, load_tool_discovery_mode
 
 _log = logging.getLogger("data_olympus.config")
@@ -108,6 +109,8 @@ class Config:
     # (session, workspace) pair clears every governed action. Validated at load.
     gate_clearance: str = "intent"
     ledger_path: str = "/state/ledger.json"
+    consult_scopes: list[ScopeRule] = field(default_factory=list)
+    consult_feedback_path: str = ""
     # Maintenance ledger (issue #113): committed frontmatter-only markdown doc
     # recording corpus-state audit flags (missing `status`, recently-expired /
     # expiring-soon docs per #107 validity data), refreshed on every index
@@ -272,7 +275,7 @@ class Config:
 
     def validate_storage(self) -> None:
         """Check storage using the current directory and filesystem state."""
-        if self.agora_enabled and not self.read_only:
+        if (self.agora_enabled or self.consult_feedback_path) and not self.read_only:
             try:
                 _check_agora_storage(self)
             except (OSError, RuntimeError) as exc:
@@ -294,7 +297,14 @@ def _check_agora_storage(config: Config) -> None:
         raise ValueError("KB_INDEX_PATH requires a file for atomic rebuilds")
     if str(config.agora_state_path) == ":memory:":
         raise ValueError("KB_AGORA_STATE_PATH requires a file shared by SQLite connections")
+    if config.consult_feedback_path == ":memory:":
+        raise ValueError("KB_CONSULT_FEEDBACK_PATH requires a private file")
+    if config.consult_feedback_path:
+        feedback = Path(config.consult_feedback_path).resolve()
+        if feedback.is_relative_to(config.kb_main_path.resolve()):
+            raise ValueError("KB_CONSULT_FEEDBACK_PATH must be outside the knowledge corpus")
     destinations = {
+        "KB_CONSULT_FEEDBACK_PATH": config.consult_feedback_path,
         "KB_AUDIT_LOG_PATH": config.audit_log_path,
         "KB_AGORA_AUDIT_LOG_PATH": config.agora_audit_log_path,
         "KB_AGORA_STATE_PATH": config.agora_state_path,
@@ -357,7 +367,7 @@ def _check_agora_storage(config: Config) -> None:
         # existing file. Preserve the final component for rotation/rebuild.
         file = storage_file(file)
         reserve(name, file)
-        if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH"):
+        if name in ("KB_AGORA_STATE_PATH", "KB_INDEX_PATH", "KB_CONSULT_FEEDBACK_PATH"):
             for base in (file, file.resolve()):
                 for suffix in ("-wal", "-shm", "-journal"):
                     reserve(name, Path(str(base) + suffix), suffix)
@@ -1036,6 +1046,8 @@ def load_config() -> Config:
         consult_ttl_sec=consult_ttl_sec,
         gate_clearance=gate_clearance,
         ledger_path=ledger_path,
+        consult_feedback_path=os.getenv("KB_CONSULT_FEEDBACK_PATH", "").strip(),
+        consult_scopes=load_policy(os.getenv("KB_CONSULT_SCOPES", "")),
         maintenance_ledger_path=maintenance_ledger_path,
         maintenance_recently_expired_days=maintenance_recently_expired_days,
         maintenance_expiring_soon_days=maintenance_expiring_soon_days,

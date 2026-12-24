@@ -70,6 +70,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from data_olympus.consult_scope import Selection
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs (
     id TEXT PRIMARY KEY,
@@ -427,6 +429,7 @@ class SearchHit:
 class SearchDetails:
     """Optional metadata collected from the same index as the returned hits."""
 
+    selection: Selection | None = None
     collect_exclusions: bool = False
     collect_rule_revisions: bool = False
     source_commit: str | None = None
@@ -437,6 +440,7 @@ class SearchDetails:
 @dataclass
 class _SearchRead:
     conn: sqlite3.Connection
+    selection: Selection | None = None
     vectors: dict[str, list[float]] | None = None
 
 
@@ -1476,6 +1480,45 @@ class Index:
             self._health_cache = None
         return IndexBuildResult(docs_indexed=count, source_commit=source_commit, built_at=now)
 
+    def _required_hits(
+        self, conn: sqlite3.Connection, selection: Selection, today: str,
+    ) -> list[SearchHit]:
+        """Resolve exact IDs before optional facets or ranking, on the same snapshot."""
+        ids = selection.required
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        where, params = self._facet_filters(
+            tier=None, category=None, status=None, in_force=True, doc_type=None, today=today,
+        )
+        selection.restrict(where, params)
+        rows = conn.execute(
+            f"""SELECT * FROM docs WHERE docs.id IN ({marks}) AND {" AND ".join(where)}
+                ORDER BY CASE WHEN path GLOB 'projects/*/components/*' THEN 4
+                              WHEN path GLOB 'projects/*' THEN 3
+                              WHEN path GLOB 'tech-stacks/*' THEN 2 ELSE 1 END, id""",
+            [*ids, *params],
+        ).fetchall()
+        if len(rows) != len(ids):
+            selection.unresolved = "required_unavailable"
+            return []
+        if conn.execute(
+            f"""SELECT 1 FROM edges WHERE rel='contradicts'
+                AND source_id IN ({marks}) AND target_id IN ({marks}) LIMIT 1""",
+            [*ids, *ids],
+        ).fetchone():
+            # SPEC: surface both sides for review. Only clearance is withheld.
+            selection.unresolved = "required_conflict"
+        return [
+            SearchHit(
+                id=row["id"], path=row["path"], title=row["title"] or "",
+                snippet=(row["description"] or row["applies_when"] or "")[:400],
+                score=0.0, status=row["status"], doc_type=row["type"] or "",
+                valid_from=row["valid_from"] or "", valid_until=row["valid_until"] or "",
+                recheck_by=row["recheck_by"] or "", last_verified=row["last_verified"] or "",
+            ) for row in rows
+        ]
+
     def search(
         self,
         query: str,
@@ -1564,14 +1607,20 @@ class Index:
         # unbounded MATCH. ``capped_query`` feeds every later pass that splits
         # the query again (the trigram fallback), so none of them sees the
         # uncapped text either.
+        selection = details.selection if details is not None else None
+        if selection is not None:
+            # One stable optional pool across expansions, including a truncation probe.
+            limit = 101
         primary_terms = list(dict.fromkeys(query.split()))[:MAX_QUERY_TERMS]
         if not primary_terms:
+            if selection is not None:
+                selection.unresolved = "empty_query"
             return []
         capped_query = " ".join(primary_terms)
         expansion_terms: list[str] = []
         if self.query_expander is not None:
             expanded = list(self.query_expander(primary_terms))
-            if not expanded:
+            if not expanded and selection is None:
                 return []
             # The expander keeps the originals first (order-stable), then appends
             # derived terms. Everything not in the original set is an expansion
@@ -1609,6 +1658,24 @@ class Index:
                     in_force=in_force, doc_type=doc_type, today=today,
                     include_expired=include_expired, validity_state=validity_state,
                 )
+                required: list[SearchHit] = []
+                if selection is not None and details is not None:
+                    if details.source_commit in ("", "no-git"):
+                        # A sentinel cannot distinguish rebuilds of a local bundle.
+                        generation = conn.execute(
+                            "SELECT value FROM meta WHERE key = 'index_generation'"
+                        ).fetchone()
+                        details.source_commit = f"index:{generation[0]}" if generation else None
+                    expected = selection.scope.expected_commit
+                    if not details.source_commit or expected not in (
+                        None, details.source_commit,
+                    ):
+                        selection.unresolved = "revision_changed"
+                        return []
+                    required = self._required_hits(conn, selection, today)
+                    if selection.unresolved == "required_unavailable":
+                        return []
+                    selection.optional(base_where, base_params)
                 diagnostics = None
                 if in_force and details is not None and details.collect_exclusions:
                     facets, facet_params = self._facet_filters(
@@ -1676,8 +1743,10 @@ class Index:
             except sqlite3.Error:
                 if details is not None:
                     details.exclusions.clear()
+                if selection is not None:
+                    selection.unresolved = "index_unavailable"
                 return []
-            token = self._search_read.set(_SearchRead(conn))
+            token = self._search_read.set(_SearchRead(conn, selection))
             try:
                 # Stage 2c (dense candidate SOURCE, issue #42, reviewer concern 1). Only
                 # when embeddings are configured for this index (guarded on the embedder
@@ -1713,6 +1782,10 @@ class Index:
                 # doing it only inside the reranker branch let search() return more than
                 # ``limit`` hits when embeddings were configured but no reranker was set.
                 final_hits = hits[:limit]
+                if selection is not None:
+                    selection.required_ids = [hit.id for hit in required]
+                    selection.truncated = len(hits) > selection.scope.limit
+                    final_hits = required + hits[:selection.scope.limit]
                 # Stage 4 (surface, issue #110 slice 2): decorate the FINAL (already
                 # truncated) hits with `superseded_by`, purely informational and
                 # computed AFTER ranking/truncation since it has no ranking or
@@ -2299,6 +2372,9 @@ class Index:
                 doc_type=doc_type, today=today, include_expired=include_expired,
                 validity_state=validity_state,
             )
+            read = self._search_read.get()
+            if read is not None and read.selection is not None:
+                read.selection.optional(facets, facet_params)
             reason = "NULL"
             params = facet_params
         else:
