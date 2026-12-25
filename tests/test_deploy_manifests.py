@@ -141,7 +141,7 @@ def test_image_tag_supports_readyz_and_rootless_flow() -> None:
 
 
 RUNTIME_MINIMUMS = (
-    "sqlite-libs>=3.54.1-r1", "busybox>=1.37.0-r35",
+    "sqlite-libs=3.55.0_p20261216-r0", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
 PREVIEW_ARM_EXACT = (
@@ -154,7 +154,9 @@ def test_dockerfile_is_digest_pinned_and_rootless() -> None:
     _check_dockerfile((DOCKER_DIR / "Dockerfile").read_text())
 
 
-@pytest.mark.parametrize("end", ["apk upgrade --no-cache", "busybox-binsh ssl_client"])
+@pytest.mark.parametrize("end", [
+    "apk upgrade --no-cache", "busybox-binsh ssl_client", "add /fix/sqlite-libs.apk",
+])
 def test_dockerfile_rejects_untrusted_apk(end: str) -> None:
     text = (DOCKER_DIR / "Dockerfile").read_text()
     assert text.count(end) == 1
@@ -163,17 +165,17 @@ def test_dockerfile_rejects_untrusted_apk(end: str) -> None:
 
 
 def _check_dockerfile(text: str) -> None:
-    # Two stages, build then runtime, on the same digest-pinned Alpine base of
+    # SQLite, application build and runtime, on the same digest-pinned Alpine base of
     # the 3.15 line on Alpine 3.24 (a full 64-hex index digest), so the venv's interpreter
     # symlink resolves identically in the runtime stage.
     froms = [line for line in text.splitlines() if line.startswith("FROM ")]
-    assert len(froms) == 2, froms
-    pattern = r"FROM (python:3\.15-alpine3\.24@sha256:[0-9a-f]{64}) AS (build|runtime)"
+    assert len(froms) == 3, froms
+    pattern = r"FROM (python:3\.15-alpine3\.24@sha256:[0-9a-f]{64}) AS (sqlite|build|runtime)"
     parsed = [re.fullmatch(pattern, line) for line in froms]
     assert all(parsed), froms
-    assert [m.group(2) for m in parsed if m] == ["build", "runtime"], froms
+    assert [m.group(2) for m in parsed if m] == ["sqlite", "build", "runtime"], froms
     assert len({m.group(1) for m in parsed if m}) == 1, froms
-    build, runtime = text.split(froms[1], 1)
+    build, runtime = text.split(froms[2], 1)
     # uv lives in the build stage only: the runtime stage neither copies the uv
     # or uvx binaries nor runs uv, and it takes /app from the build stage.
     runtime_directives = "\n".join(
@@ -193,17 +195,18 @@ def _check_dockerfile(text: str) -> None:
     install = runtime_directives.replace("\\\n", " ")
     # Check complete commands. A prefix match would allow extra arguments
     # that disable signature verification or substitute the trusted keys.
-    commands = [" ".join(cmd.split()) for cmd in re.findall(r"\bapk\b[^;&|\n)]*", install)]
+    commands = [" ".join(cmd.split()) for cmd in re.findall(r"(?<![.])\bapk\b[^;&|\n)]*", install)]
     assert commands == [
         "apk upgrade --no-cache",
         "apk add --no-cache git openssh-client ca-certificates tini "
-        "sqlite-libs busybox busybox-binsh ssl_client",
+        "busybox busybox-binsh ssl_client",
+        "apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk",
     ], f"unexpected apk command: {commands}"
     install = " ".join(install.split())
     assert 'source=pyproject.toml,target=/tmp/pyproject.toml' in install
     assert '["project"]["version"]' in install
     assert "COPY deploy/docker/check-runtime-packages.sh /check-runtime-packages.sh" in install
-    assert 'ssl_client && sh /check-runtime-packages.sh "$version"' in install
+    assert '/fix/sqlite-libs.apk && sh /check-runtime-packages.sh "$version"' in install
     guard = "find / -xdev -name sqlite3 ! -type d -print"
     assert runtime_directives.rindex("COPY ") < runtime_directives.index(guard)
     assert runtime_directives.index(guard) < runtime_directives.index("USER 65534:65534")
@@ -212,6 +215,10 @@ def _check_dockerfile(text: str) -> None:
     smoke = (DOCKER_DIR.parents[1] / "tests/image/runtime_smoke.sh").read_text()
     assert '--entrypoint sh "$image" -s "$dist" < "$policy"' in smoke
     assert "run_once sh /check-sqlite.sh" in smoke
+    assert "from=sqlite,source=/fix,target=/fix" in install
+    assert "sh /build-sqlite.sh" in build
+    assert "python -I /verify-sqlite.py" in runtime_directives
+    assert "run_once /app/.venv/bin/python -I /verify-sqlite.py" in smoke
     # PID 1 must be a reaping init: tini wraps the entrypoint so orphaned git
     # descendants are reaped instead of leaking as zombies (issue #434).
     assert 'ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]' in runtime_directives
@@ -279,11 +286,11 @@ esac
 
 @pytest.mark.parametrize("arch", ["aarch64", "x86_64", "unknown"])
 @pytest.mark.parametrize("version", [
-    "0.13.0rc1", "0.13.0rc6", "0.13.0rc7", "0.13.0rc60", "0.13.12rc10",
+    "0.13.0rc1", "0.13.0rc6", "0.13.0rc7", "0.13.0rc60", "0.13.12rc10", "0.13.0rc17",
 ])
 def test_runtime_package_scope(tmp_path: Path, arch: str, version: str) -> None:
     assert _runtime_packages(tmp_path, arch, version, RUNTIME_MINIMUMS)
-    assert _runtime_packages(tmp_path, arch, version, PREVIEW_ARM_EXACT) == (arch == "aarch64")
+    assert _runtime_packages(tmp_path, arch, version, PREVIEW_ARM_EXACT) is False
 
 
 @pytest.mark.parametrize("version", [
@@ -294,6 +301,12 @@ def test_runtime_package_scope(tmp_path: Path, arch: str, version: str) -> None:
 def test_runtime_package_scope_exclusions(tmp_path: Path, version: str) -> None:
     assert _runtime_packages(tmp_path, "aarch64", version, RUNTIME_MINIMUMS)
     assert not _runtime_packages(tmp_path, "aarch64", version, PREVIEW_ARM_EXACT)
+
+
+@pytest.mark.parametrize("arch", ["aarch64", "x86_64"])
+def test_rc17_rejects_unpatched_sqlite(tmp_path: Path, arch: str) -> None:
+    for old in ("sqlite-libs>=3.54.1-r1", "sqlite-libs=3.55.0-r0"):
+        assert not _runtime_packages(tmp_path, arch, "0.13.0rc17", (old, *RUNTIME_MINIMUMS[1:]))
 
 
 @pytest.mark.parametrize("inventory", [RUNTIME_MINIMUMS, PREVIEW_ARM_EXACT])

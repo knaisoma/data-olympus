@@ -96,7 +96,7 @@ uv run data-olympus lint example-bundle
 
 Require isolated installed wheel and sdist smoke tests, exact SHA CI success,
 and a fresh `scripts/security_alerts.py` report. Require zero open security
-alerts except for the separate [RC15 and RC16 review](#optional-dependency-review-for-rc15-and-rc16)
+alerts except for the separate [RC17 review](#optional-dependency-review-for-rc17)
 below. The script and all stable promotion checks remain strict.
 The reviewed head `H` (the release pull request head) needs successful `test`
 and the aggregate `CodeQL` check result, which GitHub produces only on pull
@@ -147,10 +147,10 @@ promotion and publication always require zero open alerts, including after
 environment approval. If closure lags behind the merge, reconcile it later.
 Never dismiss an alert or bypass the gate to reach a date.
 
-### Optional dependency review for RC15 and RC16
+### Optional dependency review for RC17
 
-Only `0.13.0-rc.15` and `0.13.0-rc.16` from `knaisoma/data-olympus` on
-`release/new` qualify, and only before **2027-01-07 00:00 UTC**. This rule
+Only `0.13.0-rc.17` from `knaisoma/data-olympus` on
+`release/new` qualifies, and only before **2027-01-07 00:00 UTC**. This rule
 never applies to a hotfix, stable promotion or another preview. It changes
 only how the release manager assesses two specific Dependabot findings
 during the [one-use publication procedure](../docs/releases/rc-publication-stage.md#activation-prerequisites-must).
@@ -184,7 +184,7 @@ during the [one-use publication procedure](../docs/releases/rc-publication-stage
    rerun, recheck alerts, advisory status, exposure and expiry. Stop on
    any change and reassess. A fix, known exploitation or increased exposure
    ends eligibility for 119. A new head or build requires fresh evidence
-   and review. Never carry RC15 approval into RC16. All other checks,
+   and review. Never carry earlier approval into RC17. All other checks,
    publication authorization and the one-use claim remain mandatory.
 
 ## Merge and content proof

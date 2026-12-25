@@ -58,8 +58,8 @@ docker run --rm -i ${platform:+--platform "$platform"} --network none --cap-drop
     --security-opt no-new-privileges --entrypoint sh "$image" -s "$dist" < "$policy" \
     || fail "unapproved runtime package inventory for $arch $dist"
 run_once sh /check-sqlite.sh || fail "could not verify a library-only SQLite installation"
-run_once /app/.venv/bin/python -I -c 'import sqlite3; sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(body)")' \
-    || fail "the SQLite library must support FTS5"
+run_once /app/.venv/bin/python -I /verify-sqlite.py \
+    || fail "could not verify the loaded SQLite library and FTS5"
 pass "SQLite library supports FTS5 and the command-line shell is absent"
 pass "Python, SQLite and BusyBox satisfy package requirements for $arch $dist"
 
