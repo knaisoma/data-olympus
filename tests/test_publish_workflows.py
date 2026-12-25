@@ -127,7 +127,7 @@ def test_preview_requires_manual_publication() -> None:
     env = {
         "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/new",
         "GITHUB_RUN_ATTEMPT": "1", "PIPELINE": "disabled", "CHANNEL": "",
-        "BEFORE": "2e0cc7b0b560cdbe76d2ec5672bb984ec0d64307", "RC_VERSION": "0.13.0-rc.16",
+        "BEFORE": "74e04c3dd979571ba31c5877774b8409c723e593", "RC_VERSION": "0.13.0-rc.17",
     }
 
     # Supply the output of git show without depending on the test checkout's history.
@@ -156,7 +156,7 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(GITHUB_REF="refs/heads/hotfix/new")
     assert not allowed(RC_VERSION="")
     assert not allowed(GITHUB_EVENT_NAME="workflow_dispatch")
-    # Keep every other RC16 condition valid. A generic preview pattern
+    # Keep every other RC17 condition valid. A generic preview pattern
     # would silently accept an unreviewed candidate on the same parent.
     assert not allowed(RC_VERSION="0.13.0-rc.8")
     assert not allowed(RC_VERSION="0.13.0-rc.9")
@@ -166,7 +166,10 @@ def test_preview_requires_manual_publication() -> None:
     assert not allowed(RC_VERSION="0.13.0-rc.13")
     assert not allowed(RC_VERSION="0.13.0-rc.14")
     assert not allowed(RC_VERSION="0.13.0-rc.15")
-    assert not allowed(RC_VERSION="0.13.0-rc.17")
+    assert not allowed(RC_VERSION="0.13.0-rc.16")
+    assert not allowed(RC_VERSION="0.13.0-rc.18")
+    rc15 = "2e0cc7b0b560cdbe76d2ec5672bb984ec0d64307"
+    assert not allowed(BEFORE=rc15, PARENTS=rc15, RC_VERSION="0.13.0-rc.16")
     previous = "c8e4fe0f7841cdd2e22c81ddbee639cd6f606d07"
     assert not allowed(BEFORE=previous, PARENTS=previous, RC_VERSION="0.13.0-rc.15")
     assert not allowed(BEFORE=previous, PARENTS=previous)

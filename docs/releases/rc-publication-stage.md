@@ -12,7 +12,7 @@ and the unattended merges, recuts and pushes of the pipeline. The old-path
 workflows `rc-publish.yml`, `tag-release.yml` and `set-channel.yml` were
 retired in 2026-10.
 
-## RC16 recovery
+## Unpublished candidates
 
 The [RC15 build](https://github.com/knaisoma/data-olympus/actions/runs/51655607179)
 stopped at the pause check before artifact upload. The
@@ -25,6 +25,35 @@ even though publication stopped. A single squash on that parent yields
 including the changes inherited from [#633](https://github.com/knaisoma/data-olympus/pull/633).
 Apply the prerequisites below before merging. Only the first push build
 on the reviewed parent can upload artifacts for RC16.
+
+The [RC16 build](https://github.com/knaisoma/data-olympus/actions/runs/51745559198)
+completed. Its [publisher](https://github.com/knaisoma/data-olympus/actions/runs/51745814474)
+skipped publication. The image review found CVE-2026-154739 and CVE-2026-154740.
+Leave both runs untouched. The only eligible RC17 build is the first push of
+one reviewed squash on `74e04c3dd979571ba31c5877774b8409c723e593`.
+
+### RC17 SQLite evidence
+
+Both architectures must install `sqlite-libs=3.55.0_p20261216-r1`, a local
+backport based on SQLite 3.55.0. Verify the source archive against the
+[Alpine recipe](https://github.com/alpinelinux/aports/blob/12c6628b9d04bec1a3c85bf890b62ff1731f8761/main/sqlite/APKBUILD)
+and the four source changes against upstream
+[2e21a28](https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e),
+[2f98790](https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a),
+[3504ed0](https://github.com/sqlite/sqlite/commit/3504ed01978e059f6cdc1610d91e6ce77b59cd2b)
+and [028c36f](https://github.com/sqlite/sqlite/commit/028c36f0c9d947aae67fe00aa37b7464c6596d7a).
+The build verifies inputs and the six patched files before compiling. The
+temporary package key is scoped to the offline install. It does not establish
+upstream provenance. Python still reports 3.55.0, so that string alone cannot
+prove remediation. A package scanner can miss advisories for the upstream
+version when it compares the local revision. Also check the upstream 3.55.0
+advisories directly. The four commits cover CVE-2026-152923 and
+CVE-2026-154739 through CVE-2026-154742. Check both SBOMs, the loaded library, FTS5, the absence
+of the SQLite shell, fresh scans and upgrade and restore tests. Stop on any
+unresolved High finding. The optional dependency review cannot cover SQLite.
+The build stops if Alpine changes its sqlite-libs revision on either platform.
+Reassess that revision and retire this backport once both Alpine 3.24
+architectures ship verified fixes.
 
 ## Activation prerequisites (MUST)
 
@@ -39,11 +68,11 @@ Re-run skipped `rc-publish-stage` runs only after checking the matching build an
 
 Before merging a preview, verify the current [publisher and repository settings](repository-settings.md), including the PyPI publisher's environment, the main-only deployment policy, immutable releases and code-owner review. Record the results for the artifact review. Check all pages of each workflow's run history for active runs and competing builds or publishers, including reruns of older builds. Stop if a page is missing or the counts disagree.
 
-**One-use procedure for each 0.13.x release candidate.** RC12 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
+**One-use procedure for each 0.13.x release candidate.** RC17 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
 
 Before enabling publication, check the repository alert report. The
-[RC15 and RC16 review](../../.rules/release-routine.md#optional-dependency-review-for-rc15-and-rc16)
-is the only alternative to zero open alerts for these previews. Record any
+[RC17 review](../../.rules/release-routine.md#optional-dependency-review-for-rc17)
+is the only alternative to zero open alerts for this preview. Record any
 eligible findings separately with the independent artifact review. A failed
 lookup always blocks. This review grants no publication authority and has
 no effect on the stable promotion workflow.

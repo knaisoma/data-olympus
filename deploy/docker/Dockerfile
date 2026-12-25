@@ -3,10 +3,10 @@
 # Digest-pinned base for reproducible, tamper-resistant builds. This is the
 # multi-arch (linux/amd64, arm64, ...) OCI index digest for python:3.15-alpine3.24
 # (Python 3.15.3 on Alpine Linux, musl libc; every locked runtime dependency
-# ships a musllinux wheel, so nothing is compiled in the image).
-# The build and runtime stages use this same pinned base. To roll the pin
+# ships a musllinux wheel, only SQLite is built from source).
+# All three stages use this same pinned base. To roll the pin
 # forward: resolve the current tag's index digest and replace the tag and the
-# @sha256 on BOTH FROM lines below, e.g.
+# @sha256 on all three FROM lines below, e.g.
 #   docker buildx imagetools inspect python:3.15-alpine3.24   # shows the index digest
 # or via the registry API (no docker needed):
 #   TOKEN=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull" | jq -r .token)
@@ -14,6 +14,14 @@
 #     -H "Accept: application/vnd.oci.image.index.v1+json" \
 #     https://registry-1.docker.io/v2/library/python/manifests/3.15-alpine3.24 \
 #     | grep -i docker-content-digest
+FROM python:3.15-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1 AS sqlite
+
+# Keep the compiler, downloaded sources and local packaging key out of the
+# application builder and runtime. Install only the signed library package.
+COPY deploy/docker/build-sqlite.sh /build-sqlite.sh
+RUN apk add --no-cache git openssl tcl-dev build-base unzip wget \
+    && sh /build-sqlite.sh
+
 FROM python:3.15-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1 AS build
 
 # Build stage: uv and the dependency sync live here only. The runtime stage
@@ -80,16 +88,19 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
-# Only 0.13.x ARM64 release candidates may use the older Alpine packages.
-# Read the actual distribution version from the release build context. Keep
-# upgrading on both architectures even while the aarch64 mirror catches up.
+# Stop if Alpine updates sqlite-libs. Reassess the backport before
+# overriding a new distribution build with our higher package revision.
+# Restrict the temporary signing key to a single offline install.
 COPY deploy/docker/check-runtime-packages.sh /check-runtime-packages.sh
 RUN --mount=type=bind,source=pyproject.toml,target=/tmp/pyproject.toml \
+    --mount=type=bind,from=sqlite,source=/fix,target=/fix \
     set -eu; \
     version="$(python -I -c 'import tomllib; print(tomllib.load(open("/tmp/pyproject.toml", "rb"))["project"]["version"])')"; \
     apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini \
-        sqlite-libs busybox busybox-binsh ssl_client \
+        busybox busybox-binsh ssl_client \
+    && apk --no-network info -e 'sqlite-libs=3.54.1-r1' \
+    && apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk \
     && sh /check-runtime-packages.sh "$version"
 
 # The runtime uses the prebuilt environment. Drop the base image's installer
@@ -163,9 +174,11 @@ EXPOSE 8080
 # Keep the runtime library-only even after the #584 exception was retired.
 # Check the complete filesystem after the final COPY, while still root.
 COPY deploy/docker/check-sqlite.sh /check-sqlite.sh
+COPY deploy/docker/verify-sqlite.py /verify-sqlite.py
 RUN shells="$(find / -xdev -name sqlite3 ! -type d -print)" \
     && test -z "$shells" \
-    && sh /check-sqlite.sh
+    && sh /check-sqlite.sh \
+    && /app/.venv/bin/python -I /verify-sqlite.py
 
 # Run as the non-root nobody uid. Combined with runAsNonRoot:true in k8s this lets
 # the manifest pass the restricted PodSecurity standard.
