@@ -2,6 +2,8 @@
 
 [![knaisoma/data-olympus MCP server](https://glama.ai/mcp/servers/knaisoma/data-olympus/badges/score.svg)](https://glama.ai/mcp/servers/knaisoma/data-olympus)
 [![MCP Marketplace](https://img.shields.io/badge/MCP%20Marketplace-Indexed-blueviolet)](https://getlulu.dev/mcps)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-knaisoma-data-olympus-0fba83f8/badge.svg)](https://www.tensorblock.co/mcp/servers/github-knaisoma-data-olympus-0fba83f8)
+
 
 <!-- mcp-name: io.github.knaisoma/data-olympus -->
 
