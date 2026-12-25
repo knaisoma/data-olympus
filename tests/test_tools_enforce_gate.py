@@ -85,3 +85,9 @@ def test_bash_install_with_ungoverned_affected_path_still_requires_consult() -> 
     for tool in ("Bash", "bash", "patch"):
         resp = _gate(tool, "/p/docs/install.md", "pip install data-olympus")
         assert resp.verdict == "consult_required", tool
+
+
+def test_antigravity_edit_file_content_is_not_a_command() -> None:
+    assert _gate("edit_file", "/p/docs/install.md", _INSTALL_TEXT).verdict == "allow"
+    assert _gate("edit_file", "/p/pyproject.toml", "x").verdict == "consult_required"
+    assert _gate("run_command", None, "pip install example").verdict == "consult_required"

@@ -42,7 +42,7 @@ def test_status_with_settings_is_single_agent(tmp_path):
         assert other not in r.stdout
 
 
-def test_install_all_skips_unsupported(tmp_path):
+def test_install_all_includes_antigravity(tmp_path):
     import os
     env = {**os.environ, "KB_ENFORCE_HOME": str(tmp_path)}
     env["KB_OPENCODE_MAJOR"] = "2"
@@ -62,7 +62,7 @@ def test_install_all_skips_unsupported(tmp_path):
     assert r.returncode == 0
     plugin = tmp_path / ".config/opencode/plugin/data-olympus-gate.ts"
     assert "(opencode 2)" in plugin.read_text()
-    assert "antigravity" in r.stdout  # mentioned as skipped/unsupported
+    assert (tmp_path / ".gemini" / "config" / "hooks.json").is_file()
     # claude settings written under the re-rooted home
     assert (tmp_path / ".claude" / "settings.json").exists()
     # copilot-ide's repo-relative target landed under tmp, not the real repo.

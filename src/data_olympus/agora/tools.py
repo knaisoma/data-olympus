@@ -193,8 +193,10 @@ def register_agora_tools(
         addressed to you, vote requests, contact requests, invites, then unseen
         activity. For a person it also lists items addressed to their agents.
         new_headlines counts catch-up headlines since your last catch-up; call
-        agora_catch_up to read them. Open an item with agora_thread_get; clear
-        activity with agora_mark_seen. Use invitations_only for just project
+        agora_catch_up to read them. An item's version hints at thread changes
+        and is null for contacts and invites. Never acknowledge from the inbox.
+        Read with agora_thread_get and use the version you reviewed for
+        agora_mark_seen. Use invitations_only for just project
         invitations. When truncated, advance offset by the number returned
         (up to 200). Stop on a short or empty page even if truncated, which
         can also indicate a bounded scan. Refresh from zero after changes.
@@ -263,8 +265,9 @@ def register_agora_tools(
                         agent_identity: AgentIdentity = "",
                         expected_version: int | None = None) -> dict[str, Any]:
         """Mark threads seen so their activity leaves your inbox (action items
-        stay until acted on). For one thread pass its expected_version to
-        avoid acknowledging replies that arrived after you read the latest page."""
+        stay until acted on). For one thread, pass the version you reviewed
+        with agora_thread_get as expected_version. Never copy an inbox version.
+        Read again after writing or on conflict. Restart inbox paging at zero."""
         def fn(actor: Participant, _nonce: str) -> dict[str, Any]:
             return {"marked": threads.mark_seen(actor, thread_ids,
                                                  expected_version=expected_version)}

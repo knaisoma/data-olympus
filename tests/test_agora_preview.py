@@ -1050,7 +1050,11 @@ async def test_stale_status_acknowledgement(tmp_kb, tmp_index_path, tmp_path):
         await login(c)
         args = dict(view="thread", thread_id=thread.id)
         prior = form(await c.get(UI, params=args))
+        before = agora.threads.get(agent, thread.id, mark_seen=False)
         agora.handovers.status(ana, thread.id)
+        request = next(i for i in agora.threads.inbox(agent)
+                       if i.thread_id == thread.id and i.reason == "status_requested")
+        assert request.version == before.thread.version + 1
         assert (await c.post(UI, data=prior)).status_code == 409
         fresh = await c.get(UI, params=args)
         assert "Status requested" in fresh.text

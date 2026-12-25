@@ -207,6 +207,11 @@ folder, or pointing the two path settings elsewhere, is optional.
 
 ## MCP skills
 
+With `KB_MANAGED_SKILLS=team`, teams manage [KB skills](managed-skills.md) through
+the instruction review process and link to exact revisions using `skill_refs`.
+The default writable paths include `skills/kb-<name>/SKILL.md`. When overriding
+`KB_INDEXED_PREFIXES`, include `skills/` to allow proposals there.
+
 Data Olympus supports the 2026-07-28 protocol through FastMCP and the MCP SDK.
 The [Agora agent skills](agora-clients.md#agent-skills) use the separate beta
 Skills extension and the standard resource methods. Both tool discovery modes
@@ -1106,8 +1111,10 @@ status class AND validity window AND not-inbox AND not-graph-excluded.
 `kb_consult` passes `in_force=true` on its internal retrieval unconditionally
 (not a caller-facing parameter): the enforcement surface must never present an
 unreviewed, retired, expired/upcoming, memory-inbox, or graph-excluded
-document as a governing rule for a code/architectural decision. See
-`docs/enforcement.md`.
+document as a governing rule for a code/architectural decision.
+[Scoped consultations](enforcement.md#scoped-consultations) apply this same
+filter to mandatory IDs and optional matches. See also
+[review-only feedback](enforcement.md#review-only-feedback).
 
 **Exclusion counts.** Compact and verbose responses to `in_force=true`
 include `in_force_exclusions`. The counters cover matches from primary text

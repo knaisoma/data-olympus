@@ -2025,6 +2025,99 @@
           "description": "Natural-language search query.",
           "type": "string"
         },
+        "scope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Expand by repeating the scope with a larger limit and the previous kb_commit.",
+              "properties": {
+                "component": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "doc_type": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "expected_commit": {
+                  "anyOf": [
+                    {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "feedback": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "limit": {
+                  "default": 5,
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "step": {
+                  "default": "general",
+                  "enum": [
+                    "general",
+                    "plan",
+                    "design",
+                    "implement",
+                    "test",
+                    "review",
+                    "release",
+                    "operate"
+                  ],
+                  "type": "string"
+                },
+                "tier": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "T1",
+                        "T2",
+                        "T3",
+                        "T4"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "source_session": {
           "description": "Stable id of the agent session making the call.",
           "type": "string"
@@ -2679,6 +2772,99 @@
         "intent": {
           "description": "Natural-language search query.",
           "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Expand by repeating the scope with a larger limit and the previous kb_commit.",
+              "properties": {
+                "component": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "doc_type": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "expected_commit": {
+                  "anyOf": [
+                    {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "feedback": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "limit": {
+                  "default": 5,
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "step": {
+                  "default": "general",
+                  "enum": [
+                    "general",
+                    "plan",
+                    "design",
+                    "implement",
+                    "test",
+                    "review",
+                    "release",
+                    "operate"
+                  ],
+                  "type": "string"
+                },
+                "tier": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "T1",
+                        "T2",
+                        "T3",
+                        "T4"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "source_session": {
           "description": "Stable id of the agent session making the call.",

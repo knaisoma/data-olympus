@@ -24,7 +24,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # Optional --dialect after the mode. Default "claude" keeps the current
 # (claude == codex) output contract byte-for-byte; "gemini" switches deny/inject
-# to its JSON-on-stdout contract.
+# to its JSON-on-stdout contract; "antigravity" uses the same JSON deny shape
+# ({"decision":"deny"} on stdout, exit 0) and injects context through
+# {"injectSteps":[{"systemMessage":{...}}]} instead. Its payload keys differ
+# too (toolCall.name/args, conversationId, lastUserInput), which field
+# extraction below picks up through fallbacks so every dialect shares one path.
 shift || true
 DIALECT="claude"
 # AGENT is reported as agent_identity to the consult audit so the per-agent
@@ -223,17 +227,28 @@ is_2xx() {
 emit_context() {
   # emit_context <text> ; print injected context per dialect.
   local text="$1"
-  if [[ "$DIALECT" == "gemini" ]]; then
-    python3 -c 'import json,sys; print(json.dumps({"hookSpecificOutput":{"additionalContext":sys.argv[1]}}))' "$text"
-  else
-    printf '%s\n' "$text"
-  fi
+  case "$DIALECT" in
+    gemini)
+      python3 -c 'import json,sys; print(json.dumps({"hookSpecificOutput":{"additionalContext":sys.argv[1]}}))' "$text"
+      ;;
+    antigravity)
+      # PreInvocation injects via injectSteps; the step stays in conversation
+      # history, so callers inject only when there is content (rules governed).
+      python3 -c 'import json,sys; print(json.dumps({"injectSteps":[{"systemMessage":{"systemMessage":sys.argv[1],"metadata":{"source":"data-olympus"}}}]}))' "$text"
+      ;;
+    *)
+      printf '%s\n' "$text"
+      ;;
+  esac
 }
 
 emit_deny() {
   # emit_deny <reason> ; signal a blocked tool call per dialect, then exit.
+  # gemini/antigravity share the JSON-on-stdout deny shape, but Antigravity
+  # treats a non-zero exit as an execution failure and FAILS OPEN (the tool
+  # call proceeds), so the deny must exit 0 with a valid decision object.
   local reason="$1"
-  if [[ "$DIALECT" == "gemini" ]]; then
+  if [[ "$DIALECT" == "gemini" || "$DIALECT" == "antigravity" ]]; then
     python3 -c 'import json,sys; print(json.dumps({"decision":"deny","reason":sys.argv[1]}))' "$reason"
     exit 0
   fi
@@ -277,9 +292,14 @@ case "$MODE" in
     exit 0
     ;;
   user-prompt)
+    # Antigravity (PreInvocation) names the session conversationId and the
+    # intent lastUserInput instead of session_id/prompt; fall back so one
+    # mode serves every dialect.
     SESSION="$(json_field session_id)"
+    [[ -n "$SESSION" ]] || SESSION="$(json_field conversationId)"
     CWD="$(json_field cwd)"
     PROMPT="$(json_field prompt "$PROMPT_MAX_CHARS")"
+    [[ -n "$PROMPT" ]] || PROMPT="$(json_field lastUserInput "$PROMPT_MAX_CHARS")"
     WS="$(resolve_workspace "$CWD")"
     # trigger=prompt_hook: this consult is the installer's per-prompt auto-consult
     # (UserPromptSubmit / Gemini BeforeAgent), NOT a deliberate agent kb_consult.
@@ -338,10 +358,21 @@ try:
 except Exception:
     d={}
 ti=d.get("tool_input",{}) if isinstance(d.get("tool_input"),dict) else {}
-diff=ti.get("content") or ti.get("new_string") or ti.get("command") or ""
+# Antigravity PreToolUse names the call toolCall (name/args) instead of
+# tool_name/tool_input; fall back so one parse path serves every dialect.
+tc=d.get("toolCall",{}) if isinstance(d.get("toolCall"),dict) else {}
+tool=d.get("tool_name") or tc.get("name") or ""
+if not isinstance(ti,dict) or not ti:
+    ti=tc.get("args") if isinstance(tc.get("args"),dict) else {}
+session=d.get("session_id") or d.get("conversationId") or ""
+# File-write arg names differ per dialect too: Claude/Codex use file_path,
+# Antigravity write_file/edit_file use Path (title case).
+fpath=ti.get("file_path") or ti.get("Path") or ""
+diff=(ti.get("content") or ti.get("new_string") or ti.get("command")
+      or ti.get("Content") or ti.get("Replacement") or ti.get("CommandLine")
+      or "")
 if not isinstance(diff,str): diff=""
-for v in (d.get("session_id"), d.get("cwd"), d.get("tool_name"),
-          ti.get("file_path"), diff[:4000]):
+for v in (session, d.get("cwd"), tool, fpath, diff[:4000]):
     print(enc(v if isinstance(v,str) else ""))')
     b64d() { printf '%s' "$1" | base64 --decode 2>/dev/null || true; }
     SESSION="$(b64d "$SESSION_B64")"
