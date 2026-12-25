@@ -88,6 +88,8 @@ ARG KB_SSH_KEYSCAN_HOST=github.com
 # the time of the move, the zlib and OpenSSL fixes the scanner reported were
 # already published for 3.24 but not yet in the base image). The base stays
 # pinned by digest; only packages from the Alpine repository move forward.
+# Stop if Alpine updates sqlite-libs. Reassess the backport before
+# overriding a new distribution build with our higher package revision.
 # Restrict the temporary signing key to a single offline install.
 COPY deploy/docker/check-runtime-packages.sh /check-runtime-packages.sh
 RUN --mount=type=bind,source=pyproject.toml,target=/tmp/pyproject.toml \
@@ -97,6 +99,7 @@ RUN --mount=type=bind,source=pyproject.toml,target=/tmp/pyproject.toml \
     apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini \
         busybox busybox-binsh ssl_client \
+    && apk --no-network info -e 'sqlite-libs=3.54.1-r1' \
     && apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk \
     && sh /check-runtime-packages.sh "$version"
 

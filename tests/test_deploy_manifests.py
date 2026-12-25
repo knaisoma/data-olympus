@@ -141,7 +141,7 @@ def test_image_tag_supports_readyz_and_rootless_flow() -> None:
 
 
 RUNTIME_MINIMUMS = (
-    "sqlite-libs=3.55.0_p20261216-r0", "busybox>=1.37.0-r35",
+    "sqlite-libs=3.55.0_p20261216-r1", "busybox>=1.37.0-r35",
     "busybox-binsh>=1.37.0-r35", "ssl_client>=1.37.0-r35",
 )
 PREVIEW_ARM_EXACT = (
@@ -200,6 +200,7 @@ def _check_dockerfile(text: str) -> None:
         "apk upgrade --no-cache",
         "apk add --no-cache git openssh-client ca-certificates tini "
         "busybox busybox-binsh ssl_client",
+        "apk --no-network info -e 'sqlite-libs=3.54.1-r1'",
         "apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk",
     ], f"unexpected apk command: {commands}"
     install = " ".join(install.split())
@@ -506,3 +507,24 @@ def test_compose_documents_that_kb_remote_url_also_bootstraps() -> None:
     watching the pull loop fail."""
     text = (DOCKER_DIR / "compose.yaml").read_text()
     assert "KB_GIT_REMOTE_URL" in text
+
+
+def test_sqlite_backport_covers_all_five_fts5_advisories() -> None:
+    # The local package revision can sort outside the scanner's affected
+    # range even though upstream sqlite_version() still returns 3.55.0.
+    script = (DOCKER_DIR / "build-sqlite.sh").read_text()
+    for commit in (
+        "3504ed01978e059f6cdc1610d91e6ce77b59cd2b",  # 152923
+        "2e21a28e8d6f579abceae3e995797a866e83356e",  # 154740 and 154742
+        "2f98790dd224128726c92a5771334d50fbab5f3a",  # 154739
+        "028c36f0c9d947aae67fe00aa37b7464c6596d7a",  # 154741
+    ):
+        assert commit in script
+    files = re.findall(r"^[0-9a-f]{64}  ext/fts5/(\w+\.[ch])$", script, re.M)
+    assert set(files) == {
+        "fts5Int.h", "fts5_config.c", "fts5_expr.c", "fts5_index.c",
+        "fts5_buffer.c", "fts5_main.c",
+    }
+    assert "-DSQLITE_MAX_MMAP_SIZE=0x7fff0000" in script
+    assert script.index("sha256sum -c") < script.index("unzip -q")
+    assert script.index("git apply") < script.rindex("sha256sum -c") < script.index("./configure")

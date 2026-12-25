@@ -34,19 +34,26 @@ one reviewed squash on `74e04c3dd979571ba31c5877774b8409c723e593`.
 
 ### RC17 SQLite evidence
 
-Both architectures must install `sqlite-libs=3.55.0_p20261216-r0`, a local
+Both architectures must install `sqlite-libs=3.55.0_p20261216-r1`, a local
 backport based on SQLite 3.55.0. Verify the source archive against the
 [Alpine recipe](https://github.com/alpinelinux/aports/blob/12c6628b9d04bec1a3c85bf890b62ff1731f8761/main/sqlite/APKBUILD)
-and the two source changes against upstream
-[2e21a28](https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e)
-and [2f98790](https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a).
-The build verifies inputs and the five patched files before compiling. The
+and the four source changes against upstream
+[2e21a28](https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e),
+[2f98790](https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a),
+[3504ed0](https://github.com/sqlite/sqlite/commit/3504ed01978e059f6cdc1610d91e6ce77b59cd2b)
+and [028c36f](https://github.com/sqlite/sqlite/commit/028c36f0c9d947aae67fe00aa37b7464c6596d7a).
+The build verifies inputs and the six patched files before compiling. The
 temporary package key is scoped to the offline install. It does not establish
 upstream provenance. Python still reports 3.55.0, so that string alone cannot
-prove remediation. Check both SBOMs, the loaded library, FTS5, the absence
+prove remediation. A package scanner can miss advisories for the upstream
+version when it compares the local revision. Also check the upstream 3.55.0
+advisories directly. The four commits cover CVE-2026-152923 and
+CVE-2026-154739 through CVE-2026-154742. Check both SBOMs, the loaded library, FTS5, the absence
 of the SQLite shell, fresh scans and upgrade and restore tests. Stop on any
 unresolved High finding. The optional dependency review cannot cover SQLite.
-Retire this backport once both Alpine 3.24 architectures ship verified fixes.
+The build stops if Alpine changes its sqlite-libs revision on either platform.
+Reassess that revision and retire this backport once both Alpine 3.24
+architectures ship verified fixes.
 
 ## Activation prerequisites (MUST)
 

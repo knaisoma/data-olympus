@@ -13,6 +13,7 @@ if loaded != {library} or sqlite3.sqlite_version != "3.55.0":
     raise SystemExit(f"Unexpected SQLite runtime {sqlite3.sqlite_version} {loaded}")
 
 db = sqlite3.connect(":memory:")
+print("SQLite", sqlite3.sqlite_version, library, db.execute("SELECT sqlite_source_id()").fetchone())
 db.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
 db.execute("INSERT INTO docs VALUES ('team handover')")
 for query in ("hand*", "NEAR(team handover)"):

@@ -65,7 +65,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-* The Linux images build SQLite 3.55.0 with the upstream FTS5 fixes for CVE-2026-154739 and CVE-2026-154740 (#642). Both architectures require the patched library. Installing the Python package alone leaves SQLite updates to your Python or operating system provider.
+* The Linux images build SQLite 3.55.0 with the upstream FTS5 fixes for CVE-2026-152923 and CVE-2026-154739 through CVE-2026-154742 (#642). Both architectures require the patched library. Installing the Python package alone leaves SQLite updates to your Python or operating system provider.
 
 * Direct Agora conversations stay with their original participants and owners. A confirmed transfer archives the conversation, ends its active lease and requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
 * Opening requests and direct conversations with both owner snapshots preserve recorded identities. Later public activity and replies in earlier previews label current ownership explicitly. For direct decisions, the recipient must accept contact with the default human decider as well as the originating agent, subject to the same-owner rule.
@@ -75,7 +75,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * In 0.12.3 and earlier Agora previews, REST could treat nonempty strings as approval to override the scanner. Operators should review REST resolutions with `secret_scan_override` set to `true` in the audit log and confirm each override was intentional.
 * **Do not use the published ARM64 image of 0.13.0-rc.5.** It contains BusyBox 1.37.0-r32 and sqlite-libs 3.54.1-r0. Its scan reported 13 High and 3 Medium matches across CVE-2026-119586, CVE-2025-60876, CVE-2026-124747, CVE-2026-38753, CVE-2026-38754 and CVE-2026-38755. Keep the affected image isolated from sensitive data and untrusted input. Do not promote it.
 * **ARM64 preview warning for 0.13.x release candidates.** RC12 requires patched packages on both architectures. Earlier ARM64 candidates awaiting Alpine updates could use the complete set of BusyBox, busybox-binsh and ssl_client at 1.37.0-r32 and sqlite-libs at 3.54.1-r0. These versions have 13 High and 3 Medium scanner matches across the six CVEs listed above. Use isolated environments with synthetic data only. Keep the image away from sensitive data, untrusted input and public networks. Recheck each candidate’s scan before testing. Do not promote affected images to stable. The runtime excludes the SQLite shell.
-* RC17 requires BusyBox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.55.0_p20261216-r0. Both platforms install available Alpine upgrades.
+* RC17 requires BusyBox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.55.0_p20261216-r1. Both platforms install available Alpine upgrades.
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).

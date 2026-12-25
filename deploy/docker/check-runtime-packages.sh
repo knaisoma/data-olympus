@@ -3,7 +3,7 @@
 set -eu
 dist=$1
 arch=$(apk --print-arch) || exit 1
-if apk --no-network info -e 'sqlite-libs=3.55.0_p20261216-r0' 'busybox>=1.37.0-r35' \
+if apk --no-network info -e 'sqlite-libs=3.55.0_p20261216-r1' 'busybox>=1.37.0-r35' \
         'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35' >/dev/null; then
     exit 0
 fi
