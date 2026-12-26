@@ -2,7 +2,7 @@
 
 ## DO-RC18-118-119
 
-**Proposal only. No exception is in force.** The [RC18 pull request](https://github.com/knaisoma/data-olympus/pulls?q=is%3Apr+head%3Aagent%2Fissue-646)
+**Proposal only. No exception is in force.** [PR #647](https://github.com/knaisoma/data-olympus/pull/647)
 proposes a review procedure. Record any grant separately before relying on it.
 
 - Scope covers only Dependabot [118](https://github.com/knaisoma/data-olympus/security/dependabot/118)
@@ -19,4 +19,4 @@ proposes a review procedure. Record any grant separately before relying on it.
   build and publisher IDs, artifact digests, controls and remediation evidence
   in the linked review. Preserve dated history and link back to this record.
 
-2026-12-26 — Proposed for independent review. No prior approval carries forward.
+Proposed for independent review on 2026-12-26. No prior approval carries forward.
