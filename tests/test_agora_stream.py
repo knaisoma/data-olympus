@@ -157,3 +157,87 @@ async def test_filtered_replay_and_heartbeat(tmp_kb, tmp_index_path, tmp_path, m
         async with stream(app.http_app(), AGENT, query=query.encode()) as read:
             assert decode(await read())["thread_id"] == r.json()["thread"]["id"]
             assert (await read())["body"] == b": heartbeat\n\n"
+
+
+async def test_actionable_replay_and_addressed_union(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    asgi = app.http_app()
+    monkeypatch.setattr(rest, "PAGE_SIZE", 2)
+    async with _client(app) as c:
+        async def post(user, route, **body):
+            r = await c.post(ROOT + route, headers=user, json=body)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        scope = "project:trial"
+        await post(ANA, "scope_create", scope=scope)
+        cursor = (await c.get(ROOT + "status", headers=ANA)).json()["cursor"]
+
+        async def decision(audience):
+            posted = await post(AGENT, "post", scope=scope, kind="decision",
+                                title="Choose", audience=audience, decision={
+                                    "question": "Which plan?",
+                                    "options": [{"title": "A"}, {"title": "B"}],
+                                    "recommendation": {"option_index": 0, "rationale": "Faster"},
+                                })
+            return posted["thread"]["id"]
+
+        for _ in range(3):
+            tid = await decision("everyone")
+            await post(AGENT, "withdraw", thread_id=tid)
+        before_open = (await c.get(ROOT + "status", headers=ANA)).json()["cursor"]
+        broadcast = await decision("everyone")
+        direct = await decision("participant:ana")
+        await post(AGENT, "reply", thread_id=broadcast, body="Context only")
+        inbox = await post(ANA, "inbox", scope=scope)
+        assert {i["thread_id"] for i in inbox["items"] if i["reason"] == "decision_to_decide"} == {
+            broadcast, direct}
+        query = b"scope=project:trial&kinds=decision&actionable=true"
+        async with stream(asgi, ANA, cursor, query) as read:
+            first, second = decode(await read()), decode(await read())
+            assert [first["thread_id"], second["thread_id"]] == [broadcast, direct]
+            assert first["seq"] < second["seq"]
+        async with stream(asgi, ANA, first["seq"], query) as read:
+            assert decode(await read())["seq"] == second["seq"]
+        async with stream(asgi, ANA, before_open, b"kinds=decision&needs_me=true") as read:
+            assert decode(await read())["thread_id"] == direct
+        # The directed decision still has addressed events after withdrawal.
+        await post(ANA, "withdraw", thread_id=direct)
+        async with stream(asgi, ANA, before_open, query + b"&needs_me=1") as read:
+            assert decode(await read())["thread_id"] == broadcast
+            assert decode(await read())["thread_id"] == direct
+        async with stream(asgi, ANA, cursor, query) as read:
+            assert decode(await read())["thread_id"] == broadcast
+            await post(AGENT, "post", scope="universal", kind="question",
+                       audience="participant:ana", title="Question", body="When?")
+            fresh = await decision("everyone")
+            assert decode(await read())["thread_id"] == fresh
+        assert (await c.get(ROOT + "events?actionable=maybe", headers=ANA)).status_code == 400
+
+
+async def test_pending_private_actions_only(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    asgi = app.http_app()
+    async with _client(app) as c:
+        async def post(user, route, **body):
+            r = await c.post(ROOT + route, headers=user, json=body)
+            assert r.status_code == 200, r.text
+
+        await post(ANA, "scope_create", scope="project:trial")
+        await post(BEN, "contact", action="request", other="ana-claude")
+        await post(ANA, "membership", action="invite", participant="ben", project="project:trial")
+        for user, kind in ((ANA, "contact"), (AGENT, "contact"), (BEN, "membership")):
+            async with stream(asgi, user, query=b"actionable=1") as read:
+                event = decode(await read())
+                assert event["type"] == kind and event["scope"] == ""
+        await post(AGENT, "contact", action="accept", other="ben")
+        await post(BEN, "membership", action="accept", participant="ben", project="project:trial")
+        await post(BEN, "post", scope="project:trial", audience="participant:ana-claude",
+                   kind="question", title="Ready?", body="Reply when ready")
+        for user in (ANA, AGENT):
+            async with stream(asgi, user, query=b"actionable=1") as read:
+                assert decode(await read())["type"] == "thread_opened"
+        await post(ANA, "scope_create", scope="project:second")
+        await post(ANA, "membership", action="invite", participant="ben", project="project:second")
+        async with stream(asgi, BEN, query=b"actionable=true") as read:
+            assert decode(await read())["type"] == "membership"

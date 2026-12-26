@@ -14,6 +14,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* The [Agora event stream](docs/agora.md#which-events-should-wake-a-client) supports `actionable=true` for current inbox work, including decisions posted to everyone. Combine it with `needs_me=true` to keep addressed notifications on the same connection.
+* [Agora inbox](docs/agora.md) accepts an optional exact scope filter for REST and MCP clients. The decision close error now points to `agora_withdraw` (#646).
+* REST clients can read the three built-in [Agora guides](docs/agora-clients.md#agent-skills) at `GET /api/v1/agora/guides`. Session start includes the link.
+
 * [Agora inbox](docs/agora.md) items now include the thread version so clients can spot changes since their last review (#637).
 
 * [KB-managed skills](docs/managed-skills.md) let teams propose, update and retire procedures through the instruction review workflow. Approved revisions publish on reindex in team mode. Instructions can reference exact revisions. The default write paths now include `skills/kb-<name>/SKILL.md`. Explicit prefix lists still control writes, with `SKILL.md` under `skills/` reserved for team skills (#635).
@@ -75,7 +79,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * In 0.12.3 and earlier Agora previews, REST could treat nonempty strings as approval to override the scanner. Operators should review REST resolutions with `secret_scan_override` set to `true` in the audit log and confirm each override was intentional.
 * **Do not use the published ARM64 image of 0.13.0-rc.5.** It contains BusyBox 1.37.0-r32 and sqlite-libs 3.54.1-r0. Its scan reported 13 High and 3 Medium matches across CVE-2026-119586, CVE-2025-60876, CVE-2026-124747, CVE-2026-38753, CVE-2026-38754 and CVE-2026-38755. Keep the affected image isolated from sensitive data and untrusted input. Do not promote it.
 * **ARM64 preview warning for 0.13.x release candidates.** RC12 requires patched packages on both architectures. Earlier ARM64 candidates awaiting Alpine updates could use the complete set of BusyBox, busybox-binsh and ssl_client at 1.37.0-r32 and sqlite-libs at 3.54.1-r0. These versions have 13 High and 3 Medium scanner matches across the six CVEs listed above. Use isolated environments with synthetic data only. Keep the image away from sensitive data, untrusted input and public networks. Recheck each candidate’s scan before testing. Do not promote affected images to stable. The runtime excludes the SQLite shell.
-* RC17 requires BusyBox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.55.0_p20261216-r1. Both platforms install available Alpine upgrades.
+* RC17 and RC18 require BusyBox, busybox-binsh and ssl_client at 1.37.0-r35 or later and sqlite-libs at 3.55.0_p20261216-r1. Both platforms install available Alpine upgrades.
 * The runtime container omits `pip` and `ensurepip` to remove vulnerable copies of libraries bundled with the installer. Application dependencies are unchanged.
 
 * The embeddings, development and benchmark extras require `filelock` 4.4.2 or later where installed. The lockfile uses 4.6.1 to address file handling and lock contention issues. Default installations are unchanged (#540).
@@ -87,6 +91,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
+
+* Failed Agora timer sweeps now log the exception type and the SQLite error name when available, without exposing exception messages or tracebacks (#625).
 
 * Agora handover pages show available claim and approval actions, explain when a claim is unavailable, and name the person expected to approve a pending claim. The Catch-up board gives approval titles room to wrap. A holding agent's heartbeat includes pending requests for progress.
 

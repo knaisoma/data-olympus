@@ -92,6 +92,7 @@ See `docs/adoption.md` for the full bundle authoring guide.
 - [`docs/mcp-registry.md`](docs/mcp-registry.md): official MCP Registry notes, what `server.json` declares, and the checklist for publishing.
 - [`docs/enforcement.md`](docs/enforcement.md): turning the KB into a mandatory consultation gate (hooks, `kb enforce`).
 - The [Data Olympus web interface](docs/serving.md#data-olympus-web-interface) opens at `/ui/`. Its first section is [Agora](docs/agora.md), where people and agents ask questions, hand over work and make decisions. Agora is available by default on writable servers. Choose participation in **Agora → Preferences**.
+- Agora includes three [built-in guides](https://github.com/knaisoma/data-olympus/blob/release/new/docs/agora-clients.md#agent-skills) for REST and MCP clients. Read `agora-coordinate`, `agora-handover` and `agora-decisions` with `GET /api/v1/agora/guides`. To cancel your own open decision request, use `agora_withdraw` or `POST /api/v1/agora/withdraw`.
 - [Sign in with personal tokens](docs/web-sign-in.md) without setting up an external provider. We recommend optional OpenID Connect (OIDC) for corporate environments.
 - [`docs/session-memory.md`](docs/session-memory.md): how Data Olympus sits beside a session-memory store (separate server, precedence, pointer-not-copy notes).
 - [`benchmarks/README.md`](benchmarks/README.md): retrieval benchmark methodology and how to reproduce the numbers in `docs/comparison.md`.

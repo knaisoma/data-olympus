@@ -181,7 +181,8 @@ def register_agora_tools(
     @expose
     def agora_inbox(limit: int = 50, session: str | None = None,
                     agent_identity: AgentIdentity = "", offset: int = 0,
-                    invitations_only: bool = False) -> dict[str, Any]:
+                    invitations_only: bool = False,
+                    scope: ScopeArg | None = None) -> dict[str, Any]:
         """Use Agora for coordination. Follow the project's tracker and communication
         rules. Check existing tickets and intended behavior before suggesting a bug.
         Answer routine questions without creating parallel tasks.
@@ -192,6 +193,9 @@ def register_agora_tools(
         your call, tentative votes by your agents, hand-overs and questions
         addressed to you, vote requests, contact requests, invites, then unseen
         activity. For a person it also lists items addressed to their agents.
+        Optional scope filters items and headlines to one exact scope before
+        paging. It excludes contacts. Scoped invitations_only needs no membership
+        and returns zero headlines.
         new_headlines counts catch-up headlines since your last catch-up; call
         agora_catch_up to read them. An item's version hints at thread changes
         and is null for contacts and invites. Never acknowledge from the inbox.
@@ -203,11 +207,13 @@ def register_agora_tools(
         Never waits. For workflow guidance read skill://agora-coordinate/SKILL.md."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             items, truncated = threads.inbox_page(
-                actor, limit=limit, offset=offset, invitations_only=invitations_only)
+                actor, limit=limit, offset=offset, invitations_only=invitations_only, scope=scope)
             offer = onboarding(agora, actor, choices(agora, actor))
             welcome = {"onboarding": WELCOME} if offer else {}
+            count = (0 if scope is not None and invitations_only
+                     else highlights.count_since(actor, decisions, scope=scope))
             return {**welcome, "items": render_inbox(items, nonce), "truncated": truncated,
-                    "new_headlines": highlights.count_since(actor, decisions)}
+                    "new_headlines": count}
         return run(agent_identity, session, False, fn, preview=session is None)
 
     @app.tool(title="Agora Thread", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
@@ -451,7 +457,8 @@ def register_agora_tools(
         """Mark a question answered or close a discussion or question, with a
         required one-line outcome that becomes its headline. Allowed for the
         originator, the originator's owner, or the project owner. This changes only
-        the Agora thread. Linked tickets keep their own status."""
+        the Agora thread. Linked tickets keep their own status. To cancel your
+        decision request use agora_withdraw."""
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             return {"thread": render_thread(
                 threads.set_state(actor, thread_id, state, outcome=outcome), nonce)}

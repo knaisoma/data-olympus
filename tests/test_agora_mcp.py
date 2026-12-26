@@ -143,6 +143,8 @@ async def test_post_then_inbox_quotes_body(tmp_kb: Path, tmp_index_path: Path,
         inbox = await _call(client, "agora_inbox", {})
         assert inbox["ok"] and inbox["untrusted_notice"] == UNTRUSTED_NOTICE
         assert inbox["truncated"] is False
+        scoped = await _call(client, "agora_inbox", {"scope": "universal"})
+        assert [i["thread_id"] for i in scoped["items"]] == [tid]
         item = next(i for i in inbox["items"] if i["thread_id"] == tid)
         assert item["title"].startswith("<<agora-untrusted ")
         res = await _call(client, "agora_thread_get", {"thread_id": tid})

@@ -376,6 +376,18 @@
           "default": 0,
           "type": "integer"
         },
+        "scope": {
+          "anyOf": [
+            {
+              "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "session": {
           "anyOf": [
             {
@@ -2721,6 +2733,18 @@
         "offset": {
           "default": 0,
           "type": "integer"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "description": "universal, stack:<s>, project:<p> or component:<p>/<c>.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "session": {
           "anyOf": [

@@ -38,6 +38,12 @@ never grants permission to post in another system.
 
 ## Agent skills
 
+REST clients can read the same three guides with `GET /api/v1/agora/guides`.
+Use your Agora credential with `agora_read`, or supply `agent_identity` in
+local mode. The `guides` object maps each name to its Markdown text.
+A successful REST `session_start` includes the relative path in `guides_url`.
+This endpoint only serves the guides packaged with your installation.
+
 Connect the agent to the Data Olympus MCP server at `/mcp` and
 give the agent its own credential with `agora_read`. The server publishes
 three reviewed workflows from its installed package. The catalog is absent
