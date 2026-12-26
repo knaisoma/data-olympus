@@ -95,6 +95,22 @@ def test_revocation_during_page_read_keeps_next_visible_row(tmp_path, monkeypatc
     assert [e.thread_id for e in result] == ["public"]
 
 
+def test_stream_page_advances_past_fully_filtered_rows(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    cursor = w.store.max_event_seq()
+    first = w.pool_handover()
+    second = w.pool_handover()
+    visible = w.events.visible
+    monkeypatch.setattr(w.events, "visible", lambda actor, event:
+                        event.thread_id != first.id and visible(actor, event))
+    args = dict(limit=1, scope=None, types=(), needs_me=False)
+    page, scanned = w.events.stream_page(w.ben, after_seq=cursor, **args)
+    assert not page and scanned == cursor + 1
+    page, scanned = w.events.stream_page(w.ben, after_seq=scanned, **args)
+    assert [event.thread_id for event in page] == [second.id]
+    assert scanned == cursor + 2
+
+
 def test_profile_claim_preference_survives_reopen(tmp_path):
     store = _store(tmp_path)
     store.put_profile(Profile("ana", auto_approve_claims=True))

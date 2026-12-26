@@ -535,19 +535,15 @@ class AgoraService:
             event=EventSpec("subscription", actor.name, addressed=(actor.name,), private=True))
         self.ctx.record("unsubscribe", actor, scope=ref.id)
 
-    def implicit_scopes(self, name: str) -> set[str]:
+    def implicit_scopes(self, name: str, *, within: set[str] | None = None) -> set[str]:
         """``universal``, plus every project where ``name`` is an effective
         member and that project's components (all of them with auth off)."""
         out = {"universal"}
-        candidates = [s.id for s in self._candidate_scopes() if s.tier in ("T3", "T4")]
-        if not self.ctx.settings.auth_on:
-            return out | set(candidates)
-        members = self.access.effective_projects(name).intersection(
-            pid for pid in candidates if pid.startswith("project:"))
-        out |= members
-        for sid in candidates:
-            if sid.startswith("component:"):
-                project = "project:" + sid.split(":", 1)[1].split("/", 1)[0]
-                if project in members:
-                    out.add(sid)
-        return out
+        if within is None:
+            within = {s.id for s in self._candidate_scopes()}
+        members = self.access.effective_projects(name) if self.ctx.settings.auth_on else None
+        for sid in within:
+            project = project_of(sid)
+            if project and (members is None or project in members):
+                out.add(sid)
+        return out & within

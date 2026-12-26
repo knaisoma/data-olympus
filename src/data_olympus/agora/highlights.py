@@ -393,11 +393,12 @@ class HighlightService:
         self.ctx.record("catchup.mark", actor, seq=marker)
         return marker
 
-    def count_since(self, actor: Participant, decisions: DecisionService) -> int:
+    def count_since(self, actor: Participant, decisions: DecisionService, *,
+                    scope: str | None = None) -> int:
         if self.handovers:
             self.handovers.run_timers()
         decisions.expire_due()
         bound = self.ctx.store.max_seq()
         marker = self.ctx.store.get_catchup(actor.name)
         return self.ctx.store.count_highlights(
-            **self._query(actor, after_seq=marker, bound=bound))
+            **self._query(actor, after_seq=marker, bound=bound, scope=scope))

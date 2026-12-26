@@ -23,6 +23,13 @@ if TYPE_CHECKING:
 WORKFLOWS = ("agora-coordinate", "agora-decisions", "agora-handover")
 
 
+def bundled_guides() -> dict[str, str]:
+    """Only the fixed product guides, never team-managed content."""
+    root = files(__package__).joinpath("skills")
+    return {name: root.joinpath(name, "SKILL.md").read_text(encoding="utf-8")
+            for name in WORKFLOWS}
+
+
 class PublishedSkills(SkillCatalogProvider):
     """Resolve permissions and current revisions on every request."""
 
@@ -35,11 +42,10 @@ class PublishedSkills(SkillCatalogProvider):
         self.registry = registry
         self.idx = idx
         self.pins = pins
-        root = files(__package__).joinpath("skills")
         self.bundled = {
-            name: Skill.from_files({"SKILL.md": root.joinpath(name, "SKILL.md").read_bytes()})
-            for name in WORKFLOWS if agora is not None
-        }
+            name: Skill.from_files({"SKILL.md": content.encode()})
+            for name, content in bundled_guides().items()
+        } if agora is not None else {}
 
     def get_pinned(self, principal: Principal, name: str, sha256: str) -> dict[str, str]:
         if can_read(principal, trusted_mcp()):

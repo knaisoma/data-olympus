@@ -11,10 +11,12 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from data_olympus.agora.access import check_write_budget
 from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.events import EVENT_TYPES
 from data_olympus.agora.preferences import choices, disabled
 from data_olympus.agora.render import envelope, error
 from data_olympus.agora.safety import new_nonce, quote_untrusted
 from data_olympus.agora.sessions import SESSION_TOOLS
+from data_olympus.agora.skill_catalog import bundled_guides
 from data_olympus.agora.status import participant, status
 from data_olympus.agora.transport import local_request
 from data_olympus.principals import AGORA_TOOL_CAPABILITY, CAP_AGORA_POST, CAP_AGORA_READ
@@ -43,6 +45,9 @@ HTTP_ERRORS = {
 HEARTBEAT_SECONDS = 25
 PAGE_SIZE = 256
 READ_WAIT_SECONDS = 5
+# Replies and pin changes don't create new inbox work. Addressed clients
+# still get those events when they opt into both filters.
+ACTION_EVENTS = tuple(sorted(EVENT_TYPES - {"message", "pin", "unpin", "subscription"}))
 
 
 def _argument_errors(exc: ValidationError, operation: str) -> dict[str, Any]:
@@ -127,13 +132,15 @@ class EventStream(StreamingResponse):
                 del self.counts[self.name]
 
 
-def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> bytes | None:
+def _frame(agora: Agora, actor: Participant, event: Event, kinds: set[str], *,
+           needs_me: bool = False, actionable: bool = False) -> bytes | None:
     # Release the reader before the stream waits on the client.
     with agora.ctx.store.read_batch():
-        return _render_frame(agora, actor, event, kinds)
+        return _render_frame(agora, actor, event, kinds, needs_me=needs_me, actionable=actionable)
 
 
-def _render_frame(agora: Agora, actor: Participant, event: Event, kinds: set[str]) -> bytes | None:
+def _render_frame(agora: Agora, actor: Participant, event: Event, kinds: set[str], *,
+                  needs_me: bool = False, actionable: bool = False) -> bytes | None:
     store = agora.ctx.store
     thread = store.get_thread(event.thread_id) if event.thread_id else None
     if kinds and (not thread or thread.kind not in kinds):
@@ -148,6 +155,10 @@ def _render_frame(agora: Agora, actor: Participant, event: Event, kinds: set[str
                                 nonce=new_nonce())
     # Page selection may precede a revocation. Check again on every send.
     if disabled(agora, actor) or not agora.events.visible(actor, event):
+        return None
+    if (actionable and not (needs_me and agora.events.addressed(actor, event))
+            and (event.type not in ACTION_EVENTS
+                 or not agora.threads.actionable(actor, event, thread))):
         return None
     # Scope-wide membership changes can signal a refresh to other readers.
     # Only identify the parties in addressed or private notices and readable threads.
@@ -170,7 +181,8 @@ def _render_frame(agora: Agora, actor: Participant, event: Event, kinds: set[str
 
 async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | None,
                   scopes: set[str], kinds: set[str], needs_me: bool,
-                  limiter: SlidingWindowLimiter | None = None) -> AsyncIterator[bytes]:
+                  limiter: SlidingWindowLimiter | None = None, *,
+                  actionable: bool = False) -> AsyncIterator[bytes]:
     # Pull one bounded page only when the previous send drained. SQLite is the
     # durable backlog, so a reconnect does not depend on an in-memory queue.
     loop = asyncio.get_running_loop()
@@ -185,18 +197,22 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
                 and await _offload(choices, agora, actor) != initial):
             return
         page = []
+        scanned = None
         if high > cursor:
             try:
-                page = await _offload(agora.events.list_for, actor, after_seq=cursor,
-                                      limit=PAGE_SIZE, needs_me=needs_me,
-                                      scope=next(iter(scopes)) if len(scopes) == 1 else None)
+                page, scanned = await _offload(
+                    agora.events.stream_page, actor, after_seq=cursor, limit=PAGE_SIZE,
+                    needs_me=needs_me and not actionable,
+                    types=ACTION_EVENTS if actionable and not needs_me else (),
+                    scope=next(iter(scopes)) if len(scopes) == 1 else None)
             except AgoraError:
                 return
         for event in page:
             cursor = event.seq
             if scopes and event.scope not in scopes:
                 continue
-            frame = await _offload(_frame, agora, actor, event, kinds)
+            frame = await _offload(_frame, agora, actor, event, kinds,
+                                   needs_me=needs_me, actionable=actionable)
             if frame:
                 yield frame
         if loop.time() >= deadline:
@@ -208,9 +224,11 @@ async def _stream(agora: Agora, actor: Participant, cursor: int, session: str | 
                     return
             yield b": heartbeat\n\n"
             deadline = loop.time() + HEARTBEAT_SECONDS
-        if len(page) < PAGE_SIZE:
+        if scanned is None:
             cursor = max(high, cursor)
             await asyncio.sleep(0.5)
+        else:
+            cursor = scanned
 
 
 def register_agora_routes(
@@ -243,7 +261,10 @@ def register_agora_routes(
                 return _response(error("invalid", "expected a JSON object"))
             token = _current_principal.set(principal)
             try:
-                return _response(await _offload(operation, **args))
+                result = await _offload(operation, **args)
+                if name == "agora_session_start" and result.get("ok"):
+                    result["guides_url"] = ROOT + "guides"
+                return _response(result)
             except ValidationError as exc:
                 return _response(_argument_errors(exc, name))
             finally:
@@ -251,6 +272,21 @@ def register_agora_routes(
 
     for name, operation in operations.items():
         register(name, operation)
+
+    @app.custom_route(ROOT + "guides", methods=["GET"])
+    async def agora_guides(request: Request) -> JSONResponse:
+        principal, denied = _authorize(request, registry, CAP_AGORA_READ)
+        if denied is not None:
+            return denied
+        if not registry.auth_configured and not local_request(request):
+            return _response(error("forbidden", "local Agora requires a loopback connection"))
+        try:
+            actor = participant(agora, principal, request.query_params.get("agent_identity", ""))
+            if await _offload(disabled, agora, actor):
+                raise AgoraError("forbidden", "Agora is off for you.")
+            return _response(envelope(guides=await _offload(bundled_guides)))
+        except AgoraError as exc:
+            return _response(error(exc.code, exc.message))
 
     @app.custom_route(ROOT + "status", methods=["GET"])
     async def agora_status(request: Request) -> JSONResponse:
@@ -293,6 +329,9 @@ def register_agora_routes(
             needs = q.get("needs_me", "false").lower()
             if needs not in {"0", "1", "true", "false"}:
                 raise AgoraError("invalid", "invalid needs_me")
+            actionable = q.get("actionable", "false").lower()
+            if actionable not in {"0", "1", "true", "false"}:
+                raise AgoraError("invalid", "invalid actionable")
             for scope in scopes:
                 await _offload(agora.events.list_for, actor, limit=1, scope=scope)
             if session:
@@ -305,7 +344,8 @@ def register_agora_routes(
                     or connections.total() >= settings.agora_stream_max_total):
                 raise AgoraError("rate_limited", "stream connection limit reached")
             content = _stream(agora, actor, int(last), session, scopes, kinds,
-                              needs in {"1", "true"}, limiter=limiter)
+                              needs in {"1", "true"}, limiter=limiter,
+                              actionable=actionable in {"1", "true"})
             return EventStream(content, connections, actor.name)
         except AgoraError as exc:
             return _response(error(exc.code, exc.message))

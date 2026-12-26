@@ -31,6 +31,7 @@ async def test_local_boundary(tmp_kb, tmp_index_path, tmp_path):
                                      headers=headers) as c:
             assert (await c.post(ROOT + "inbox", json={})).status_code == 403
             assert (await c.get(ROOT + "status")).status_code == 403
+            assert (await c.get(ROOT + "guides")).status_code == 403
             assert (await c.get(ROOT + "events?limit=invalid", headers={
                 "Last-Event-ID": "invalid"})).status_code == 403
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.http_app()),

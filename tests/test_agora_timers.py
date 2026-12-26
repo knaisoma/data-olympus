@@ -1,6 +1,9 @@
 # ruff: noqa: F811 - imported pytest fixture
 """Sweeper and lazy lease evaluation."""
 import asyncio
+import sqlite3
+from contextlib import closing
+from unittest.mock import Mock
 
 import pytest
 
@@ -74,6 +77,39 @@ def test_timers_run_without_any_read(world):
 
     asyncio.run(run())
     assert last_event(world, t.id).type == "stalled"
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_sweep_failure_logs_kind_without_private_details_and_retries(
+    world, monkeypatch, caplog, tmp_path, locked
+):
+    error = ValueError("private-participant-data")
+    expected = "ValueError"
+    if locked:
+        db = tmp_path / "private.db"
+        with (
+            closing(sqlite3.connect(db)) as holder,
+            closing(sqlite3.connect(db, timeout=0)) as writer,
+        ):
+            holder.execute("BEGIN IMMEDIATE")
+            with pytest.raises(sqlite3.OperationalError) as caught:
+                writer.execute("BEGIN IMMEDIATE")
+        error = caught.value
+        expected = "OperationalError (SQLITE_BUSY)"
+
+    sweep = Mock(side_effect=[error, asyncio.CancelledError()])
+    monkeypatch.setattr("data_olympus.agora.timers.run_timers", sweep)
+
+    async def run():
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(agora_timer_loop(world.agora, interval_sec=0), timeout=5)
+
+    asyncio.run(run())
+    assert sweep.call_count == 2
+    record, = caplog.records
+    assert record.getMessage() == f"Agora timer sweep failed: {expected}"
+    assert record.exc_info is None
+    assert str(error) not in caplog.text
 
 
 def test_sweeper_survives_a_bad_row(world, monkeypatch, caplog):

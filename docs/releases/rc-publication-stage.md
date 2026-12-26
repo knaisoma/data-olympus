@@ -29,10 +29,10 @@ on the reviewed parent can upload artifacts for RC16.
 The [RC16 build](https://github.com/knaisoma/data-olympus/actions/runs/51745559198)
 completed. Its [publisher](https://github.com/knaisoma/data-olympus/actions/runs/51745814474)
 skipped publication. The image review found CVE-2026-154739 and CVE-2026-154740.
-Leave both runs untouched. The only eligible RC17 build is the first push of
-one reviewed squash on `74e04c3dd979571ba31c5877774b8409c723e593`.
+Leave both runs untouched. The only eligible RC18 build is the first push of
+one reviewed squash on `dbc8fbeaa3cf851a73d3e2dc17743e7a88090ccd`.
 
-### RC17 SQLite evidence
+### RC18 SQLite evidence
 
 Both architectures must install `sqlite-libs=3.55.0_p20261216-r1`, a local
 backport based on SQLite 3.55.0. Verify the source archive against the
@@ -68,10 +68,10 @@ Re-run skipped `rc-publish-stage` runs only after checking the matching build an
 
 Before merging a preview, verify the current [publisher and repository settings](repository-settings.md), including the PyPI publisher's environment, the main-only deployment policy, immutable releases and code-owner review. Record the results for the artifact review. Check all pages of each workflow's run history for active runs and competing builds or publishers, including reruns of older builds. Stop if a page is missing or the counts disagree.
 
-**One-use procedure for each 0.13.x release candidate.** RC17 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
+**One-use procedure for each 0.13.x release candidate.** RC18 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
 
 Before enabling publication, check the repository alert report. The
-[RC17 review](../../.rules/release-routine.md#optional-dependency-review-for-rc17)
+[RC18 review](../../.rules/release-routine.md#optional-dependency-review-for-rc18)
 is the only alternative to zero open alerts for this preview. Record any
 eligible findings separately with the independent artifact review. A failed
 lookup always blocks. This review grants no publication authority and has

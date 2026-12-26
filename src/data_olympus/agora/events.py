@@ -51,6 +51,9 @@ class EventService:
         return resolve_participant(principal, agent_identity="", auth_on=True,
                                    local_person=self.ctx.settings.local_person)
 
+    def addressed(self, actor: Participant, event: Event) -> bool:
+        return not self._identities(actor).isdisjoint(event.addressed)
+
     def visible(self, actor: Participant, event: Event) -> bool:
         """Check again immediately before sending a buffered event."""
         current = self._reader(actor)
@@ -58,7 +61,7 @@ class EventService:
             return False
         actor = current
         if event.private:
-            if self._identities(actor).isdisjoint(event.addressed):
+            if not self.addressed(actor, event):
                 return False
             if not event.scope:
                 return self.access.can_read_scope(actor, self.access.scope_record("universal"))
@@ -74,14 +77,32 @@ class EventService:
     def list_for(self, actor: Participant, *, after_seq: int = 0, limit: int = 200,
                  scope: str | None = None, types: Sequence[str] = (),
                  needs_me: bool = False) -> list[Event]:
+        # Refill after revocations for callers that expect a full visible page.
         with self.ctx.store.read_batch():
-            return self._list_for(actor, after_seq, limit, scope, types, needs_me)
+            bound = self.ctx.store.max_event_seq()
+            out: list[Event] = []
+            while len(out) < limit:
+                page, scanned = self.stream_page(
+                    actor, after_seq=after_seq, limit=limit - len(out),
+                    scope=scope, types=types, needs_me=needs_me)
+                out.extend(page)
+                if scanned is None or scanned >= bound:
+                    break
+                after_seq = scanned
+            return out
 
-    def _list_for(self, actor: Participant, after_seq: int, limit: int,
-                  scope: str | None, types: Sequence[str], needs_me: bool) -> list[Event]:
+    def stream_page(self, actor: Participant, *, after_seq: int, limit: int,
+                    scope: str | None, types: Sequence[str],
+                    needs_me: bool) -> tuple[list[Event], int | None]:
+        """Read at most one page. A full scan advances even if no row survives."""
+        with self.ctx.store.read_batch():
+            return self._page(actor, after_seq, limit, scope, types, needs_me)
+
+    def _page(self, actor: Participant, after_seq: int, limit: int, scope: str | None,
+              types: Sequence[str], needs_me: bool) -> tuple[list[Event], int | None]:
         current = self._reader(actor)
         if current is None:
-            return []
+            return [], None
         actor = current
         if not EVENT_TYPES.issuperset(types):
             raise AgoraError("invalid", "unknown event type")
@@ -96,18 +117,9 @@ class EventService:
                 scopes.add("")  # contacts have no scope
         direct_for = self.access.direct_for(actor)
         names = self._identities(actor)
-        # A revocation after the SQL read can shorten a page. Resume past
-        # rejected rows so a short page always means the cursor caught up.
-        bound = self.ctx.store.max_event_seq()
-        out: list[Event] = []
-        while len(out) < limit and after_seq < bound:
-            size = limit - len(out)
-            page = self.ctx.store.list_events(
-                after_seq=after_seq, limit=size, scopes=scopes, types=types or None,
-                direct_for=direct_for, private_for=names,
-                addressed_to=names if needs_me else None)
-            out.extend(event for event in page if self.visible(actor, event))
-            if len(page) < size:
-                break
-            after_seq = page[-1].seq
-        return out
+        page = self.ctx.store.list_events(
+            after_seq=after_seq, limit=limit, scopes=scopes, types=types or None,
+            direct_for=direct_for, private_for=names,
+            addressed_to=names if needs_me else None)
+        scanned = page[-1].seq if page and len(page) == limit else None
+        return [event for event in page if self.visible(actor, event)], scanned

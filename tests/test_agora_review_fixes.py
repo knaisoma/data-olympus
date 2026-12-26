@@ -10,6 +10,7 @@ import pytest
 
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.render import render_message
+from data_olympus.agora.rest import _frame
 from data_olympus.agora.threads import DecisionInput, OptionInput, RecommendationInput
 from tests.agora_world import (  # noqa: F401 - pytest fixtures
     access,
@@ -26,6 +27,7 @@ from tests.agora_world import (  # noqa: F401 - pytest fixtures
     rogue,
     svc,
     ts,
+    world,
 )
 
 if TYPE_CHECKING:
@@ -357,6 +359,30 @@ def test_inbox_scan_is_bounded_and_reports_truncation(
     assert 0 < len([i for i in items if i.reason == "decision_vote_requested"]) <= 6 + 2
 
 
+def test_scope_precedes_action_and_activity_scan_limits(
+    ts: ThreadService, core: AgoraService, ana: Participant, ben: Participant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import data_olympus.agora.threads as threads_mod
+
+    monkeypatch.setattr(threads_mod, "_PAGE", 2)
+    monkeypatch.setattr(threads_mod, "_ACTION_SCAN_CAP", 2)
+    monkeypatch.setattr(threads_mod, "_FETCH", 1)
+    target = "project:one"
+    core.scope_create(ana, target)
+    decision = ts.post(ana, scope=target, audience="everyone", kind="decision", title="D",
+                       decision=DecisionInput(
+                           question="?", options=[OptionInput("A"), OptionInput("B")],
+                           recommendation=RecommendationInput(0, "r")))
+    for _ in range(4):
+        _decision(ts, ana, recommend=True)
+    core.contact(ben, action="request", other="ana")
+    assert ts.inbox_page(ana)[1]
+    items, truncated = ts.inbox_page(ana, scope=target)
+    assert not truncated
+    assert [(i.thread_id, i.reason) for i in items] == [(decision.id, "decision_to_decide")]
+
+
 def test_catch_up_reports_needs_you_truncation(
     ts: ThreadService, ds: DecisionService, hs: Any, core: AgoraService,
     ana: Participant, ben: Participant, monkeypatch: pytest.MonkeyPatch,
@@ -462,3 +488,68 @@ def test_blocked_person_and_agent_get_no_headline_counts(
         assert (cu.total, cu.topics, cu.complete) == (0, {}, True)
         assert hs.catch_up(who, threads=ts, decisions=ds, topics=["db"]).total == 0
         assert hs.count_since(who, ds) == 0
+
+
+def test_actionable_claim_rechecks_and_combines_addressed(world):  # noqa: F811
+    w = world
+    thread = w.pool_handover()
+    w.lifecycle.respond(w.ben_claude, thread.id, "claim")
+    claim = w.events.list_for(w.ben)[-1]
+    assert claim.type == "claim_requested"
+    assert _frame(w.agora, w.ben, claim, set(), actionable=True)
+    assert not _frame(w.agora, w.ben_claude, claim, set(), actionable=True)
+    w.lifecycle.respond(w.ben, thread.id, "approve_claim")
+    approved = w.events.list_for(w.ben_claude)[-1]
+    assert approved.type == "claim_approved"
+    assert not _frame(w.agora, w.ben, claim, set(), actionable=True)
+    assert not _frame(w.agora, w.ben_claude, approved, set(), actionable=True)
+    assert _frame(w.agora, w.ben_claude, approved, set(), actionable=True, needs_me=True)
+
+
+def test_actionable_decision_matches_inbox_without_sweeps(world, monkeypatch):  # noqa: F811
+    w = world
+    w.core.profile_set(w.ben, target="ben-claude", skills=["python"])
+    for audience in ("everyone", "capability:python"):
+        thread = w.threads.post(w.ana, scope="stack:python", audience=audience,
+                                title="Pick", kind="decision", decision=DecisionInput(
+                                    question="Plan?", options=[OptionInput("A"), OptionInput("B")]))
+        event = w.events.list_for(w.ben)[-1]
+        assert event.thread_id == thread.id
+        assert not _frame(w.agora, w.ben, event, set(), actionable=True)
+        assert bool(_frame(w.agora, w.ben_claude, event, set(), actionable=True)) == (
+            audience == "capability:python")
+    w.decisions.vote(w.ben_claude, thread.id, thread.payload["options"][0]["id"],
+                     rationale="Provisional", confidence=0.1)
+    vote = w.events.list_for(w.ben)[-1]
+    assert vote.type == "vote"
+    for actor in (w.ana, w.ben, w.carol, w.ben_claude):
+        work = [i for i in w.threads.inbox(actor)
+                if i.thread_id == thread.id and i.reason != "activity"]
+        assert bool(_frame(w.agora, actor, vote, set(), actionable=True)) == bool(work)
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("A stream must neither scan the inbox nor sweep timers")
+
+    monkeypatch.setattr(w.threads, "inbox_page", unexpected)
+    monkeypatch.setattr(w.lifecycle, "run_timers", unexpected)
+    monkeypatch.setattr(w.decisions, "apply_timeout", unexpected)
+    monkeypatch.setattr(w.store, "list_threads", unexpected)
+    assert _frame(w.agora, w.ben, vote, set(), actionable=True)
+    w.clock.advance(30 * 86400)
+    assert not _frame(w.agora, w.ben, vote, set(), actionable=True)
+    assert _frame(w.agora, w.ana, vote, set(), actionable=True)
+    assert w.store.get_thread(thread.id).state == "open"
+
+
+def test_actionable_direct_offer_rechecks_parties_and_access(world):  # noqa: F811
+    w = world
+    thread = w.handover("ben-claude")
+    opening = w.events.list_for(w.ben)[-1]
+    assert opening.thread_id == thread.id
+    assert _frame(w.agora, w.ben, opening, set(), actionable=True)
+    assert not _frame(w.agora, w.carol, opening, set(), actionable=True)
+    w.core.membership(w.ana, action="block", project=thread.scope, participant="ben-claude")
+    assert not _frame(w.agora, w.ben, opening, set(), actionable=True)
+    w.reassign_owner("ben-claude", "carol")
+    for actor in (w.ben, w.carol, w.ben_claude):
+        assert not _frame(w.agora, actor, opening, set(), actionable=True)

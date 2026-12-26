@@ -28,6 +28,8 @@ async def test_default_upgrade_preserves_read_only_tokens(tmp_kb, tmp_index_path
             assert (await c.post(ROOT + "post", headers=headers, json={})).status_code == 403
         assert (await c.get(ROOT + "status", headers=ANA)).status_code == 403
         assert (await c.get(ROOT + "status", headers=BEN)).status_code == 200
+        assert (await c.get(ROOT + "guides", headers=ANA)).status_code == 403
+        assert (await c.get(ROOT + "guides", headers=BEN)).status_code == 200
 
 
 async def test_off_has_no_agora_routes(tmp_kb, tmp_index_path, tmp_path):
@@ -35,6 +37,7 @@ async def test_off_has_no_agora_routes(tmp_kb, tmp_index_path, tmp_path):
     async with _client(app) as c:
         assert (await c.get(ROOT + "status")).status_code == 404
         assert (await c.get(ROOT + "events")).status_code == 404
+        assert (await c.get(ROOT + "guides")).status_code == 404
         assert (await c.post(ROOT + "inbox", json={})).status_code == 404
 
 
@@ -284,3 +287,65 @@ async def test_inbox_version_tracks_reviewed_thread(tmp_kb, tmp_index_path, tmp_
         pending = (await post(BEN, "inbox"))["items"][0]
         assert pending["reason"] == "question_to_you" and pending["unseen"] is False
         assert pending["version"] == latest["version"]
+
+
+async def test_scoped_inbox_before_paging_and_for_owned_agents(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with _client(app) as c:
+        async def post(user, route, **body):
+            r = await c.post(ROOT + route, headers=user, json=body)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        await post(BEN, "contact", action="request", other="ana-claude")
+        await post(AGENT, "contact", action="accept", other="ben")
+        first, other = "project:one", "project:two"
+        for scope in (first, other):
+            await post(ANA, "scope_create", scope=scope)
+            await post(ANA, "membership", action="invite", participant="ben", project=scope)
+        invites = await post(BEN, "inbox", scope=first, invitations_only=True)
+        assert [i["subject"] for i in invites["items"]] == [first]
+        assert invites["new_headlines"] == 0
+        for scope in (first, other):
+            await post(BEN, "membership", action="accept", participant="ben", project=scope)
+            for title in ("Which?", "When?"):
+                await post(BEN, "post", scope=scope, kind="question",
+                           audience="participant:ana-claude", title=title, body="Reply here")
+        all_items = (await post(ANA, "inbox"))["items"]
+        expected = [i["thread_id"] for i in all_items if i["scope"] == first]
+        assert len(expected) == 2 and len(all_items) == 4
+        for offset in (0, 1, 2):
+            page = await post(ANA, "inbox", scope=first, offset=offset, limit=1)
+            assert [i["thread_id"] for i in page["items"]] == expected[offset:offset + 1]
+            assert page["truncated"] is (offset == 0)
+        await post(BEN, "thread_state", thread_id=expected[0], state="answered", outcome="Done")
+        assert (await post(ANA, "inbox", scope=first))["new_headlines"] > (
+            await post(ANA, "inbox", scope=other))["new_headlines"]
+        await post(ANA, "scope_create", scope="project:private")
+        assert (await c.post(ROOT + "inbox", headers=BEN,
+                             json={"scope": "project:private"})).status_code == 403
+
+
+async def test_builtin_guides_and_decision_withdrawal_hint(tmp_kb, tmp_index_path, tmp_path):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS, auth_required=True)
+    async with _client(app) as c:
+        scope = "project:trial"
+        await c.post(ROOT + "scope_create", headers=ANA, json={"scope": scope})
+        start = await c.post(ROOT + "session_start", headers=AGENT,
+                             json={"scope": scope, "tool": "codex", "host": "local"})
+        url = start.json()["guides_url"]
+        assert url == ROOT + "guides"
+        assert (await c.get(url)).status_code in (401, 403)
+        guides = (await c.get(url, headers=AGENT)).json()["guides"]
+        assert set(guides) == {"agora-coordinate", "agora-handover", "agora-decisions"}
+        assert "agora_withdraw" in guides["agora-decisions"]
+        opened = await c.post(ROOT + "post", headers=AGENT, json={
+            "scope": scope, "kind": "decision", "audience": "everyone", "title": "Plan",
+            "decision": {"question": "Which plan?", "options": [{"title": "A"}, {"title": "B"}]},
+        })
+        tid = opened.json()["thread"]["id"]
+        invalid = await c.post(ROOT + "thread_state", headers=ANA, json={
+            "thread_id": tid, "state": "closed", "outcome": "Cancelled"})
+        assert invalid.status_code == 400 and "agora_withdraw" in invalid.text
+        result = await c.post(ROOT + "withdraw", headers=ANA, json={"thread_id": tid})
+        assert result.json()["thread"]["state"] == "withdrawn"

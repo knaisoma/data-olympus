@@ -14,6 +14,7 @@ from data_olympus.agora.context import audited, body_fields
 from data_olympus.agora.errors import AgoraError
 from data_olympus.agora.models import EventSpec, Message, Thread, TicketRef, TicketSystem, new_id
 from data_olympus.agora.safety import fts_query, validate_text
+from data_olympus.agora.scopes import parse_scope
 from data_olympus.agora.service import (
     SHORT_TEXT_MAX_CHARS,
     TAG_PATTERN,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from data_olympus.agora.access import Access
     from data_olympus.agora.context import AgoraContext
     from data_olympus.agora.lifecycle import HandoverService
-    from data_olympus.agora.models import Participant, Vote
+    from data_olympus.agora.models import Event, Participant, Vote
     from data_olympus.agora.service import AgoraService
 
 TITLE_MAX_CHARS = 200
@@ -501,6 +502,9 @@ class ThreadService:
         line = self._outcome(outcome, required=self.highlights is not None)
         thread = self.load(actor, thread_id)
         self.access.require_direct_write(actor, thread)
+        if thread.kind == "decision":
+            raise AgoraError("invalid", "Use agora_withdraw to cancel your decision request "
+                             "or agora_decide to record a choice.")
         if thread.kind not in ("discussion", "question"):
             raise AgoraError("invalid", "only discussions and questions change state here")
         if thread.kind == "discussion" and state == "answered":
@@ -613,7 +617,8 @@ class ThreadService:
     def inbox(self, actor: Participant, *, limit: int = 50) -> builtins.list[InboxItem]:
         return self.inbox_page(actor, limit=limit)[0]
 
-    def invitations(self, actor: Participant) -> builtins.list[InboxItem]:
+    def invitations(self, actor: Participant, *,
+                    scope: str | None = None) -> builtins.list[InboxItem]:
         """Invitations need no subscription or existing project membership."""
         self.access.require_active(actor)
         items = [InboxItem("membership_invite", None, None, m.project,
@@ -621,10 +626,11 @@ class ThreadService:
                            actor.name, subject=m.project, author=m.invited_by,
                            source=self.ctx.source(m.invited_by or ""))
                  for m in self.ctx.store.list_memberships(participant=actor.name)
-                 if m.state == "invited"]
+                 if m.state == "invited" and (scope is None or m.project == scope)]
         return sorted(items, key=lambda i: (-i.updated_at, i.subject or ""))
 
     def inbox_page(self, actor: Participant, *, limit: int = 50, offset: int = 0,
+                   scope: str | None = None,
                    invitations_only: bool = False) -> tuple[builtins.list[InboxItem], bool]:
         """Report both page overflow and scan bounds. Offsets refer to a live view."""
         self.access.require_active(actor)
@@ -633,27 +639,112 @@ class ThreadService:
         limit = max(1, min(int(limit), 200))
         end = offset + limit
         if invitations_only:
-            invites = self.invitations(actor)
+            if scope is not None:
+                parse_scope(scope)
+            invites = self.invitations(actor, scope=scope)
             return invites[offset:end], len(invites) > end
+        if scope is not None:
+            record = self.access.resolve_scope(actor, scope, claim=False)
+            self.access.require(self.access.can_read_scope(actor, record),
+                                "you cannot read this scope")
         self.handovers.run_timers()
         with self.ctx.store.read_batch():
-            return self._collect_inbox(actor, offset, end)
+            return self._collect_inbox(actor, offset, end, scope)
 
-    def _collect_inbox(self, actor: Participant, offset: int,
-                       end: int) -> tuple[builtins.list[InboxItem], bool]:
+    def _inbox_participants(self, actor: Participant) -> Iterable[Participant]:
         names = [actor.name]
         if actor.kind == "person":
             names += [n for n in self.ctx.agents_of(actor.name) if n != actor.name]
+        for name in names:
+            who = actor if name == actor.name else self.ctx.participant_for(name)
+            if who is None or self.access.excluded(who):
+                continue
+            yield who
+
+    def _followed(self, who: Participant, readable: set[str], subs: set[str]) -> set[str]:
+        from data_olympus.agora.workspaces import followed as chosen_scopes
+
+        selected = chosen_scopes(self.ctx, who, readable)
+        if selected is None:
+            selected = self.core.implicit_scopes(who.name, within=readable)
+        return (selected | subs) & readable
+
+    def _actions(
+        self, actor: Participant, who: Participant, t: Thread,
+        skills: tuple[str, ...], followed: set[str] | None = None,
+    ) -> Iterable[tuple[str, str, float]]:
+        """Classify one readable thread for inbox pages and read-only event delivery."""
+        name = who.name
+        addressed = self._addressed_to(t, name, skills)
+        if t.kind == "handover":
+            for reason, at in self.handovers.inbox_reasons(who, t):
+                yield reason, name, at
+            if (t.state == "offered" and addressed and t.originator != name
+                    and name not in (t.payload.get("declined_by") or [])):
+                yield "handover_offered", name, t.updated_at
+        elif t.kind == "question" and t.state == "open" and addressed and t.originator != name:
+            yield "question_to_you", name, t.updated_at
+        elif t.kind == "decision" and self.decisions is not None:
+            person = actor.name if actor.kind == "person" else None
+            for _, reason, target in self.decisions.inbox_reasons({name}, person, [t]):
+                if reason == "decision_vote_requested":
+                    # An agent's vote request never goes to the owner. A broadcast
+                    # only requests votes in scopes the voter actually follows.
+                    if name != actor.name:
+                        continue
+                    if not addressed:
+                        if t.audience_type != "everyone":
+                            continue
+                        if followed is None:
+                            subs = {s.scope for s in self.ctx.store.list_subscriptions(name)}
+                            followed = self._followed(who, {t.scope}, subs)
+                        if t.scope not in followed:
+                            continue
+                if target in (name, person):
+                    yield reason, target, t.updated_at
+
+    def actionable(self, actor: Participant, event: Event, thread: Thread | None) -> bool:
+        """Check one visible event against current work without sweeping timers or paging."""
+        store = self.ctx.store
+        if thread is None:
+            if not event.private or event.scope:
+                return False
+            if event.type == "membership" and actor.name in event.addressed:
+                # Private invitations deliberately omit their project from the event.
+                return any(m.state == "invited" and m.invited_by == event.actor
+                           and m.updated_at == event.created_at
+                           for m in store.list_memberships(participant=actor.name))
+            if event.type == "contact":
+                for who in self._inbox_participants(actor):
+                    if who.name in event.addressed and who.name != event.actor:
+                        c = store.get_contact(who.name, event.actor)
+                        if c and c.state == "requested" and c.updated_at == event.created_at:
+                            return True
+            return False
+        if (thread.kind not in _ACTIONABLE_KINDS or thread.state not in _ACTIONABLE_STATES
+                or not self.access.current_parties(thread)):
+            return False
+        if thread.timeout_at is not None and thread.timeout_at <= self.ctx.clock():
+            if thread.state == "claim_pending":
+                return False
+            if thread.kind == "decision" and thread.state == "open":
+                thread = replace(thread, state="unresolved_advisory")
+        for who in self._inbox_participants(actor):
+            if not self.access.can_read_thread(who, thread):
+                continue
+            if any(self._actions(actor, who, thread, self._skills(who.name))):
+                return True
+        return False
+
+    def _collect_inbox(self, actor: Participant, offset: int,
+                       end: int, scope: str | None) -> tuple[builtins.list[InboxItem], bool]:
         # One item per (thread or subject, participant, reason): a thread can
         # need a person for two reasons (decide it, review an agent's vote).
         found: dict[tuple[str, str, str], InboxItem] = {}
         person = actor.name if actor.kind == "person" else None
         truncated = False
-        for name in names:
-            who = actor if name == actor.name else self.ctx.participant_for(name)
-            if who is None or self.access.excluded(who):
-                continue
-            part, cut = self._inbox_for(actor, who, person)
+        for who in self._inbox_participants(actor):
+            part, cut = self._inbox_for(actor, who, person, scope)
             truncated = truncated or cut
             for item in part:
                 key = (item.thread_id or str(item.subject), item.for_participant,
@@ -663,13 +754,13 @@ class ThreadService:
                  if i.reason in _ACTION_REASONS and i.thread_id is not None}
         items = [i for i in found.values()
                  if i.reason != "activity" or (i.thread_id, i.for_participant) not in acted]
-        items.extend(self.invitations(actor))
+        items.extend(self.invitations(actor, scope=scope))
         items.sort(key=lambda i: (INBOX_PRIORITY.index(i.reason), -i.updated_at,
                                   i.thread_id or i.subject or "", i.for_participant))
         return items[offset:end], truncated or len(items) > end
 
     def _inbox_for(self, actor: Participant, who: Participant,
-                   person: str | None) -> tuple[builtins.list[InboxItem], bool]:
+                   person: str | None, scope: str | None) -> tuple[builtins.list[InboxItem], bool]:
         store = self.ctx.store
         name = who.name
         skills = self._skills(name)
@@ -682,11 +773,9 @@ class ThreadService:
         readable = {s.id for s in self.core.scopes(who)}
         if who.name != actor.name:
             readable &= {s.id for s in self.core.scopes(actor)}
-        from data_olympus.agora.workspaces import followed as chosen_scopes
-
-        selected = chosen_scopes(self.ctx, who, readable)
-        followed = ((set(subs) | self.core.implicit_scopes(name)) & readable
-                    if selected is None else (selected | set(subs)) & readable)
+        if scope is not None:
+            readable &= {scope}
+        followed = self._followed(who, readable, set(subs))
         addressed_queries: builtins.list[dict[str, Any]] = [
             {"audiences": {("participant", name)}}]
         if skills:
@@ -766,32 +855,9 @@ class ThreadService:
 
         action_ids: set[str] = set()
         for t in visible:
-            if t.kind == "handover":
-                for reason, at in self.handovers.inbox_reasons(who, t):
-                    out.append(item(t, reason, at=at))
-                    action_ids.add(t.id)
-            addressed = self._addressed_to(t, name, skills)
-            if (t.kind == "handover" and t.state == "offered" and addressed
-                    and t.originator != name
-                    and name not in (t.payload.get("declined_by") or [])):
-                out.append(item(t, "handover_offered"))
+            for reason, target, at in self._actions(actor, who, t, skills, followed):
+                out.append(item(t, reason, target, at=at))
                 action_ids.add(t.id)
-            elif t.kind == "question" and t.state == "open" and addressed \
-                    and t.originator != name:
-                out.append(item(t, "question_to_you"))
-                action_ids.add(t.id)
-        if self.decisions is not None:
-            # Decide and review reasons are evaluated for the person over their
-            # agents' threads too, so an agent-originated decision or an
-            # agent's tentative vote reaches its owner. An agent's vote request
-            # does not need its owner; the agent sees it in its own inbox.
-            for t, reason, for_participant in self.decisions.inbox_reasons(
-                    {name}, person, visible):
-                if reason == "decision_vote_requested" and name != actor.name:
-                    continue
-                if for_participant in (name, person):
-                    out.append(item(t, reason, for_participant))
-                    action_ids.add(t.id)
         # A person's inbox carries their agents' action items, not their
         # agents' general activity, which the person already sees as their own.
         for t in visible:
@@ -804,6 +870,8 @@ class ThreadService:
                 continue
             if t.updated_at > seen.get(t.id, 0.0):
                 out.append(item(t, "activity"))
+        if scope is not None:
+            return out, truncated  # Contacts are account-wide.
         for c in store.list_contacts(recipient=name, state="requested"):
             out.append(InboxItem("contact_request", None, None, None,
                                  f"contact request from {c.sender}", c.state,
