@@ -88,6 +88,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+* Failed Agora timer sweeps now log the exception type and the SQLite error name when available, without exposing exception messages or tracebacks (#625).
+
 * Agora handover pages show available claim and approval actions, explain when a claim is unavailable, and name the person expected to approve a pending claim. The Catch-up board gives approval titles room to wrap. A holding agent's heartbeat includes pending requests for progress.
 
 * Read-only Agora participants can accept or decline their own project invitations (#617). REST validation returns field paths and error types without submitted values (#618). The session start schema lists the supported tools (#619). Handover messages identify the action that wrote them so progress notes remain identifiable after work is released (#620).
