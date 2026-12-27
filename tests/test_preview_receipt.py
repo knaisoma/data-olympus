@@ -24,10 +24,9 @@ NOW = 1_800_000_000
 
 def record():
     return {
-        "schema": 1, "repository_id": 1279181033, "build_workflow_id": 378252424,
-        "publisher_workflow_id": 378284849, "branch": "release/new",
-        "build_attempt": 1, "publisher_attempt": 2, **asdict(PREVIEW),
-        "request_id": "e" * 40, "expires_at": NOW + 60,
+        "schema": 1, **asdict(PREVIEW),
+        "request_id": "e" * 40, "evidence_digest": "sha256:" + "f" * 64,
+        "issued_at": NOW - 60, "expires_at": NOW + 60,
     }
 
 
@@ -59,7 +58,8 @@ class Checks:
         raise AssertionError(path)
 
     def verify(self, **kwargs):
-        return receipt.discover(PREVIEW, get=self.get, issuer_id=ISSUER, now=lambda: NOW, **kwargs)
+        return receipt.discover(PREVIEW, get=self.get, max_lifetime=120, issuer_id=ISSUER,
+                                now=lambda: NOW, **kwargs)
 
 
 def test_discover_and_recheck():
@@ -67,6 +67,7 @@ def test_discover_and_recheck():
     found = api.verify()
     assert found.check_id == 404
     assert found.request_id == "e" * 40
+    assert found.evidence_digest == "sha256:" + "f" * 64
     assert api.verify(previous=found) == found
     assert api.calls[:3] == api.calls[3:] and len(api.calls) == 6
 
@@ -98,7 +99,9 @@ def test_every_field_is_bound(field):
 
 
 @pytest.mark.parametrize(("field", "value"), [
-    ("expires_at", NOW), ("expires_at", NOW-1), ("publisher_attempt", 1),
+    ("issued_at", NOW+1), ("issued_at", NOW-61), ("expires_at", NOW+61),
+    ("evidence_digest", "sha256:"+"g"*64), ("expires_at", NOW),
+    ("expires_at", NOW-1), ("publisher_attempt", 1),
     ("build_attempt", 2), ("build_id", 102), ("publisher_id", 203),
     ("main_sha", "c"*40), ("source_sha", "f"*40), ("artifact_id", 304),
     ("artifact_digest", "sha256:"+"a"*64), ("manifest_digest", "sha256:"+"b"*64),
@@ -133,14 +136,16 @@ def test_change_between_listing_and_readback():
         api.verify()
 
 
-@pytest.mark.parametrize("field", ["id", "request_id", "expires_at"])
+@pytest.mark.parametrize("field",
+                         ["id", "request_id", "expires_at", "issued_at", "evidence_digest"])
 def test_substitution_at_reservation(field):
     api = Checks()
     found = api.verify()
     if field == "id":
         api.check["id"] += 1
     else:
-        new = "f"*40 if field == "request_id" else NOW+120
+        new = {"request_id": "f"*40, "expires_at": NOW+59, "issued_at": NOW-59,
+               "evidence_digest": "sha256:" + "a"*64}[field]
         api.check["output"]["summary"] = json.dumps({**record(), field: new})
     with pytest.raises(ValueError):
         api.verify(previous=found)
@@ -149,7 +154,7 @@ def test_substitution_at_reservation(field):
 def test_invalid_observation_fails_before_network():
     api = Checks()
     with pytest.raises(ValueError):
-        receipt.discover(replace(PREVIEW, source_sha="../other"), get=api.get,
+        receipt.discover(replace(PREVIEW, source_sha="../other"), get=api.get, max_lifetime=120,
                          issuer_id=ISSUER, now=lambda: NOW)
     assert not api.calls
 
@@ -163,7 +168,7 @@ def test_reject_wrong_live_context_even_if_receipt_agrees(field, value):
     api = Checks()
     api.check["output"]["summary"] = json.dumps({**record(), field: value})
     with pytest.raises(ValueError):
-        receipt.discover(replace(PREVIEW, **{field: value}), get=api.get,
+        receipt.discover(replace(PREVIEW, **{field: value}), get=api.get, max_lifetime=120,
                          issuer_id=ISSUER, now=lambda: NOW)
     assert not api.calls
 
@@ -172,7 +177,8 @@ def test_expiry_during_readback():
     api = Checks()
     clock = iter((NOW, NOW+60))
     with pytest.raises(ValueError, match="expired"):
-        receipt.discover(PREVIEW, get=api.get, issuer_id=ISSUER, now=lambda: next(clock))
+        receipt.discover(PREVIEW, get=api.get, max_lifetime=120, issuer_id=ISSUER,
+                         now=lambda: next(clock))
 
 
 def test_incomplete_listing_or_transport_failure():
@@ -193,7 +199,7 @@ def test_incomplete_listing_or_transport_failure():
 def test_bad_issuer_configuration(issuer):
     api = Checks()
     with pytest.raises(ValueError):
-        receipt.discover(PREVIEW, get=api.get, issuer_id=issuer, now=lambda: NOW)
+        receipt.discover(PREVIEW, get=api.get, max_lifetime=120, issuer_id=issuer, now=lambda: NOW)
     assert not api.calls
 
 
@@ -223,8 +229,8 @@ def test_competing_push_cannot_use_another_receipt():
     approved = api.verify()
     api.check["output"]["summary"] = json.dumps({**record(), "build_id": 404})
     with pytest.raises(ValueError):
-        receipt.discover(replace(PREVIEW, build_id=404), get=api.get, issuer_id=ISSUER,
-                         previous=approved, now=lambda: NOW)
+        receipt.discover(replace(PREVIEW, build_id=404), get=api.get, max_lifetime=120,
+                         issuer_id=ISSUER, previous=approved, now=lambda: NOW)
 
 
 def test_refuse_a_second_receipt_after_discovery():
@@ -233,3 +239,11 @@ def test_refuse_a_second_receipt_after_discovery():
     api.matches = 2
     with pytest.raises(ValueError):
         api.verify(previous=found)
+
+
+@pytest.mark.parametrize("limit", [True, 0, 119, -1])
+def test_require_valid_policy_lifetime(limit):
+    api = Checks()
+    with pytest.raises(ValueError):
+        receipt.discover(PREVIEW, get=api.get, issuer_id=ISSUER, now=lambda: NOW,
+                         max_lifetime=limit)

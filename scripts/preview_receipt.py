@@ -44,6 +44,8 @@ class Receipt:
     check_id: int
     issuer_id: int
     request_id: str
+    evidence_digest: str
+    issued_at: int
     expires_at: int
     preview: Preview
 
@@ -60,6 +62,12 @@ def _sha(value: object) -> str:
     return value
 
 
+def _digest(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch("sha256:[0-9a-f]{64}", value):
+        raise ValueError("invalid SHA-256 digest")
+    return value
+
+
 def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(items)
     if len(result) != len(items):
@@ -67,7 +75,8 @@ def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _receipt(check: dict[str, Any], preview: Preview, issuer: int, now: int) -> Receipt:
+def _receipt(check: dict[str, Any], preview: Preview, issuer: int, now: int,
+             max_lifetime: int) -> Receipt:
     app = check.get("app")
     if (check.get("name") != NAME or check.get("head_sha") != preview.source_sha
             or not isinstance(app, dict) or _positive(app.get("id")) != issuer
@@ -81,18 +90,21 @@ def _receipt(check: dict[str, Any], preview: Preview, issuer: int, now: int) -> 
     if not isinstance(data, dict):
         raise ValueError("expected a receipt object")
     request = _sha(data.pop("request_id", None))
+    evidence = _digest(data.pop("evidence_digest", None))
+    issued = _positive(data.pop("issued_at", None))
     expires = _positive(data.pop("expires_at", None))
     expected = {"schema": 1, **asdict(preview)}
     # JSON booleans and floating-point values must not compare equal to integer IDs.
-    if (expires <= now or data != expected
+    if (not issued <= now < expires or expires - issued > max_lifetime or data != expected
             or any(type(data[k]) is not type(v) for k, v in expected.items())):
         raise ValueError("expired or mismatched authorization")
-    return Receipt(_positive(check.get("id")), issuer, request, expires, preview)
+    return Receipt(_positive(check.get("id")), issuer, request, evidence, issued, expires, preview)
 
 
 def discover(preview: Preview, *, get: Callable[[str], dict[str, Any]], issuer_id: int,
-             now: Callable[[], int], previous: Receipt | None = None) -> Receipt:
+             now: Callable[[], int], max_lifetime: int, previous: Receipt | None = None) -> Receipt:
     """Identify a single check on the source SHA and confirm it by ID, failing closed."""
+    _positive(max_lifetime)  # Seconds from trusted policy, never from the receipt.
     pins = {
         "repository_id": 1279181033, "build_workflow_id": 378252424,
         "publisher_workflow_id": 378284849, "build_attempt": 1, "publisher_attempt": 2,
@@ -110,8 +122,7 @@ def discover(preview: Preview, *, get: Callable[[str], dict[str, Any]], issuer_i
     _sha(preview.main_sha)
     _sha(preview.source_sha)
     for digest in (preview.artifact_digest, preview.manifest_digest):
-        if not isinstance(digest, str) or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
-            raise ValueError("invalid SHA-256 digest")
+        _digest(digest)
     if preview.build_id == preview.publisher_id:
         raise ValueError("build and publisher must be distinct")
     commit = f"{ROOT}/commits/{preview.source_sha}"
@@ -125,10 +136,10 @@ def discover(preview: Preview, *, get: Callable[[str], dict[str, Any]], issuer_i
     if (_positive(listing.get("total_count")) != 1 or not isinstance(runs, list)
             or len(runs) != 1 or not isinstance(runs[0], dict)):
         raise ValueError("expected exactly one receipt")
-    found = _receipt(runs[0], preview, issuer_id, _positive(now()))
+    found = _receipt(runs[0], preview, issuer_id, _positive(now()), max_lifetime)
     if previous is not None and found != previous:
         raise ValueError("authorization changed before reservation")
     current = get(f"{ROOT}/check-runs/{found.check_id}")
-    if _receipt(current, preview, issuer_id, _positive(now())) != found:
+    if _receipt(current, preview, issuer_id, _positive(now()), max_lifetime) != found:
         raise ValueError("authorization changed during lookup")
     return found
