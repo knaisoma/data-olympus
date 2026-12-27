@@ -1,4 +1,6 @@
 name: rc-publish-stage
+# Correlation only. The publisher runs on main even when a different branch triggered it.
+run-name: rc-publish/v1 ${{ github.event.workflow_run.id }} ${{ github.event.workflow_run.run_attempt }} ${{ github.event.workflow_run.head_sha }}
 
 # Stage 2 of the two-stage RC pipeline (W6 R8). workflow_run always uses the
 # definition on main, and every job that runs scripts checks out that same

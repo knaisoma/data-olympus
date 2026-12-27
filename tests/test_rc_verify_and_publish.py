@@ -815,6 +815,15 @@ def test_lock_is_taken_only_by_admitted_runs():
     assert squash(workflow["jobs"]["reserve"]["if"]) == ADMISSION
 
 
+def test_publisher_run_name_identifies_the_triggering_build():
+    """The publisher's own SHA and attempt belong to the default branch run."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    assert workflow["run-name"] == (
+        "rc-publish/v1 ${{ github.event.workflow_run.id }} "
+        "${{ github.event.workflow_run.run_attempt }} "
+        "${{ github.event.workflow_run.head_sha }}")
+
+
 def test_workflow_security_contract():
     workflow = yaml.safe_load(WORKFLOW.read_text())
     assert workflow.get("on", workflow.get(True)) == {
