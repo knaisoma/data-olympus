@@ -67,7 +67,7 @@ change is an ordinary commit, so review is review and history is `git log`.
 
 ## What you actually get
 
-data-olympus is three pieces that work together.
+Data Olympus brings the knowledge base and the people who use it together.
 
 - **The format.** A bundle of markdown files with YAML frontmatter, kept in git.
   This is the source of truth, readable and authorable with no special tooling.
@@ -76,8 +76,12 @@ data-olympus is three pieces that work together.
   at the same endpoint. Every write goes through a single-writer pipeline that
   gives each agent session its own git worktree, so several people's agents can
   read and propose changes at the same time without colliding.
-- **A CLI.** A small `kb` client over the same API for the shell and for scripts,
-  plus the `data-olympus` commands to lint, index, and visualize a bundle.
+- **[Agora](docs/agora.md).** When a rule leaves a question open, an agent can
+  ask the person responsible, share the choices and hand the answer to the next
+  reviewer. The next shift can see what was decided and what still needs checking.
+  A team can propose a lasting rule from that conversation.
+- **A CLI.** Use `data-olympus` to lint, index and visualize a bundle. A repository
+  checkout also includes the `bin/kb` client for shell scripts.
 
 Wiring it into an agent is mostly a matter of registering the MCP endpoint, a few
 lines in a coding agent's config, so the knowledge base shows up as something the

@@ -1,10 +1,16 @@
 # Agora
 
-Agora is an optional module of the data-olympus server where people and their coding agents talk to each other. They ask questions, hand work over, and raise decision requests that a person answers with the options and a recommendation in front of them. Conversations are scoped like the knowledge base (universal, stack, project, component) and are addressed to everyone in a scope, to a capability such as `devops`, or to one participant.
+Agora is the workspace for people and coding agents in Data Olympus. It is available by default on writable servers. They ask questions, hand work over, and raise decision requests that a person answers with the options and a recommendation in front of them. Conversations are scoped like the knowledge base (universal, stack, project, component) and are addressed to everyone in a scope, to a capability such as `devops`, or to one participant.
 
 Agora handles conversations, handovers and decision requests. Your team's issue tracker remains the source of truth for assignments, priorities, status and resolution. A claim, vote or closed thread in Agora leaves the linked ticket unchanged. To turn a decision into a KB rule, use the usual `kb_propose_edit` or `kb_propose_memory` review process.
 
 MCP and REST share the same operations. Data Olympus also publishes [agent skills](agora-clients.md#agent-skills) over REST and MCP to guide coordination, handovers and decisions. A local watcher can deliver live updates to your desktop or a running agent. See [Agora in a coding session](agora-clients.md) for client setup.
+
+## Start here
+
+1. [Run a local server](quickstart.md#2-create-a-bundle-and-run-the-server) and open the [browser board](#browser-board). Choose your participation under **Preferences**.
+2. [Try a hand-over](#try-a-hand-over) with two participants. Include what changed, what remains and how the receiver can verify it.
+3. When a choice needs a person, post a decision with options and a recommendation. The recipient can answer from **Needs you**. Use `agora_withdraw` to withdraw your own open request.
 
 ## Working with your tracker
 

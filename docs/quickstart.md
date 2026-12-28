@@ -72,6 +72,21 @@ curl -fsS http://localhost:8080/readyz
 curl -fsS http://localhost:8080/api/v1/health
 ```
 
+### Try Agora locally
+
+Open [Agora](http://localhost:8080/ui/) and choose **Preferences** to join
+the conversation. **Needs you** shows decisions and approvals awaiting you.
+Use the local server above to read the agent guides without cloning the repository.
+
+```bash
+curl -fsS 'http://localhost:8080/api/v1/agora/guides?agent_identity=demo'
+```
+
+Look for `agora-coordinate`, `agora-handover` and `agora-decisions` in
+`guides`. The demo identity is for trusted loopback use only. On a shared
+server, sign in and use a separate credential for each agent.
+[Try a handover](agora.md#try-a-hand-over) to see how a second agent picks up work.
+
 ## 3. Connect coding agents
 
 Run the guided setup to register the MCP endpoint with detected Claude Code,

@@ -19,6 +19,7 @@ from . import adr as adr_mod
 from . import flat as flat_mod
 from . import okf as okf_mod
 from .model import DraftDoc, ImportError_, ImportReport, LintFinding, SkippedSection
+from .rights import check_sources
 from .stamp import (
     IdAllocator,
     assert_known_vocab,
@@ -148,9 +149,11 @@ def _default_out(source: Path, kind: str) -> Path:
 
 
 def _flat_drafts(
-    source: Path, *, kind: str, tier: str, category: str | None, id_prefix: str, existing: set[str]
+    source: Path, *, kind: str, tier: str, category: str | None, id_prefix: str, existing: set[str],
+    text: str | None = None,
 ) -> tuple[list[DraftDoc], list[SkippedSection]]:
-    text = source.read_text(encoding="utf-8")
+    if text is None:
+        text = source.read_text(encoding="utf-8")
     sections = flat_mod.split_flat(text)
     alloc = IdAllocator(id_prefix, existing)
     drafts: list[DraftDoc] = []
@@ -192,9 +195,10 @@ def _flat_drafts(
 
 
 def _adr_drafts(
-    source: Path, *, tier: str, category: str | None, existing: set[str]
+    source: Path, *, tier: str, category: str | None, existing: set[str],
+    checked: dict[Path, str] | None = None,
 ) -> tuple[list[DraftDoc], list[SkippedSection]]:
-    files = adr_mod.discover_adr_files(source)
+    files = adr_mod.discover_adr_files(source) if checked is None else list(checked)
     if not files:
         raise ImportError_(
             f"no adr-tools files (NNNN-title.md) found under {source}. "
@@ -204,7 +208,7 @@ def _adr_drafts(
     used_names: set[str] = set()
     seen_ids: set[str] = set(existing)
     for f in files:
-        parsed = adr_mod.parse_adr_file(f)
+        parsed = adr_mod.parse_adr_file(f, text=None if checked is None else checked[f])
         if parsed is None:  # pragma: no cover - discover already filtered
             continue
         # ID collision: the same ADR-NNNN id already exists in the output bundle
@@ -264,16 +268,19 @@ def _adr_drafts(
 
 
 def _okf_drafts(
-    source: Path, *, tier: str, category: str | None, existing: set[str]
+    source: Path, *, tier: str, category: str | None, existing: set[str],
+    checked: dict[Path, str] | None = None,
 ) -> tuple[list[DraftDoc], list[SkippedSection]]:
-    files = okf_mod.discover_okf_files(source)
+    files = okf_mod.discover_okf_files(source) if checked is None else list(checked)
     if not files:
         raise ImportError_(f"no markdown files to normalize under {source}")
     drafts: list[DraftDoc] = []
     used_names: set[str] = set()
     seen_ids: set[str] = set(existing)
     for f in files:
-        norm = okf_mod.normalize_okf_doc(f, default_tier=tier, category=category)
+        norm = okf_mod.normalize_okf_doc(
+            f, default_tier=tier, category=category, text=None if checked is None else checked[f]
+        )
         doc_id = str(norm.frontmatter["id"])
         needs_review = list(norm.needs_review)
         # ID uniqueness is a bundle invariant the linter does not enforce across
@@ -321,6 +328,7 @@ def run_import(
     force: bool = False,
     resolve_root: str | Path | None = None,
     unresolved_targets: str = "error",
+    source_policy: str | Path | None = None,
 ) -> ImportReport:
     """Import ``source`` of the given ``kind`` into a governed draft bundle.
 
@@ -346,6 +354,18 @@ def run_import(
         raise ImportError_(f"source not found: {source_path}")
 
     out_dir = Path(out) if out else _default_out(source_path, kind)
+    checked = None
+    receipt = None
+    if source_policy is not None:
+        if force or out_dir.exists() or out_dir.is_symlink():
+            raise ImportError_("protected import requires a fresh --out and forbids --force")
+        if kind == "adr":
+            files = adr_mod.discover_adr_files(source_path)
+        elif kind == "okf":
+            files = okf_mod.discover_okf_files(source_path)
+        else:
+            files = [source_path]
+        checked, receipt = check_sources(Path(source_policy), source_path, files, kind)
     _check_rerun(out_dir, force=force)
 
     # On a forced re-run of an importer-owned dir, delete the prior run's files
@@ -363,14 +383,15 @@ def run_import(
         drafts, skipped = _flat_drafts(
             source_path, kind=kind, tier=tier, category=category,
             id_prefix=prefix, existing=existing,
+            text=None if checked is None else checked[source_path],
         )
     elif kind == "adr":
         drafts, skipped = _adr_drafts(
-            source_path, tier=tier, category=category, existing=existing
+            source_path, tier=tier, category=category, existing=existing, checked=checked
         )
     else:  # okf
         drafts, skipped = _okf_drafts(
-            source_path, tier=tier, category=category, existing=existing
+            source_path, tier=tier, category=category, existing=existing, checked=checked
         )
 
     if not drafts:
@@ -380,9 +401,13 @@ def run_import(
         )
 
     report = ImportReport(
-        kind=kind, source=str(source_path), out_dir=str(out_dir), skipped=skipped
+        kind=kind, source=str(source_path), out_dir=str(out_dir), skipped=skipped,
+        source_rights=receipt,
     )
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=receipt is None)
+    except FileExistsError as exc:
+        raise ImportError_("output directory already exists") from exc
     for draft in drafts:
         dest = out_dir / draft.filename
         dest.write_text(render_document(draft.frontmatter, draft.body), encoding="utf-8")
@@ -403,7 +428,10 @@ def run_import(
     # a forced re-run can delete exactly the files this run created.
     (out_dir / _MARKER).write_text(
         json.dumps(
-            {"kind": kind, "source": str(source_path), "created": list(report.created)},
+            {
+                "kind": kind, "source": str(source_path), "created": list(report.created),
+                **({"source_rights": receipt} if receipt is not None else {}),
+            },
             indent=2,
         )
         + "\n",
