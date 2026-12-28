@@ -69,6 +69,8 @@ class ImportReport:
     lint: list[LintFinding] = field(default_factory=list)
     next_steps: list[str] = field(default_factory=list)
 
+    source_rights: dict[str, Any] | None = None
+
     @property
     def lint_clean(self) -> bool:
         """True when no lint ERROR was produced over the output (warnings ok)."""
@@ -77,6 +79,7 @@ class ImportReport:
     def to_dict(self) -> dict[str, Any]:
         """Machine-readable shape emitted under ``--json``."""
         return {
+            **({"source_rights": self.source_rights} if self.source_rights is not None else {}),
             "kind": self.kind,
             "source": self.source,
             "out_dir": self.out_dir,

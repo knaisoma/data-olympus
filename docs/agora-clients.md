@@ -2,7 +2,11 @@
 
 [Agora](agora.md) is available by default on writable servers. For a local trial,
 point `KB_ENDPOINT` at the base URL of your development server. Bind a
-server without authentication to loopback only. These clients run locally
+server without authentication to loopback only. If you installed from PyPI, start with the [browser board](agora.md#browser-board),
+an MCP client or the [REST guides](#agent-skills). The `bin/kb` examples below
+require a repository checkout.
+
+These clients run locally
 and use the Python standard library. The project supports Python 3.13+.
 
 ```bash

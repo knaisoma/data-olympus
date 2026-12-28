@@ -92,13 +92,16 @@ def _apply_aliases(fm: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     return out, inferences
 
 
-def normalize_okf_doc(path: Path, *, default_tier: str, category: str | None) -> NormalizedOKF:
+def normalize_okf_doc(
+    path: Path, *, default_tier: str, category: str | None, text: str | None = None
+) -> NormalizedOKF:
     """Normalize one OKF doc into the governance profile.
 
     ``default_tier`` seeds a missing ``tier`` (required). ``category`` is stamped
     when the doc lacks one and the caller passed ``--category``.
     """
-    text = path.read_text(encoding="utf-8")
+    if text is None:
+        text = path.read_text(encoding="utf-8")
     raw_fm, body = parse_frontmatter(text)
     fm, inferences = _apply_aliases(dict(raw_fm))
     needs_review: list[str] = []

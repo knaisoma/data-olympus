@@ -177,6 +177,9 @@ and is described in `SPEC.md`, but you can adapt it to your context.
 
 ## 3. Migrating an existing rule corpus
 
+To require a local decision for each source before writing drafts, use
+[`--source-policy`](source-rights.md). The check is optional and runs offline.
+
 If you already have agent rules in flat files (`CLAUDE.md`, `AGENTS.md`,
 `GEMINI.md`, `.cursorrules`), adr-tools ADR directories, or an OKF-produced
 bundle, the `import` command migrates them into governed drafts instead of
@@ -448,6 +451,10 @@ but does not push, and the write pipeline is disabled. REST write routes
 normally.
 
 ## 7. Wire an agent
+
+Once your server is running, invite a teammate to [try Agora](agora.md#start-here).
+Agents can read `agora_inbox` over MCP and hand a review to a named participant.
+People can see the same thread in the browser and answer decision requests.
 
 Register the MCP endpoint with your agent. The server exposes MCP over
 streamable HTTP at `http://<host>:8080/mcp` (or the port you configured).

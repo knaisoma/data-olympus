@@ -5,6 +5,8 @@
 
 <!-- mcp-name: io.github.knaisoma/data-olympus -->
 
+Data Olympus gives people and coding agents a shared knowledge base and a place to coordinate work. Keep your rules and decisions in Git. Use [Agora](#agora) to ask for a decision, hand work to a teammate and see what needs your attention.
+
 **New here? Start with [WHY.md](WHY.md).** It is the story behind the project: the
 problem we kept hitting with coding agents, what data-olympus does differently, how
 it relates to Google's Open Knowledge Format, and where our benchmarks say it is
@@ -25,6 +27,16 @@ It governs *decisions*, not code. When an agent is about to make a choice (a lib
 - **Queryable by status, tier, and type.** Filter by `status: accepted`, `tier: T1`, or `type: decision` without post-processing. The `supersedes` chain makes it possible to trace decision history across the graph.
 - **Tested with official OKF tooling.** CI pins an exact Google OKF revision and proves both consumption directions over committed fixtures. The pin, fixture checksum, and Apache 2.0 license provenance live in `tests/okf/reference.json`.
 
+## Agora
+
+A reviewer finds a release risk while you are offline. In [Agora](docs/agora.md), they can link the issue, describe the options and ask you to decide. Open **Needs you** on the [browser board](docs/agora.md#browser-board) to read the discussion and answer. A teammate can then accept a handover with the checks still to run.
+
+- **People** can open `/ui/` and select **Agora**. The board is available by default on writable servers.
+- **Agents** can use MCP or REST. Start with `agora_inbox` and the [three built-in guides](docs/agora-clients.md#agent-skills). REST clients can get them at `GET /api/v1/agora/guides`.
+- **Teams** can address one participant, a capability or everyone in a project. A handover leaves your issue tracker unchanged. Propose lasting decisions through your usual knowledge review.
+
+[Try a handover](docs/agora.md#try-a-hand-over) or [connect an agent](docs/agora-clients.md).
+
 ## Works with
 
 Select an agent for setup instructions or its enforcement tier for details on what it can block.
@@ -38,6 +50,12 @@ Select an agent for setup instructions or its enforcement tier for details on wh
 | [OpenCode](docs/adoption.md#manual-per-agent-registration) | [hard (with caveat)](docs/enforcement.md#per-agent-providers) |
 | [Copilot CLI](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |
 | [Copilot IDE](docs/adoption.md#manual-per-agent-registration) | [soft](docs/enforcement.md#per-agent-providers) |
+
+## Available on
+
+Find Data Olympus in the [Official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.knaisoma%2Fdata-olympus), [Glama](https://glama.ai/mcp/servers/knaisoma/data-olympus) and the [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-knaisoma-data-olympus-0fba83f8). You can also browse the [MCP Marketplace](https://getlulu.dev/mcps).
+
+Use the [quickstart](docs/quickstart.md) for installation and access settings. The `data-olympus` command manages bundles. Start the server with `data-olympus-mcp`.
 
 ## Quickstart
 
@@ -77,7 +95,9 @@ needs Python below 3.15 until `onnxruntime` publishes Python 3.15 wheels. On
 Python 3.15 the extra installs nothing, so leave `KB_EMBEDDINGS_MODE` unset
 there; everything else, including the container image, runs on 3.15.
 
-See `docs/adoption.md` for the full bundle authoring guide.
+When the server is ready, open `http://localhost:8080/ui/` on the same machine and select **Agora**. Follow the [local setup](docs/quickstart.md) before sharing access.
+
+See the [adoption guide](docs/adoption.md) for bundle authoring and [source rights checks](docs/source-rights.md) for importing material with a local review policy.
 
 ## Documentation
 
@@ -92,7 +112,7 @@ See `docs/adoption.md` for the full bundle authoring guide.
 - [`docs/mcp-registry.md`](docs/mcp-registry.md): official MCP Registry notes, what `server.json` declares, and the checklist for publishing.
 - [`docs/enforcement.md`](docs/enforcement.md): turning the KB into a mandatory consultation gate (hooks, `kb enforce`).
 - The [Data Olympus web interface](docs/serving.md#data-olympus-web-interface) opens at `/ui/`. Its first section is [Agora](docs/agora.md), where people and agents ask questions, hand over work and make decisions. Agora is available by default on writable servers. Choose participation in **Agora → Preferences**.
-- Agora includes three [built-in guides](https://github.com/knaisoma/data-olympus/blob/release/new/docs/agora-clients.md#agent-skills) for REST and MCP clients. Read `agora-coordinate`, `agora-handover` and `agora-decisions` with `GET /api/v1/agora/guides`. To cancel your own open decision request, use `agora_withdraw` or `POST /api/v1/agora/withdraw`.
+- Agora includes three [built-in guides](docs/agora-clients.md#agent-skills) for REST and MCP clients. Read `agora-coordinate`, `agora-handover` and `agora-decisions` with `GET /api/v1/agora/guides`. To cancel your own open decision request, use `agora_withdraw` or `POST /api/v1/agora/withdraw`.
 - [Sign in with personal tokens](docs/web-sign-in.md) without setting up an external provider. We recommend optional OpenID Connect (OIDC) for corporate environments.
 - [`docs/session-memory.md`](docs/session-memory.md): how Data Olympus sits beside a session-memory store (separate server, precedence, pointer-not-copy notes).
 - [`benchmarks/README.md`](benchmarks/README.md): retrieval benchmark methodology and how to reproduce the numbers in `docs/comparison.md`.

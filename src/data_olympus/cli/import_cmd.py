@@ -9,6 +9,7 @@ import report either human-readably or as JSON (``--json``). Exit codes:
      report and the marker are still written. Also 1 for an invalid
      ``--resolve-root``, checked before anything is written.
 - 2: bad input or a refused re-run (ImportError_).
+- 3: source policy held the import before writing.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from data_olympus.importer import ImportError_, run_import
+from data_olympus.importer.rights import SourceHold
 
 if TYPE_CHECKING:
     import argparse
@@ -30,6 +32,10 @@ def _render_human(report: ImportReport) -> str:
     lines: list[str] = []
     lines.append(f"Imported {report.kind} from {report.source}")
     lines.append(f"  output: {report.out_dir}")
+    if report.source_rights is not None:
+        lines.append(f"  source policy: {report.source_rights['policy_sha256']}")
+        for item in report.source_rights["files"]:
+            lines.append(f"  allowed: {item['path']!r} ({item['evidence_id']})")
     lines.append(f"  created {len(report.created)} draft(s):")
     for name in report.created:
         lines.append(f"    + {name}")
@@ -72,9 +78,19 @@ def _cmd_import(args: argparse.Namespace) -> int:
             category=args.category,
             id_prefix=args.id_prefix,
             force=args.force,
+            source_policy=args.source_policy,
             resolve_root=args.resolve_root,
             unresolved_targets=args.unresolved_targets,
         )
+    except SourceHold as exc:
+        if args.json:
+            print(json.dumps({"created": [], "source_rights": exc.receipt}))
+        else:
+            print(str(exc), file=sys.stderr)
+            for item in exc.receipt["files"]:
+                if item["decision"] != "allow":
+                    print(f"  {item['decision']}: {item['path']!r}", file=sys.stderr)
+        return 3
     except ImportError_ as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -129,5 +145,9 @@ def add_import_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser
         "--unresolved-targets", choices=["error", "warn"], default="error",
         help="severity of an unresolved supersedes/superseded_by target in the output lint "
              "(default: error; warn is transitional)")
+    p.add_argument(
+        "--source-policy", metavar="FILE",
+        help="require local source rights evidence for each input (fresh output only)",
+    )
     p.add_argument("--json", action="store_true", help="emit the import report as JSON")
     p.set_defaults(func=_cmd_import)

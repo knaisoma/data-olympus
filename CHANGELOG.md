@@ -14,6 +14,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Source rights checks](docs/source-rights.md) let teams require local evidence before importing drafts. A missing decision, changed file, review or denial holds the entire import. Thanks to reflectme-source for the proposal (#322).
+* The [Agora walkthrough](docs/agora.md#start-here) shows people and agents how to hand over work and request decisions. The README links to the TensorBlock MCP Index, suggested by wilsonccccc (#644).
+
 * The [Agora event stream](docs/agora.md#which-events-should-wake-a-client) supports `actionable=true` for current inbox work, including decisions posted to everyone. Combine it with `needs_me=true` to keep addressed notifications on the same connection.
 * [Agora inbox](docs/agora.md) accepts an optional exact scope filter for REST and MCP clients. The decision close error now points to `agora_withdraw` (#646).
 * REST clients can read the three built-in [Agora guides](docs/agora-clients.md#agent-skills) at `GET /api/v1/agora/guides`. Session start includes the link.

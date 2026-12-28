@@ -197,7 +197,7 @@ def _extract_refs(line: str, *, exclude: int) -> list[str]:
     return out
 
 
-def parse_adr_file(path: Path) -> ParsedADR | None:
+def parse_adr_file(path: Path, *, text: str | None = None) -> ParsedADR | None:
     """Parse a single ADR file. Returns None when the filename does not match
     the adr-tools ``NNNN-title.md`` convention (the caller reports the skip)."""
     m = _ADR_FILENAME_RE.match(path.name)
@@ -205,7 +205,7 @@ def parse_adr_file(path: Path) -> ParsedADR | None:
         return None
     number = int(m.group("num"))
     slug = slugify(m.group("slug"))
-    body = path.read_text(encoding="utf-8")
+    body = text if text is not None else path.read_text(encoding="utf-8")
     title = _first_title(body, fallback=m.group("slug").replace("-", " ").strip())
     status_text = _status_section(body)
     info = _parse_status(status_text, this_num=number)
