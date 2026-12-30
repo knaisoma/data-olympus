@@ -10,6 +10,7 @@ never silently duplicates or clobbers.
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 from data_olympus.format import collect_ids, discover_bundle_files, lint_files
@@ -31,6 +32,7 @@ from .stamp import (
     tags_from_text,
     title_from_heading,
 )
+from .table import table_drafts
 
 KINDS = ("claude-md", "agents-md", "gemini-md", "cursorrules", "adr", "okf")
 
@@ -329,6 +331,7 @@ def run_import(
     resolve_root: str | Path | None = None,
     unresolved_targets: str = "error",
     source_policy: str | Path | None = None,
+    symptom_table: bool = False,
 ) -> ImportReport:
     """Import ``source`` of the given ``kind`` into a governed draft bundle.
 
@@ -354,6 +357,11 @@ def run_import(
         raise ImportError_(f"source not found: {source_path}")
 
     out_dir = Path(out) if out else _default_out(source_path, kind)
+    if symptom_table:
+        if kind in ("adr", "okf") or not source_path.is_file():
+            raise ImportError_("--symptom-table requires a flat rule file")
+        if force or out_dir.exists() or out_dir.is_symlink():
+            raise ImportError_("--symptom-table requires a fresh --out and forbids --force")
     checked = None
     receipt = None
     if source_policy is not None:
@@ -376,7 +384,13 @@ def run_import(
 
     existing = _existing_ids(out_dir)
 
-    if kind in ("claude-md", "agents-md", "gemini-md", "cursorrules"):
+    if symptom_table:
+        text = (source_path.read_text(encoding="utf-8") if checked is None
+                else checked[source_path])
+        drafts = table_drafts(text, tier=tier, category=category,
+                              id_prefix=id_prefix or _DEFAULT_PREFIX[kind])
+        skipped: list[SkippedSection] = []
+    elif kind in ("claude-md", "agents-md", "gemini-md", "cursorrules"):
         if not source_path.is_file():
             raise ImportError_(f"--kind {kind} expects a file, got directory {source_path}")
         prefix = id_prefix or _DEFAULT_PREFIX[kind]
@@ -405,9 +419,41 @@ def run_import(
         source_rights=receipt,
     )
     try:
-        out_dir.mkdir(parents=True, exist_ok=receipt is None)
+        if symptom_table:
+            out_dir.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            out_dir.mkdir(parents=True, exist_ok=receipt is None)
     except FileExistsError as exc:
         raise ImportError_("output directory already exists") from exc
+    if symptom_table:
+        # Keep partially written bundles out of the selected destination.
+        with tempfile.TemporaryDirectory(dir=out_dir.parent) as stage:
+            staged = Path(stage) / "bundle"
+            staged.mkdir()
+            _write_bundle(staged, drafts, report)
+            if out_dir.exists() or out_dir.is_symlink():
+                raise ImportError_("output directory already exists")
+            staged.rename(out_dir)
+    else:
+        _write_bundle(out_dir, drafts, report)
+
+    # Lint the output over exactly the files we wrote (plus any pre-existing).
+    linted = discover_bundle_files(out_dir)
+    resolve_ids = collect_ids(resolve_root) if resolve_root is not None else set()
+    findings = lint_files(linted, resolve_ids=resolve_ids,
+                          unresolved_severity=unresolved_targets)
+    for path in sorted(findings):
+        rel = path.relative_to(out_dir)
+        for f in findings[path]:
+            report.lint.append(
+                LintFinding(path=str(rel), severity=f.severity, field=f.field, message=f.message)
+            )
+
+    report.next_steps = list(_DEDUP_NEXT_STEPS)
+    return report
+
+
+def _write_bundle(out_dir: Path, drafts: list[DraftDoc], report: ImportReport) -> None:
     for draft in drafts:
         dest = out_dir / draft.filename
         dest.write_text(render_document(draft.frontmatter, draft.body), encoding="utf-8")
@@ -429,26 +475,14 @@ def run_import(
     (out_dir / _MARKER).write_text(
         json.dumps(
             {
-                "kind": kind, "source": str(source_path), "created": list(report.created),
-                **({"source_rights": receipt} if receipt is not None else {}),
+                "kind": report.kind, "source": report.source, "created": list(report.created),
+                **(
+                    {"source_rights": report.source_rights}
+                    if report.source_rights is not None else {}
+                ),
             },
             indent=2,
         )
         + "\n",
         encoding="utf-8",
     )
-
-    # Lint the output over exactly the files we wrote (plus any pre-existing).
-    linted = discover_bundle_files(out_dir)
-    resolve_ids = collect_ids(resolve_root) if resolve_root is not None else set()
-    findings = lint_files(linted, resolve_ids=resolve_ids,
-                          unresolved_severity=unresolved_targets)
-    for path in sorted(findings):
-        rel = path.relative_to(out_dir)
-        for f in findings[path]:
-            report.lint.append(
-                LintFinding(path=str(rel), severity=f.severity, field=f.field, message=f.message)
-            )
-
-    report.next_steps = list(_DEDUP_NEXT_STEPS)
-    return report
