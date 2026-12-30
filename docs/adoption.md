@@ -204,11 +204,45 @@ uv run data-olympus import <source> --kind <kind> --tier <tier> [options]
   target (see re-run behavior below).
 - `--json`: emit the import report as JSON instead of the human-readable form.
 
+### Import a symptom table
+
+If a rule file mixes personal notes with a troubleshooting index, you can
+import just the index. Use a top-level Markdown table with two columns.
+
+```markdown
+| Symptom | Solution |
+|---|---|
+| Blank pages | [Printer](#help-print) Select the document feeder. |
+| Device offline | [Network](#help-network) Check the address. |
+```
+
+```bash
+data-olympus import AGENTS.md --kind agents-md --tier T3 --symptom-table --out ./drafts
+```
+
+Each row becomes a draft. The symptom supplies the title and the original
+row stays in the body. The command ignores surrounding prose, fenced
+examples and tables with different headings. Use a fresh directory.
+You can add `--source-policy` to check the entire source before import.
+The table option refuses `--force`.
+
+Give each solution one inline link to a unique local anchor. Start the
+anchor with an ASCII letter or digit and use letters, digits, hyphens or
+underscores for the rest (128 characters total). Escape literal pipes as
+`\|`. The importer checks both cells and rejects duplicate anchors across
+tables before writing any drafts. It treats anchor case as insignificant.
+The ID uses the prefix and the first 20 hex digits of the lowercased
+anchor's SHA-256 digest, excluding the leading `#`. Reordering rows or
+editing a solution preserves its ID. To retain an earlier solution, use a
+new anchor and review the supersession link before activation.
+
 ### What the importer does
 
-- **Flat rule files** are split into candidate concepts: markdown headings first
-  (each heading starts a section), and for heading-less files, blank-line
-  separated bullet clusters. Each concept becomes a draft with a generated id,
+- **Flat rule files** split at the shallowest repeated heading level
+  and at headings above it. If no level repeats, the shallowest level wins.
+  To split a large section at its next repeated level, save it in a separate
+  file and import that file. Files without headings split at blank lines
+  between bullet clusters. Each concept becomes a draft with a generated id,
   `type: standard`, `status: draft`, and a title/description/tags derived from
   the source. The original text is preserved verbatim as the body; the importer
   never rewrites your words. Sections too short to be a real concept are skipped

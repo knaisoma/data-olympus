@@ -285,3 +285,27 @@ def test_directory_parsers_consume_only_the_checked_set(tmp_path, monkeypatch, k
     report = run_import(source=root, tier="T3", kind=kind, out=dest, source_policy=p)
     assert len(report.created) == 1
     assert "Original choice." in (dest / report.created[0]).read_text()
+
+
+def test_table_reads_only_the_checked_snapshot(tmp_path, monkeypatch):
+    from data_olympus.importer import run
+
+    src = tmp_path / "AGENTS.md"
+    src.write_text("Symptom | Solution\n---|---\nOffline | [Fix](#help) Retry.\n")
+    evidence = policy(tmp_path, [entry(src)], "agents-md")
+    original = run.check_sources
+
+    def swap(*args, **kwargs):
+        checked = original(*args, **kwargs)
+        src.write_text(src.read_text().replace("Retry", "Injected"))
+        return checked
+
+    monkeypatch.setattr(run, "check_sources", swap)
+    dest = tmp_path / "bundle"
+    report = run_import(source=src, kind="agents-md", tier="3", out=dest,
+                        symptom_table=True, source_policy=evidence)
+    assert report.source_rights
+    assert "Retry" in (dest / report.created[0]).read_text()
+    assert json.loads((dest / ".data-olympus-import").read_text())["source_rights"] == (
+        report.source_rights
+    )
