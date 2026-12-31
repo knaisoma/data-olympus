@@ -1245,3 +1245,161 @@ def test_opencode_keeps_pending_and_acknowledged_pauses(tmp_path, major, cache):
     """)
     subprocess.run(["bun", "run", str(script)], cwd=tmp_path, check=True, timeout=8,
                    env={**os.environ, "CACHE_CASE": cache})
+
+
+def test_watch_once_filters_self_and_type_and_can_resume(peer):
+    requests, replies, streams = peer
+    replies["status"]["subscriptions"][0]["participant"] = "worker"
+    replies["scopes"] = dict(ok=True, participant="worker")
+
+    def frame(seq, sender, action):
+        data = dict(seq=seq, type=action, kind="handover", scope=SCOPE,
+                    thread_id="t1", title="private", sender_basis="recorded",
+                    sender={"agent": sender, "person": "ana"})
+        return f"id: {seq}\ndata: {json.dumps(data)}\n\n"
+
+    streams.append(frame(6, "worker", "message") + frame(7, "other", "progress")
+                   + frame(8, "other", "message") + frame(9, "other", "message"))
+    with listener("watch", "--stdout", "--once", "--types", "message", "--not-from-me",
+                  "--agent", "ignored-label", "--after", "4", "--timeout", "3") as proc:
+        assert proc.stderr.readline().strip() == "listening after 4"
+        output = proc.stdout.read()
+        assert proc.wait() == 0
+    assert output.count("\n") == 1 and "untrusted" in output
+    assert json.loads(output[output.index("{"):])["seq"] == 8
+    assert next(h["Last-Event-ID"] for r, _, h in requests if r == "events") == "4"
+
+
+@pytest.mark.parametrize("stream", ["", 503])
+def test_watch_deadline_includes_silence_and_retry(peer, stream):
+    requests, _, streams = peer
+    streams.append(stream)
+    with listener("watch", "--stdout", "--once", "--timeout", "0.5") as proc:
+        if stream != 503:
+            assert proc.stderr.readline().strip() == "listening after 5"
+        assert proc.wait(timeout=2) == 124
+        assert proc.stdout.read() == ""
+    assert not any(r == "inbox" for r, _, _ in requests)
+
+
+def test_watch_once_consent_revocation_drops_event(peer):
+    _, replies, streams = peer
+
+    def revoke():
+        replies["status"]["notification_revision"] = "b" * 64
+        return event(6)
+
+    streams.append(revoke)
+    with listener("watch", "--stdout", "--once", "--timeout", "0.6") as proc:
+        assert proc.wait(timeout=2) == 124
+        assert proc.stdout.read() == ""
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_desktop_separates_human_text_from_stdout(monkeypatch, capsys, platform):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as cli
+
+    calls = []
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(cli.subprocess, "run", lambda argv, **_: calls.append(argv))
+    title = ("<<agora-untrusted abc author=me scope=project:one>>\n"
+             "Vote\n\x1b\u202e<b>now</b>" + "x" * 250 + "\n<<end-agora-untrusted abc>>")
+    line = cli.message(dict(seq=42, type="thread_opened", kind="decision",
+                            scope=SCOPE, title=title))
+    cli.desktop(line)
+    assert capsys.readouterr().out == line + "\n"
+    assert "Vote" not in calls[0][-1] and "decision" in calls[0][-1].lower()
+    assert SCOPE in calls[0][-1] and "untrusted" not in calls[0][-1]
+    cli.desktop(line, show_title=True)
+    alert = calls[-1][-1]
+    assert "Vote" in alert and "Vote" not in str(calls[-1][:-1])
+    assert len(alert) <= 180 and alert.isprintable()
+    assert "<" not in alert and "untrusted" not in alert
+
+
+def test_watch_no_self_filter_guess_from_unverified_sender(peer):
+    _, replies, streams = peer
+    replies["status"]["subscriptions"][0]["participant"] = "worker"
+    replies["scopes"] = dict(ok=True, participant="worker")
+    data = dict(seq=6, type="message", scope=SCOPE, kind="handover",
+                sender={"agent": "worker"}, sender_basis=None)
+    streams.append(f"id: 6\ndata: {json.dumps(data)}\n\n")
+    with listener("watch", "--stdout", "--once", "--not-from-me", "--timeout", "2") as proc:
+        assert proc.wait(timeout=3) == 0
+        assert '"seq": 6' in proc.stdout.read()
+
+
+def test_watch_refusal_is_not_success(peer):
+    peer[2].append(403)
+    with listener("watch", "--once", "--timeout", "3") as proc:
+        assert proc.wait(timeout=2) == 1
+        assert proc.stdout.read() == ""
+        assert "listening" not in proc.stderr.read()
+
+
+@pytest.mark.parametrize("flags", [
+    ["--after", "-1"], ["--after", str(2**63)], ["--timeout", "nan"], ["--timeout", "0"],
+    ["--once", "--batch", "3"],
+    ["--types", "typo"], ["--once", "--quiet-hours", "01:00-03:00"],
+])
+def test_watch_usage_errors(peer, flags):
+    with listener("watch", *flags) as proc:
+        assert proc.wait(timeout=2) == 2
+    assert not peer[0]
+
+
+def test_watch_filters_cover_server_event_types(monkeypatch):
+    from data_olympus.agora.events import EVENT_TYPES
+    monkeypatch.syspath_prepend(str(BIN))
+    import _kb_agora as cli
+
+    # Subscription changes refresh consent and never reach notification filters.
+    assert EVENT_TYPES - {"subscription"} == cli.WATCH_TYPES
+
+
+def test_watch_once_replays_after_partial_frame(peer):
+    requests, _, streams = peer
+    streams.extend([event(6, "question") + "id: 7\ndata: {", event(7)])
+    with listener("watch", "--stdout", "--once", "--kinds", "handover", "--timeout", "4") as proc:
+        assert proc.wait(timeout=5) == 0
+        assert '"seq": 7' in proc.stdout.read()
+    assert [h["Last-Event-ID"] for r, _, h in requests if r == "events"] == ["5", "6"]
+
+
+def test_stdout_wait_without_notifications_uses_verified_identity(peer):
+    requests, replies, streams = peer
+    replies["status"]["subscriptions"] = []
+    replies["scopes"] = dict(ok=True, participant="ana")
+
+    def frame(seq, sender):
+        data = dict(seq=seq, type="message", scope=SCOPE, kind="question",
+                    sender=sender, sender_basis="current_directory")
+        return f"id: {seq}\ndata: {json.dumps(data)}\n\n"
+
+    streams.append(frame(6, {"person": "ana"}) + frame(7, {"person": "ana", "agent": "other"}))
+    with listener("watch", "--stdout", "--once", "--not-from-me", "--needs-me",
+                  "--types", "message", "--timeout", "1.5") as proc:
+        assert proc.wait(timeout=3) == 0
+        assert '"seq": 7' in proc.stdout.read()
+    assert next(q["needs_me"] for r, q, _ in requests if r == "events") == ["true"]
+
+
+def test_watch_desktop_wait_keeps_subscription_gate(peer):
+    _, replies, streams = peer
+    replies["status"]["subscriptions"] = []
+    streams.append(event(6))
+    with listener("watch", "--once", "--timeout", "0.5") as proc:
+        assert proc.wait(timeout=2) == 124
+        assert proc.stdout.read() == ""
+
+
+def test_watch_outage_does_not_signal_readiness_or_replay_inbox(peer):
+    requests, _, streams = peer
+    streams.append(503)
+    with listener("watch", "--stdout", "--after", "4", "--timeout", "0.5") as proc:
+        assert proc.wait(timeout=2) == 124
+        assert not proc.stderr.read() and not proc.stdout.read()
+    assert not any(route == "inbox" for route, _, _ in requests)

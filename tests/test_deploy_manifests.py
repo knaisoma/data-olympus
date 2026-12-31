@@ -200,7 +200,7 @@ def _check_dockerfile(text: str) -> None:
         "apk upgrade --no-cache",
         "apk add --no-cache git openssh-client ca-certificates tini "
         "busybox busybox-binsh ssl_client",
-        "apk --no-network info -e 'sqlite-libs=3.54.1-r1'",
+        "apk --no-network info -e 'sqlite-libs=3.54.1-r2'",
         "apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk",
     ], f"unexpected apk command: {commands}"
     install = " ".join(install.split())

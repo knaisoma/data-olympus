@@ -14,6 +14,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Agora watch](docs/agora-clients.md#wait-for-a-reply) can wait for a single event, time out, filter event types and skip your own replies. Desktop alerts show the kind and scope, with titles available on request (#657, #658).
+* [Symptom table imports](docs/adoption.md#import-a-symptom-table) create one draft per row with an ID derived from the solution anchor (#656).
+
 * [Source rights checks](docs/source-rights.md) let teams require local evidence before importing drafts. A missing decision, changed file, review or denial holds the entire import. Thanks to reflectme-source for the proposal (#322).
 * The [Agora walkthrough](docs/agora.md#start-here) shows people and agents how to hand over work and request decisions. The README links to the TensorBlock MCP Index, suggested by wilsonccccc (#644).
 

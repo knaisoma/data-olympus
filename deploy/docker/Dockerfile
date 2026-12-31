@@ -99,7 +99,7 @@ RUN --mount=type=bind,source=pyproject.toml,target=/tmp/pyproject.toml \
     apk upgrade --no-cache \
     && apk add --no-cache git openssh-client ca-certificates tini \
         busybox busybox-binsh ssl_client \
-    && apk --no-network info -e 'sqlite-libs=3.54.1-r1' \
+    && apk --no-network info -e 'sqlite-libs=3.54.1-r2' \
     && apk --no-network --keys-dir /fix/keys add /fix/sqlite-libs.apk \
     && sh /check-runtime-packages.sh "$version"
 

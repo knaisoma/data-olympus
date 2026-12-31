@@ -79,6 +79,7 @@ def _cmd_import(args: argparse.Namespace) -> int:
             id_prefix=args.id_prefix,
             force=args.force,
             source_policy=args.source_policy,
+            symptom_table=args.symptom_table,
             resolve_root=args.resolve_root,
             unresolved_targets=args.unresolved_targets,
         )
@@ -148,6 +149,10 @@ def add_import_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     p.add_argument(
         "--source-policy", metavar="FILE",
         help="require local source rights evidence for each input (fresh output only)",
+    )
+    p.add_argument(
+        "--symptom-table", action="store_true",
+        help="import only Symptom / Solution table rows with local links into a fresh directory",
     )
     p.add_argument("--json", action="store_true", help="emit the import report as JSON")
     p.set_defaults(func=_cmd_import)
