@@ -332,6 +332,7 @@ def run_import(
     unresolved_targets: str = "error",
     source_policy: str | Path | None = None,
     symptom_table: bool = False,
+    symptom_table_headers: list[str] | None = None,
 ) -> ImportReport:
     """Import ``source`` of the given ``kind`` into a governed draft bundle.
 
@@ -357,6 +358,9 @@ def run_import(
         raise ImportError_(f"source not found: {source_path}")
 
     out_dir = Path(out) if out else _default_out(source_path, kind)
+    tables = None
+    if symptom_table_headers and not symptom_table:
+        raise ImportError_("--symptom-table-header requires --symptom-table")
     if symptom_table:
         if kind in ("adr", "okf") or not source_path.is_file():
             raise ImportError_("--symptom-table requires a flat rule file")
@@ -387,8 +391,10 @@ def run_import(
     if symptom_table:
         text = (source_path.read_text(encoding="utf-8") if checked is None
                 else checked[source_path])
-        drafts = table_drafts(text, tier=tier, category=category,
-                              id_prefix=id_prefix or _DEFAULT_PREFIX[kind])
+        drafts, tables = table_drafts(
+            text, tier=tier, category=category, headers=symptom_table_headers,
+            id_prefix=id_prefix or _DEFAULT_PREFIX[kind],
+        )
         skipped: list[SkippedSection] = []
     elif kind in ("claude-md", "agents-md", "gemini-md", "cursorrules"):
         if not source_path.is_file():
@@ -416,7 +422,7 @@ def run_import(
 
     report = ImportReport(
         kind=kind, source=str(source_path), out_dir=str(out_dir), skipped=skipped,
-        source_rights=receipt,
+        source_rights=receipt, tables=tables,
     )
     try:
         if symptom_table:

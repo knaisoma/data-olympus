@@ -8,6 +8,7 @@ ignores agent_identity, so varying it no longer multiplies quota from one source
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any
@@ -30,10 +31,14 @@ class SlidingWindowLimiter:
         self._lock = threading.Lock()
 
     def allow(self, *, remote_addr: str, agent_identity: str) -> bool:
-        now = time.time()
-        cutoff = now - 3600
+        return self.admit(remote_addr=remote_addr, agent_identity=agent_identity)[0]
+
+    def admit(self, *, remote_addr: str, agent_identity: str) -> tuple[bool, int | None]:
+        """Atomically consume quota or report when both windows allow another request."""
         key = (remote_addr, agent_identity)
         with self._lock:
+            now = time.time()
+            cutoff = now - 3600
             pruned = [t for t in self._buckets.get(key, ()) if t > cutoff]
             # Per-IP cap (0 = disabled): bounds total quota from one source address
             # regardless of how many agent_identity values it presents.
@@ -41,27 +46,25 @@ class SlidingWindowLimiter:
                 ip_pruned = [
                     t for t in self._ip_buckets.get(remote_addr, ()) if t > cutoff
                 ]
-                if len(ip_pruned) >= self._max_ip:
-                    # Store back the pruned lists (or evict when empty) before
-                    # returning, so a denied caller still drops expired timestamps
-                    # and empty keys never accumulate under varying identities.
-                    self._store(self._buckets, key, pruned)
-                    self._store(self._ip_buckets, remote_addr, ip_pruned)
-                    return False
             else:
                 ip_pruned = None
-            if len(pruned) >= self._max:
+            if len(pruned) >= self._max or (ip_pruned and len(ip_pruned) >= self._max_ip):
                 self._store(self._buckets, key, pruned)
                 if ip_pruned is not None:
                     self._store(self._ip_buckets, remote_addr, ip_pruned)
-                return False
+                if self._max <= 0:
+                    return False, None
+                waits = [pruned[0]] if len(pruned) >= self._max else []
+                if ip_pruned and len(ip_pruned) >= self._max_ip:
+                    waits.append(ip_pruned[0])
+                return False, min(3600, max(1, math.ceil(max(waits) - cutoff)))
             pruned.append(now)
             self._store(self._buckets, key, pruned)
             if self._max_ip > 0:
                 assert ip_pruned is not None
                 ip_pruned.append(now)
                 self._store(self._ip_buckets, remote_addr, ip_pruned)
-            return True
+            return True, None
 
     @staticmethod
     def _store(buckets: dict[Any, list[float]], key: Any, values: list[float]) -> None:

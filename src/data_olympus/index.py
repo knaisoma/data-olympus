@@ -46,6 +46,7 @@ from data_olympus.format.validate import (
     is_inbox_path,
     not_expired_sql_fragment,
     not_inbox_sql_fragment,
+    supersession_edges_sql,
     today_iso,
 )
 from data_olympus.maintenance import (
@@ -638,6 +639,8 @@ class IndexedDoc:
     # wall-clock and graph-exclusion inputs already live.
     derived_from: tuple[str, ...] = ()
     derived_by: tuple[str, ...] = ()
+    # Evaluate eligibility against this document's own index generation.
+    graph_retired: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -775,12 +778,12 @@ def _edges_targeting(
 
 
 def _superseded_by_map(
-    conn: sqlite3.Connection, ids: builtins.list[str],
+    conn: sqlite3.Connection, ids: builtins.list[str], today: str,
 ) -> dict[str, builtins.list[str]]:
     """``{doc_id: [superseder_id, ...]}`` (sorted, deduped) for every id in
     ``ids`` that is superseded, by ONE consistent rule (issue #110 slice 2):
     the UNION of the doc's own frontmatter ``superseded_by`` claim (the
-    ``superseded_by`` rel, edge FROM the doc) and any reverse ``supersedes``
+    ``superseded_by`` rel, edge FROM the doc) and any eligible reverse ``supersedes``
     edge targeting it (the ``supersedes`` rel, edge TO the doc). The union
     covers both the honest self-declared case and the "forgotten status flip"
     case where only the superseding doc's own ``supersedes`` list names this
@@ -790,7 +793,14 @@ def _superseded_by_map(
     if not ids:
         return {}
     own = _edges_from(conn, "superseded_by", ids)
-    reverse = _edges_targeting(conn, "supersedes", ids)
+    statuses = ", ".join("?" for _ in _IN_FORCE_STATUS_LIST)
+    targets = ", ".join("?" for _ in ids)
+    reverse: dict[str, builtins.list[str]] = {}
+    for row in conn.execute(
+        supersession_edges_sql(statuses) + f" AND edges.target_id IN ({targets})",
+        [*_IN_FORCE_STATUS_LIST, today, today, *ids],
+    ):
+        reverse.setdefault(row["target_id"], []).append(row["source_id"])
     out: dict[str, builtins.list[str]] = {}
     for doc_id in ids:
         combined = sorted(set(own.get(doc_id, [])) | set(reverse.get(doc_id, [])))
@@ -1056,6 +1066,10 @@ class Index:
             # Withdraw KB guidance without disrupting the bundled Agora workflows.
             logger.warning("Managed skill index unavailable")
             return {}
+
+    def search_snapshot(self) -> closing[sqlite3.Connection]:
+        """Keep both result sets on one generation across atomic reindexing."""
+        return closing(self._connect())
 
     def _connect(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1598,6 +1612,8 @@ class Index:
         columns: list[str] | None = None,
         column_weights: tuple[float, ...] | None = None,
         details: SearchDetails | None = None,
+        warning_only: bool | None = None,
+        snapshot_conn: sqlite3.Connection | None = None,
     ) -> list[SearchHit]:
         """FTS5 search with column-weighted bm25.
 
@@ -1709,7 +1725,9 @@ class Index:
                     _RERANK_MAX_POOL,
                 ),
             )
-        with closing(self._connect()) as conn:
+        context = (nullcontext(snapshot_conn) if snapshot_conn is not None
+                   else self.search_snapshot())
+        with context as conn:
             try:
                 if details is not None:
                     row = conn.execute(
@@ -1721,6 +1739,9 @@ class Index:
                     in_force=in_force, doc_type=doc_type, today=today,
                     include_expired=include_expired, validity_state=validity_state,
                 )
+                tag_filter = "instr(' ' || COALESCE(docs.tags, '') || ' ', ' safety-warning ')"
+                if warning_only is not None:
+                    base_where.append(tag_filter if warning_only else "NOT " + tag_filter)
                 required: list[SearchHit] = []
                 if selection is not None and details is not None:
                     if details.source_commit in ("", "no-git"):
@@ -1746,6 +1767,8 @@ class Index:
                         doc_type=doc_type, today=today, include_expired=True,
                         validity_state=validity_state,
                     )
+                    if warning_only is not None:
+                        facets.append(tag_filter if warning_only else "NOT " + tag_filter)
                     checks = _in_force_filters(today)
                     cases = " ".join(
                         f"WHEN NOT COALESCE(({predicate}), 0) THEN '{reason}'"
@@ -1882,17 +1905,17 @@ class Index:
                         for hit in final_hits if hit.id in digests
                     ]
                     details.skill_refs = [ref for hit in final_hits for ref in refs.get(hit.id, [])]
-                return self._attach_superseded_by(conn, final_hits)
+                return self._attach_superseded_by(conn, final_hits, today)
             finally:
                 self._search_read.reset(token)
 
     def _attach_superseded_by(
-        self, conn: sqlite3.Connection, hits: list[SearchHit],
+        self, conn: sqlite3.Connection, hits: list[SearchHit], today: str,
     ) -> list[SearchHit]:
         if not hits:
             return hits
         try:
-            by_id = _superseded_by_map(conn, [h.id for h in hits])
+            by_id = _superseded_by_map(conn, [h.id for h in hits], today)
         except sqlite3.Error:
             return hits
         if not by_id:
@@ -2449,8 +2472,8 @@ class Index:
                 validity_state=validity_state,
             )
             read = self._search_read.get()
-            if read is not None and read.selection is not None:
-                read.selection.optional(facets, facet_params)
+            if read is not None:
+                facets, facet_params = read.where, read.params
             reason = "NULL"
             params = facet_params
         else:
@@ -2495,7 +2518,7 @@ class Index:
             weight=weight,
         )
 
-    def get(self, id: str) -> IndexedDoc | None:
+    def get(self, id: str, *, today: str | None = None) -> IndexedDoc | None:
         """Retrieve a single document by id. Returns None if not found."""
         conn = self._connect()
         try:
@@ -2519,11 +2542,18 @@ class Index:
                 source_commit = commit_row[0] if commit_row else ""
             except sqlite3.Error:
                 source_commit = ""
+            graph_retired = None
+            if today is not None:
+                slots = ", ".join("?" for _ in _IN_FORCE_STATUS_LIST)
+                graph_retired = conn.execute(
+                    supersession_edges_sql(slots) + " AND edges.target_id = ? LIMIT 1",
+                    [*_IN_FORCE_STATUS_LIST, today, today, id],
+                ).fetchone() is not None
             # Lifecycle-relationship surfacing (issue #110 slice 2): computed
             # from the `edges` table so "retirement is explainable" -- see
             # _superseded_by_map / _edges_from / _edges_targeting.
             try:
-                superseded_by = _superseded_by_map(conn, [id]).get(id, [])
+                superseded_by = _superseded_by_map(conn, [id], today or today_iso()).get(id, [])
                 contradicts = _edges_from(conn, "contradicts", [id]).get(id, [])
                 contradicted_by = _edges_targeting(conn, "contradicts", [id]).get(
                     id, []
@@ -2567,7 +2597,7 @@ class Index:
             contradicts=tuple(contradicts),
             contradicted_by=tuple(contradicted_by),
             derived_from=tuple(derived_from),
-            derived_by=tuple(derived_by),
+            derived_by=tuple(derived_by), graph_retired=graph_retired,
         )
 
     def lifecycle_states(

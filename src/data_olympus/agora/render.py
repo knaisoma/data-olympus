@@ -38,8 +38,11 @@ def envelope(**fields: Any) -> dict[str, Any]:
     return {"ok": True, "untrusted_notice": UNTRUSTED_NOTICE, **fields}
 
 
-def error(code: str, message: str) -> dict[str, Any]:
-    return {"ok": False, "error": code, "message": message}
+def error(code: str, message: str, retry_after: int | None = None) -> dict[str, Any]:
+    result: dict[str, Any] = {"ok": False, "error": code, "message": message}
+    if retry_after is not None:
+        result["retry_after"] = retry_after
+    return result
 
 
 def _q(text: str | None, *, author: str, scope: str, nonce: str) -> str:

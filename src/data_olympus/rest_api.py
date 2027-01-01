@@ -27,12 +27,14 @@ from data_olympus.tools_read import (
     kb_health_fn,
     kb_list_fn,
     kb_outline_fn,
-    kb_search_fn,
+    serve_search,
     shape_response,
 )
 from data_olympus.writing_rules import policy_from_config
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastmcp import FastMCP
     from starlette.requests import Request
 
@@ -469,7 +471,14 @@ def register_routes(
     they return 404. Only the pure-read routes are mounted.
     """
 
-    @app.custom_route("/api/v1/health", methods=["GET"])
+    def read_route(
+        name: str, path: str, *, methods: list[str],
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        if state.config.permits_read(name):
+            return app.custom_route(path, methods=methods)
+        return lambda handler: handler
+
+    @read_route("kb_health", "/api/v1/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
         # Served INLINE, not via _offload(): the readiness probe must never queue
         # behind the shared anyio worker pool it exists to outlive. _build_health
@@ -570,7 +579,7 @@ def register_routes(
         body, content_type = m.render()
         return Response(body, media_type=content_type)
 
-    @app.custom_route("/api/v1/outline", methods=["GET"])
+    @read_route("kb_outline", "/api/v1/outline", methods=["GET"])
     async def outline(request: Request) -> JSONResponse:
         h = await _offload(_build_health, state, include_path_locks=False)
         if h.degraded:
@@ -584,7 +593,7 @@ def register_routes(
         resp = await _offload(kb_outline_fn, idx=state.idx)
         return JSONResponse(shape_response(resp, verbose=verbose))
 
-    @app.custom_route("/api/v1/curate", methods=["GET"])
+    @read_route("kb_curate", "/api/v1/curate", methods=["GET"])
     async def curate(request: Request) -> JSONResponse:
         h = await _offload(_build_health, state, include_path_locks=False)
         if h.degraded:
@@ -607,7 +616,7 @@ def register_routes(
         )
         return JSONResponse(shape_response(resp, verbose=verbose))
 
-    @app.custom_route("/api/v1/search", methods=["GET"])
+    @read_route("kb_search", "/api/v1/search", methods=["GET"])
     async def search(request: Request) -> JSONResponse:
         h = await _offload(_build_health, state, include_path_locks=False)
         if h.degraded:
@@ -633,7 +642,8 @@ def register_routes(
         verbose = _query_bool(request.query_params.get("verbose"))
         try:
             resp = await _offload(
-                kb_search_fn, idx=state.idx, query=q, limit=limit, tier=tier,
+                serve_search, idx=state.idx, query=q, limit=limit, tier=tier,
+                require_in_force=state.config.require_in_force, verbose=verbose,
                 category=category, in_force=in_force, abstain=abstain,
                 include_expired=include_expired, validity_state=validity_state,
                 review_due_after_days=state.config.review_due_after_days,
@@ -645,9 +655,9 @@ def register_routes(
             return JSONResponse(
                 {"error": "bad_request", "message": str(e)}, status_code=400,
             )
-        return JSONResponse(shape_response(resp, verbose=verbose))
+        return JSONResponse(resp)
 
-    @app.custom_route("/api/v1/get/{id}", methods=["GET"])
+    @read_route("kb_get", "/api/v1/get/{id}", methods=["GET"])
     async def get(request: Request) -> JSONResponse:
         h = await _offload(_build_health, state, include_path_locks=False)
         if h.degraded:
@@ -662,13 +672,15 @@ def register_routes(
         try:
             resp = await _offload(
                 kb_get_fn, idx=state.idx, id=id_,
+                require_in_force=state.config.require_in_force,
+                current_only=state.config.get_current_only,
                 review_due_after_days=state.config.review_due_after_days,
             )
         except KbNotFoundError as e:
             return JSONResponse({"error": "not_found", "message": str(e)}, status_code=404)
         return JSONResponse(shape_response(resp, verbose=verbose))
 
-    @app.custom_route("/api/v1/list", methods=["GET"])
+    @read_route("kb_list", "/api/v1/list", methods=["GET"])
     async def list_(request: Request) -> JSONResponse:
         h = await _offload(_build_health, state, include_path_locks=False)
         if h.degraded:
@@ -1135,7 +1147,7 @@ def register_routes(
                 return JSONResponse({"recorded": False, "error": str(e)}, status_code=400)
             return JSONResponse(resp.model_dump())
 
-    @app.custom_route("/api/v1/onboarding/status", methods=["GET"])
+    @read_route("kb_onboarding_status", "/api/v1/onboarding/status", methods=["GET"])
     async def onboarding_status(request: Request) -> JSONResponse:
         from data_olympus.tools_onboarding import kb_onboarding_status_fn
         qp = request.query_params
@@ -1211,7 +1223,7 @@ def register_routes(
             status = _propose_status(resp.status)
             return JSONResponse(resp.model_dump(), status_code=status)
 
-    @app.custom_route("/api/v1/onboarding/playbook", methods=["GET"])
+    @read_route("kb_playbook", "/api/v1/onboarding/playbook", methods=["GET"])
     async def onboarding_playbook(request: Request) -> JSONResponse:
         from data_olympus.onboarding_playbook import render_playbook
         qp = request.query_params
@@ -1228,7 +1240,7 @@ def register_routes(
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse({"kind": kind, "text": text})
 
-    @app.custom_route("/api/v1/onboarding/cleanup-plan", methods=["POST"])
+    @read_route("kb_cleanup_plan", "/api/v1/onboarding/cleanup-plan", methods=["POST"])
     async def onboarding_cleanup_plan(request: Request) -> JSONResponse:
         # Was anonymous-allowed even with auth configured, and unthrottled (item 6).
         # Close it to anonymous callers when auth is on (no-auth deployments still

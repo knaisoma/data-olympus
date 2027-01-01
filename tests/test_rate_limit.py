@@ -128,3 +128,17 @@ def test_concurrent_allow_never_exceeds_cap() -> None:
         t.join()
     # Exactly the cap is admitted, never more.
     assert sum(granted) == 50
+
+
+def test_wait_for_both_budgets(monkeypatch):
+    import data_olympus.rate_limit as limiter
+    rl = SlidingWindowLimiter(max_per_hour=1, max_per_ip_per_hour=2)
+    now = 100
+    monkeypatch.setattr(limiter.time, "time", lambda: now)
+    assert rl.allow(remote_addr="addr", agent_identity="first")
+    now += 10
+    assert rl.allow(remote_addr="addr", agent_identity="second")
+    now += 3590.25
+    assert rl.admit(remote_addr="addr", agent_identity="second") == (False, 10)
+    now += 9.75
+    assert rl.admit(remote_addr="addr", agent_identity="second") == (True, None)

@@ -104,7 +104,10 @@ class ReadSlots:
 
 def _response(data: dict[str, Any]) -> JSONResponse:
     code = 200 if data.get("ok") is True else HTTP_ERRORS.get(data.get("error", ""), 400)
-    return JSONResponse(data, status_code=code)
+    headers = None
+    if code == 429 and "retry_after" in data:
+        headers = {"Retry-After": str(data["retry_after"])}
+    return JSONResponse(data, status_code=code, headers=headers)
 
 
 class EventStream(StreamingResponse):
@@ -286,7 +289,7 @@ def register_agora_routes(
                 raise AgoraError("forbidden", "Agora is off for you.")
             return _response(envelope(guides=await _offload(bundled_guides)))
         except AgoraError as exc:
-            return _response(error(exc.code, exc.message))
+            return _response(error(exc.code, exc.message, exc.retry_after))
 
     @app.custom_route(ROOT + "status", methods=["GET"])
     async def agora_status(request: Request) -> JSONResponse:
@@ -305,7 +308,7 @@ def register_agora_routes(
                                     status_code=503, headers={"Retry-After": "2"})
             return _response(result)
         except AgoraError as exc:
-            return _response(error(exc.code, exc.message))
+            return _response(error(exc.code, exc.message, exc.retry_after))
 
     @app.custom_route(ROOT + "events", methods=["GET"])
     async def agora_events(request: Request) -> Response:
@@ -348,7 +351,7 @@ def register_agora_routes(
                               actionable=actionable in {"1", "true"})
             return EventStream(content, connections, actor.name)
         except AgoraError as exc:
-            return _response(error(exc.code, exc.message))
+            return _response(error(exc.code, exc.message, exc.retry_after))
 
     @app.custom_route(ROOT + "{operation}", methods=["POST"])
     async def unknown_operation(request: Request) -> JSONResponse:

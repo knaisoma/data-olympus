@@ -176,6 +176,9 @@ class Config:
     # weight boosts an in-force status, a positive one penalizes a retired one.
     status_weights: dict[str, float] | None = None
     read_only: bool = False
+    tools: frozenset[str] | None = None
+    require_in_force: bool = False
+    get_current_only: bool = False
     tool_discovery_mode: ToolDiscoveryMode = "search"
     # Corpus co-occurrence query expansion (issue #40). Default ON. The build-time
     # table is bounded by ``cooccurrence_k`` related terms per term above the
@@ -268,12 +271,38 @@ class Config:
     http_loopback_only: bool = False
 
     def __post_init__(self) -> None:
+        if self.tools is not None or self.require_in_force or self.get_current_only:
+            if not self.read_only:
+                raise ValueError("read restrictions require KB_READ_ONLY=true")
+            if self.get_current_only and not self.require_in_force:
+                raise ValueError("KB_GET_CURRENT_ONLY requires KB_REQUIRE_IN_FORCE=true")
+            safe = {"kb_search", "kb_get", "kb_health"}
+            helpers = {"tool_search", "call_tool"}
+            allowed = safe if self.require_in_force else safe | {
+                "kb_outline", "kb_list", "kb_curate", "kb_suggest_skills",
+                "kb_onboarding_status", "kb_cleanup_plan",
+            }
+            if self.tools is not None:
+                if not self.tools & allowed or self.tools - allowed - helpers:
+                    raise ValueError("KB_TOOLS must name permitted read tools")
+                if self.tools & helpers and (not helpers <= self.tools
+                                             or self.tool_discovery_mode != "search"):
+                    raise ValueError("KB_TOOLS requires both discovery helpers in search mode")
         base = Path(self.ledger_path).parent / "agora"
         if not self.agora_state_path:
             object.__setattr__(self, "agora_state_path", str(base / "agora.db"))
         if not self.agora_audit_log_path:
             object.__setattr__(self, "agora_audit_log_path", str(base / "audit.log"))
         self.validate_storage()
+
+    @property
+    def read_catalog(self) -> frozenset[str] | None:
+        if self.tools is None and self.require_in_force:
+            return frozenset({"kb_search", "kb_get", "kb_health"})
+        return self.tools
+
+    def permits_read(self, name: str) -> bool:
+        return self.read_catalog is None or name in self.read_catalog
 
     def validate_storage(self) -> None:
         """Check storage using the current directory and filesystem state."""
@@ -1062,6 +1091,10 @@ def load_config() -> Config:
         session_touch_interval_sec=session_touch_interval_sec,
         status_weights=status_weights,
         read_only=read_only,
+        tools=(frozenset(x.strip() for x in os.environ["KB_TOOLS"].split(","))
+               if "KB_TOOLS" in os.environ else None),
+        require_in_force=_env_bool_strict("KB_REQUIRE_IN_FORCE"),
+        get_current_only=_env_bool_strict("KB_GET_CURRENT_ONLY"),
         tool_discovery_mode=tool_discovery_mode,
         cooccurrence_enabled=cooc_enabled,
         cooccurrence_k=int(cooc_params["k"]),

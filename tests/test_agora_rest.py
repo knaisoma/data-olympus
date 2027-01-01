@@ -102,6 +102,10 @@ async def test_http_claim_and_checkpoint(tmp_kb, tmp_index_path, tmp_path, finis
         await post(AGENT, "handover_respond", thread_id=tid, session=sid, action="progress",
                    note="Latest progress")
         assert not (await post(AGENT, "session_heartbeat", session=sid))["status_requests"]
+        retry = await c.post(ROOT + "status_request", headers=ANA, json={"thread_id": tid})
+        assert retry.status_code == 429
+        assert 1 <= retry.json()["retry_after"] <= 300
+        assert retry.headers["retry-after"] == str(retry.json()["retry_after"])
         checkpoint = result["status"]["thread"]["payload"]["checkpoint"]
         assert checkpoint["done"].startswith("<<agora-untrusted ")
         assert (await c.post(ROOT + "session_heartbeat", headers=BEN,
