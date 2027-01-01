@@ -6,7 +6,7 @@ without instantiating a FastMCP server. The server module wires them in.
 from __future__ import annotations
 
 from collections import Counter
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from data_olympus.health import snapshot
 from data_olympus.index import SearchDetails
@@ -25,6 +25,8 @@ from data_olympus.models import (
 )
 
 if TYPE_CHECKING:
+    import sqlite3
+
     from data_olympus.index import Index
 
 
@@ -174,6 +176,8 @@ def kb_search_fn(
     today: str | None = None,
     review_due_after_days: int | None = None,
     receipt: SearchDetails | None = None,
+    warning_only: bool | None = None,
+    snapshot_conn: sqlite3.Connection | None = None,
 ) -> SearchResponse:
     from data_olympus.format.validate import compute_freshness, is_in_force, today_iso
     from data_olympus.search_gate import has_signal
@@ -196,6 +200,8 @@ def kb_search_fn(
         "validity_state": validity_state,
         "today": today,
     }
+    if warning_only is not None:
+        search_kwargs.update(warning_only=warning_only, snapshot_conn=snapshot_conn)
     details = receipt
     if in_force and details is None:
         details = SearchDetails(collect_exclusions=True)
@@ -252,6 +258,32 @@ def kb_search_fn(
     )
 
 
+def serve_search(
+    *, idx: Index, query: str, verbose: bool, require_in_force: bool,
+    in_force: bool, **kwargs: Any,
+) -> dict[str, object]:
+    """Apply the same mandatory search and warning policy to both transports."""
+    if not require_in_force:
+        resp = kb_search_fn(idx=idx, query=query, in_force=in_force, **kwargs)
+        return shape_response(resp, verbose=verbose)
+
+    from data_olympus.format.validate import today_iso
+
+    # Apply limits independently. A warning remains discoverable even if
+    # ordinary guidance abstains or outranks it. Never fall back to drafts.
+    with idx.search_snapshot() as conn:
+        today = today_iso()
+        resp = kb_search_fn(idx=idx, query=query, in_force=True, today=today,
+                            warning_only=False, snapshot_conn=conn, **kwargs)
+        kwargs["abstain"] = False
+        warnings = kb_search_fn(idx=idx, query=query, in_force=True, today=today,
+                                warning_only=True, snapshot_conn=conn, **kwargs)
+    result = shape_response(resp, verbose=verbose)
+    result["in_force_enforced"] = True
+    result["warnings"] = [shape_response(h, verbose=verbose) for h in warnings.hits]
+    return result
+
+
 class KbNotFoundError(Exception):
     """Raised when kb_get_fn is asked for an id that does not exist."""
 
@@ -259,13 +291,14 @@ class KbNotFoundError(Exception):
 def kb_get_fn(
     *, idx: Index, id: str, today: str | None = None,
     review_due_after_days: int | None = None,
+    require_in_force: bool = False, current_only: bool = False,
 ) -> GetResponse:
     from data_olympus.format.validate import compute_freshness, is_in_force, today_iso
 
-    doc = idx.get(id)
+    today = today if today is not None else today_iso()
+    doc = idx.get(id, today=today)
     if doc is None:
         raise KbNotFoundError(f"no document with id={id!r}")
-    today = today if today is not None else today_iso()
     validity: dict[str, str] | None = None
     has_validity = (
         doc.valid_from or doc.valid_until or doc.last_verified
@@ -290,9 +323,18 @@ def kb_get_fn(
     # class AND validity window AND not-inbox AND not-graph-excluded, matching
     # the in_force=True retrieval filter exactly.
     graph_excluded = _graph_excluded_ids(idx, today)
-    in_force = doc.id not in graph_excluded and is_in_force(
+    graph_retired = doc.graph_retired if doc.graph_retired is not None else doc.id in graph_excluded
+    in_force = not graph_retired and is_in_force(
         doc.status, doc.valid_from, doc.valid_until, today, is_inbox=doc.is_inbox,
     )
+    if require_in_force and not in_force:
+        from data_olympus.format.validate import IN_FORCE_STATUSES
+        historical = not doc.is_inbox and (
+            doc.status in {"deprecated", "superseded"}
+            or (graph_retired and doc.status in IN_FORCE_STATUSES)
+        )
+        if current_only or not historical:
+            raise KbNotFoundError(f"no document with id={id!r}")
     derived_from_retired, dependents_to_review = _derivation_review(
         idx, doc, today=today, graph_excluded=graph_excluded, in_force=in_force,
     )

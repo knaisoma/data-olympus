@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from data_olympus.agora.access import project_of
 from data_olympus.agora.context import audited, body_fields
-from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.errors import AgoraError, check_interval
 from data_olympus.agora.highlights import fit_headline
 from data_olympus.agora.models import (
     EventSpec,
@@ -629,8 +629,7 @@ class HandoverService:
             if actor.name == thread.holder and (not session or session == thread.holding_session):
                 raise AgoraError("invalid", "the holder must use a different session")
             last = self.store.last_event_at("takeover_requested", thread_id, actor.name)
-            if last is not None and now - last < TAKEOVER_REQUEST_INTERVAL_SEC:
-                raise AgoraError("rate_limited", "takeover already requested")
+            check_interval(last, now, TAKEOVER_REQUEST_INTERVAL_SEC, "takeover")
             if pending:
                 raise AgoraError("conflict", "a takeover is already pending")
             pending = {"by": actor.name, "session": session, "at": now,

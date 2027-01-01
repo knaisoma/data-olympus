@@ -84,6 +84,7 @@ def _mutate(cfg: Config, tmp_path: Path) -> Config:
             is_path = "/" in str(value)
             changes[name] = str(tmp_path / f"parity-{name}") if is_path else f"parity-{name}"
     changes["tool_discovery_mode"] = "all" if cfg.tool_discovery_mode == "search" else "search"
+    changes["tools"] = frozenset({"kb_search", "kb_get"})
     changes["kb_git_branch"] = "trunk"
     changes["gate_clearance"] = "pair"
     changes["maintenance_ledger_path"] = "tooling/parity-ledger.md"

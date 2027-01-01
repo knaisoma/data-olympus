@@ -279,6 +279,84 @@ kubectl apply -k deploy/k8s/read-replica # N read replicas + read Service
 kubectl -n data-olympus scale deployment/data-olympus-mcp-read --replicas=5
 ```
 
+### Share one read-only index through SSH
+
+Run the service on the machine that holds the knowledge base. Set
+`KB_MAIN_PATH` to the bundle directory and `KB_INDEX_PATH` to a writable
+index file. This example serves search alone on loopback.
+
+```sh
+KB_HTTP_LOOPBACK_ONLY=true KB_HTTP_PORT=18822 KB_READ_ONLY=true \
+KB_TOOLS=kb_search KB_REQUIRE_IN_FORCE=true data-olympus-mcp
+```
+
+Use a dedicated SSH account for forwarding. Give each client its own key.
+Prefix each public key in that account's authorized keys file with
+`restrict,port-forwarding,permitopen="127.0.0.1:18822"`. Limit this account
+in the SSH server configuration as well. The following settings allow
+local TCP forwarding to just that destination and prevent shell sessions.
+
+```text
+Match User kb-reader
+    AuthenticationMethods publickey
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    PermitOpen 127.0.0.1:18822
+    MaxSessions 0
+```
+
+On each client, verify the SSH host key, then keep the tunnel open.
+Replace `kb-host` with the server name and supply the dedicated identity.
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -i ~/.ssh/kb-reader \
+    -L 127.0.0.1:18080:127.0.0.1:18822 kb-reader@kb-host
+```
+
+Register a Streamable HTTP MCP server at `http://127.0.0.1:18080/mcp` in
+each client. Check that the tool list contains only `kb_search`. A request to
+`http://127.0.0.1:18080/api/v1/search?q=printer&in_force=false` should return
+`in_force_enforced: true`, even with no hits. Anyone who can reach the
+forwarded port can read the exposed data. Use trusted client machines.
+
+### Limit the read catalog and historical access
+
+These settings require read-only mode. Leave them unset to keep the full
+replica behavior. They apply to every client.
+
+* `KB_TOOLS` takes comma-separated, case-sensitive read tool names. Empty
+  lists, blank entries, write tools and unknown names stop startup. Only
+  named tools and their REST mirrors are registered. For discovery, include
+  both `tool_search` and `call_tool` in search mode alongside the allowed
+  tools. The helpers cannot find or call omitted tools. Without the helpers,
+  clients list the allowed tools directly. A restricted catalog also omits
+  prompts, skill resources, the shell and the onboarding playbook.
+  Operational probes and metrics keep their existing access rules.
+* `KB_REQUIRE_IN_FORCE=true` limits the default catalog to `kb_search`,
+  `kb_get` and `kb_health`. An explicit list can narrow this set or add
+  the two discovery helpers. Other tools such as `kb_list` would expose
+  unfiltered data and are rejected. The server intersects search filters
+  with the in-force rule even if the caller asks for expired articles.
+  Document age alone never retires guidance. Keep firmware applicability
+  explicit when two revisions still apply to different devices.
+* With that rule enabled, `kb_get` can open a superseded or deprecated
+  article by exact ID. Check `in_force: false`, its status and any
+  `superseded_by` links before using it. The server never follows links
+  automatically. Drafts, proposals, rejected claims, inbox entries and
+  documents outside their validity window without retirement are unavailable.
+  Add `KB_GET_CURRENT_ONLY=true` to hide history too. A hidden ID returns
+  the same response as a missing ID. The setting requires mandatory search.
+
+Under mandatory search, mark a reviewed warning with the exact frontmatter
+tag `safety-warning`. Keep the disputed claim in draft. Give the active
+warning a searchable title such as “68080 PAVGB warning, logs do not prove
+support” and link it to the claim with `contradicts`. Links alone do not
+match search terms. The server returns applicable warnings in `warnings`
+even when guidance abstains. Each list has its own `limit`. The `hits`
+and `total_returned` fields count recommendations alone. A warning-only
+match therefore has zero recommendations. Read both lists. A title or a
+contradiction alone never classifies a document as a warning.
+
 ## Git pull loop
 
 On startup, and at the interval set by `KB_SYNC_INTERVAL_SEC` (default 60s),
@@ -1185,12 +1263,14 @@ is a WARNING signal only and does not flip `degraded`.
 
 ### Retirement is explainable
 
-`kb_get` by id always resolves regardless of in-force or graph-exclusion
+By default, `kb_get` by id resolves regardless of in-force or graph-exclusion
 status (same as it already ignores expiry) and returns:
 
 - `superseded_by`: the sorted, deduped UNION of the document's own
-  frontmatter `superseded_by` claim and any reverse `supersedes` edge naming
-  it. This ONE consistent computed shape covers both the honest self-declared
+  frontmatter `superseded_by` claim and reverse `supersedes` links from sources
+  that pass the graph exclusion rule on the query date. A source must have
+  an in-force status, be within its validity window and be outside the
+  memory inbox. This covers both the self-declared
   case and the forgotten-status-flip case above, where only the superseding
   document's own `supersedes` list names this one.
 - `contradicts`: the document's own frontmatter list (unchanged from the
@@ -1266,7 +1346,7 @@ and `GET /api/v1/search`):
   `recheck_by` override, issue #142) stays in force and visible: review-due is
   always advisory, never a filter.
 
-`kb_get` by id always resolves regardless of expiry, returning the full
+By default, `kb_get` by id resolves regardless of expiry, returning the full
 `validity` object plus the computed `freshness` indicator. `kb_consult` never
 returns an expired (or upcoming, proposed/retired, memory-inbox, or
 graph-excluded) doc, via its unconditional `in_force=true` retrieval (see the

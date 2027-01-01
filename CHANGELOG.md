@@ -14,6 +14,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Read-only replicas](docs/serving.md#share-one-read-only-index-through-ssh) can restrict MCP tools and REST routes, enforce current search, return warnings separately and control historical lookup (#661).
+* [Table imports](docs/adoption.md#import-a-symptom-table) accept additional header pairs and report unmatched table lines. Thanks to toby01019 for the mixed-language test (#664, #667).
+* Timed Agora refusals report the remaining wait in seconds. Thanks to alecuvalentin22 for the report (#660).
+
 * [Agora watch](docs/agora-clients.md#wait-for-a-reply) can wait for a single event, time out, filter event types and skip your own replies. Desktop alerts show the kind and scope, with titles available on request (#657, #658).
 * [Symptom table imports](docs/adoption.md#import-a-symptom-table) create one draft per row with an ID derived from the solution anchor (#656).
 
@@ -75,6 +79,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+* Remove 13 expired exceptions for OpenSSL 3.5.9-r1 and SQLite 3.53.4-r0. The stable image gate checks both architectures without those exceptions.
+
 * The Linux images build SQLite 3.55.0 with the upstream FTS5 fixes for CVE-2026-152923 and CVE-2026-154739 through CVE-2026-154742 (#642). Both architectures require the patched library. Installing the Python package alone leaves SQLite updates to your Python or operating system provider.
 
 * Direct Agora conversations stay with their original participants and owners. A confirmed transfer archives the conversation, ends its active lease and requires a new thread. Earlier previews lack recipient snapshots, so upgrading can restrict access to existing conversations. [Review them before upgrading](docs/agora.md#upgrading). Administrative permissions alone no longer grant access to direct conversations.
@@ -97,6 +103,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
+
+* Search and exact lookup no longer label a draft, expired, upcoming or inbox article as a replacement through a reverse link. Thanks to Rudi7503 for the example (#666).
+* Table imports report every duplicate anchor and its row numbers before writing any drafts (#665).
 
 * Failed Agora timer sweeps now log the exception type and the SQLite error name when available, without exposing exception messages or tracebacks (#625).
 

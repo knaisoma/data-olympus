@@ -21,11 +21,20 @@ from typing import TYPE_CHECKING
 
 from data_olympus.importer import ImportError_, run_import
 from data_olympus.importer.rights import SourceHold
+from data_olympus.importer.table import TableError
 
 if TYPE_CHECKING:
     import argparse
 
-    from data_olympus.importer.model import ImportReport
+    from data_olympus.importer.model import ImportReport, TableReport
+
+
+def _table_summary(report: TableReport) -> list[str]:
+    return [
+        f"  tables: {report.matched} matched, {len(report.ignored)} unmatched",
+        "  active headers: " + ", ".join(f"{a} | {b}" for a, b in report.headers),
+        *(f"  line {n}: header did not match an active pair" for n in report.ignored),
+    ]
 
 
 def _render_human(report: ImportReport) -> str:
@@ -39,6 +48,8 @@ def _render_human(report: ImportReport) -> str:
     lines.append(f"  created {len(report.created)} draft(s):")
     for name in report.created:
         lines.append(f"    + {name}")
+    if report.tables:
+        lines.extend(_table_summary(report.tables))
     if report.skipped:
         lines.append(f"  skipped {len(report.skipped)} section(s) (too short):")
         for s in report.skipped:
@@ -80,6 +91,7 @@ def _cmd_import(args: argparse.Namespace) -> int:
             force=args.force,
             source_policy=args.source_policy,
             symptom_table=args.symptom_table,
+            symptom_table_headers=args.symptom_table_header,
             resolve_root=args.resolve_root,
             unresolved_targets=args.unresolved_targets,
         )
@@ -92,6 +104,12 @@ def _cmd_import(args: argparse.Namespace) -> int:
                 if item["decision"] != "allow":
                     print(f"  {item['decision']}: {item['path']!r}", file=sys.stderr)
         return 3
+    except TableError as exc:
+        if args.json:
+            print(json.dumps({"created": [], "error": str(exc), "tables": exc.report.to_dict()}))
+        else:
+            print(f"error: {exc}", *_table_summary(exc.report), sep="\n", file=sys.stderr)
+        return 2
     except ImportError_ as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -153,6 +171,10 @@ def add_import_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     p.add_argument(
         "--symptom-table", action="store_true",
         help="import only Symptom / Solution table rows with local links into a fresh directory",
+    )
+    p.add_argument(
+        "--symptom-table-header", action="append", metavar="A | B",
+        help="also accept this exact pair with --symptom-table (repeatable)",
     )
     p.add_argument("--json", action="store_true", help="emit the import report as JSON")
     p.set_defaults(func=_cmd_import)

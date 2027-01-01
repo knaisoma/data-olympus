@@ -122,6 +122,9 @@ def test_draft_source_does_not_exclude_target(tmp_path: Path, tmp_index_path: Pa
     idx = Index(tmp_index_path)
     idx.build(kb, source_commit="x")
     ids = {h.id for h in idx.search("widget", limit=20, in_force=True, today=TODAY)}
+    assert not kb_get_fn(idx=idx, id="DOC-B", today=TODAY).superseded_by
+    hits = kb_search_fn(idx=idx, query="widget", in_force=True, today=TODAY).hits
+    assert not next(h for h in hits if h.id == "DOC-B").superseded_by
     assert "DOC-B" in ids
 
 
@@ -141,6 +144,9 @@ def test_expired_source_does_not_exclude_target(tmp_path: Path, tmp_index_path: 
     idx = Index(tmp_index_path)
     idx.build(kb, source_commit="x")
     ids = {h.id for h in idx.search("widget", limit=20, in_force=True, today=TODAY)}
+    assert not kb_get_fn(idx=idx, id="DOC-B", today=TODAY).superseded_by
+    hits = kb_search_fn(idx=idx, query="widget", in_force=True, today=TODAY).hits
+    assert not next(h for h in hits if h.id == "DOC-B").superseded_by
     assert "DOC-B" in ids
     # The expired source itself is excluded from in_force too (unrelated to
     # the graph rule -- its own status-class-AND-window predicate fails).
@@ -161,6 +167,9 @@ def test_upcoming_source_does_not_exclude_target(tmp_path: Path, tmp_index_path:
     idx = Index(tmp_index_path)
     idx.build(kb, source_commit="x")
     ids = {h.id for h in idx.search("widget", limit=20, in_force=True, today=TODAY)}
+    assert not kb_get_fn(idx=idx, id="DOC-B", today=TODAY).superseded_by
+    hits = kb_search_fn(idx=idx, query="widget", in_force=True, today=TODAY).hits
+    assert not next(h for h in hits if h.id == "DOC-B").superseded_by
     assert "DOC-B" in ids
     # The upcoming source itself is excluded from in_force (its own window).
     assert "DOC-A" not in ids
@@ -182,6 +191,9 @@ def test_inbox_source_does_not_exclude_target(tmp_path: Path, tmp_index_path: Pa
     idx = Index(tmp_index_path)
     idx.build(kb, source_commit="x")
     ids = {h.id for h in idx.search("widget", limit=20, in_force=True, today=TODAY)}
+    assert not kb_get_fn(idx=idx, id="DOC-B", today=TODAY).superseded_by
+    hits = kb_search_fn(idx=idx, query="widget", in_force=True, today=TODAY).hits
+    assert not next(h for h in hits if h.id == "DOC-B").superseded_by
     assert "DOC-B" in ids
     # The inbox doc itself is floored out of in-force regardless of status.
     assert "DOC-INBOX" not in ids
@@ -575,3 +587,17 @@ def _kb_at(root: Path, *, with_derived_from: bool) -> Path:
     kb = root / "kb"
     _derivation_corpus(kb, with_derived_from=with_derived_from)
     return kb
+
+
+def test_replacement_at_inclusive_start_date(tmp_path: Path, tmp_index_path: Path) -> None:
+    kb = tmp_path / "kb"
+    _write(kb, "universal/foundation/a.md", id_="DOC-A", status="active",
+           extra="supersedes: DOC-B\nvalidity:\n  valid_from: 2026-07-09\n")
+    _write(kb, "universal/foundation/b.md", id_="DOC-B", status="active")
+    idx = Index(tmp_index_path)
+    idx.build(kb, source_commit="x")
+    for day, expected in [(TODAY, []), ("2026-07-09", ["DOC-A"])]:
+        doc = kb_get_fn(idx=idx, id="DOC-B", today=day)
+        assert doc.in_force == (not expected) and doc.superseded_by == expected
+        hits = kb_search_fn(idx=idx, query="widget", today=day).hits
+        assert next(h for h in hits if h.id == "DOC-B").superseded_by == expected

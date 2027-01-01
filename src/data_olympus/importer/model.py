@@ -11,6 +11,19 @@ from typing import Any
 
 
 @dataclass
+class TableReport:
+    headers: list[tuple[str, str]]
+    matched: int = 0
+    ignored: list[int] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "headers": self.headers, "matched": self.matched, "unmatched": len(self.ignored),
+            "ignored": [{"line": n, "reason": "header_mismatch"} for n in self.ignored],
+        }
+
+
+@dataclass
 class DraftDoc:
     """A single draft concept ready to be written into the output bundle.
 
@@ -69,6 +82,7 @@ class ImportReport:
     lint: list[LintFinding] = field(default_factory=list)
     next_steps: list[str] = field(default_factory=list)
 
+    tables: TableReport | None = None
     source_rights: dict[str, Any] | None = None
 
     @property
@@ -79,6 +93,7 @@ class ImportReport:
     def to_dict(self) -> dict[str, Any]:
         """Machine-readable shape emitted under ``--json``."""
         return {
+            **({"tables": self.tables.to_dict()} if self.tables else {}),
             **({"source_rights": self.source_rights} if self.source_rights is not None else {}),
             "kind": self.kind,
             "source": self.source,

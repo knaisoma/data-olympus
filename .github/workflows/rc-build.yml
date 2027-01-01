@@ -176,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$RC_VERSION"
-          cut=605fd17137a2f858b61d520de2cf6fe50aa3eca9
+          cut=965a82c7b35c858b0a757b7a8b6437336ef02d8a
           parents=""
           if [[ "$GITHUB_REF" == refs/heads/release/new ]]; then
             parents=$(git --no-replace-objects show -s --format=%P "$GITHUB_SHA")
@@ -185,7 +185,7 @@ jobs:
           if [[ ( "$GITHUB_REF" == refs/heads/release/new &&
                   ( "$BEFORE" == "$cut" || " $parents " == *" $cut "* ) ) ||
                 ( "$RC_VERSION" == 0.13.* && "$RC_VERSION" != *-hotfix.rc.* ) ]]; then
-            test "$RC_VERSION" = 0.13.0-rc.20
+            test "$RC_VERSION" = 0.13.0-rc.21
             test "$GITHUB_EVENT_NAME" = push
             test "$GITHUB_REF" = refs/heads/release/new
             test "$BEFORE" = "$cut"

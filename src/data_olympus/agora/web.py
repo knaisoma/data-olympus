@@ -259,8 +259,11 @@ def register_web(app: FastMCP, agora: Agora, registry: PrincipalRegistry,
                 response.headers["set-cookie"] = pending.headers["set-cookie"]
             return response
         except AgoraError as exc:
+            headers = dict(HEADERS)
+            if exc.retry_after is not None:
+                headers["Retry-After"] = str(exc.retry_after)
             return HTMLResponse(views.problem(exc.message), HTTP_ERRORS.get(exc.code, 400),
-                                headers=HEADERS)
+                                headers=headers)
 
     @app.custom_route(ROOT + "notifications", methods=["GET"])
     async def notifications(request: Request) -> Response:
