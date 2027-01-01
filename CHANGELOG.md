@@ -14,6 +14,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* [Read-only replicas](docs/serving.md#share-one-read-only-index-through-ssh) can restrict MCP tools and REST routes, enforce current search, return warnings separately and control historical lookup (#661).
+* [Table imports](docs/adoption.md#import-a-symptom-table) accept additional header pairs and report unmatched table lines. Thanks to toby01019 for the mixed-language test (#664, #667).
+* Timed Agora refusals report the remaining wait in seconds. Thanks to alecuvalentin22 for the report (#660).
+
 * [Agora watch](docs/agora-clients.md#wait-for-a-reply) can wait for a single event, time out, filter event types and skip your own replies. Desktop alerts show the kind and scope, with titles available on request (#657, #658).
 * [Symptom table imports](docs/adoption.md#import-a-symptom-table) create one draft per row with an ID derived from the solution anchor (#656).
 
@@ -97,6 +101,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Writes and resolves are now attributed to the authenticated principal. Audit events carry a `principal` field and commits carry a `KB-Principal` trailer, both from the bearer token. The caller-supplied `agent_identity` (including the `operator` default on resolve) is recorded as a label only (#517).
 
 ### Fixed
+
+* Search and exact lookup no longer label a draft, expired, upcoming or inbox article as a replacement through a reverse link. Thanks to Rudi7503 for the example (#666).
+* Table imports report every duplicate anchor and its row numbers before writing any drafts (#665).
 
 * Failed Agora timer sweeps now log the exception type and the SQLite error name when available, without exposing exception messages or tracebacks (#625).
 

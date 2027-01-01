@@ -174,7 +174,7 @@ def register_agora_tools(
                     fields["pause_required"] = True
             return envelope(**fields)
         except AgoraError as e:
-            return error(e.code, e.message)
+            return error(e.code, e.message, e.retry_after)
 
     # --- reading ------------------------------------------------------------
     @app.tool(title="Agora Inbox", annotations=STATEFUL_NONDESTRUCTIVE_TOOL)
@@ -766,7 +766,11 @@ def register_agora_tools(
     @expose
     def agora_status_request(thread_id: ThreadId, session: str | None = None,
                              agent_identity: AgentIdentity = "") -> dict[str, Any]:
-        """Read the latest checkpoint immediately and ask an active holder for progress."""
+        """Read the latest checkpoint immediately and ask an active holder for progress.
+
+        One request per participant and handover every five minutes. A timed
+        refusal includes retry_after in seconds. Use agora_thread_get to read progress.
+        """
         def fn(actor: Participant, nonce: str) -> dict[str, Any]:
             status = agora.handovers.status(actor, thread_id, session=session)
             return {"status": render_status(

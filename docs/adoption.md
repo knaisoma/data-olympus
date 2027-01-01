@@ -236,6 +236,32 @@ anchor's SHA-256 digest, excluding the leading `#`. Reordering rows or
 editing a solution preserves its ID. To retain an earlier solution, use a
 new anchor and review the supersession link before activation.
 
+To include a second table with German headings, keep the English table
+as it is and supply one extra pair. This example uses the header from
+Toby's Raspberry Pi test.
+
+```sh
+data-olympus import AGENTS.md --kind agents-md --tier T3 --symptom-table \
+  --symptom-table-header "Was fällt auf? | Was hat geholfen oder ist zuerst zu prüfen?" \
+  --out ./mixed-drafts --json
+```
+
+Repeat the option for each additional pair. Use one pipe between two
+non-empty names and omit outer pipes. The importer trims the names,
+ignores case and matches equivalent Unicode spellings. English stays
+enabled. If you prefer to normalize a copy, replace only the intended
+header lines with `| Symptom | Solution |` and keep the original rows.
+
+Check the matched and unmatched table counts before syncing. The JSON
+report lists `tables.headers`, `tables.matched`, `tables.unmatched` and
+`tables.ignored`. Each ignored table has a one-based header line and the
+reason `header_mismatch`. It may be unrelated. Compare the length of
+`created` with your expected row count. With no matches the command exits
+with code 2 and writes no drafts. Duplicate anchors also stop the import
+and report every conflicting group in source order, for example
+`#print at lines 3, 4, 5`. With `--json`, these two failures include
+`error` and an empty `created` list.
+
 ### What the importer does
 
 - **Flat rule files** split at the shallowest repeated heading level

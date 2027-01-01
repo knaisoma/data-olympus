@@ -61,8 +61,9 @@ def test_takeover_requests_are_rate_limited(world):
     t = stalled_item(world, world.ben_claude, with_session=False)
     world.lifecycle.takeover(world.carol, t.id, "request")
     world.lifecycle.takeover(world.ben, t.id, "reject")
-    with pytest.raises(AgoraError, match="rate_limited"):
+    with pytest.raises(AgoraError, match="rate_limited") as refusal:
         world.lifecycle.takeover(world.carol, t.id, "request")
+    assert refusal.value.retry_after == 3600
 
 
 @pytest.mark.parametrize("action", ["done", "release"])

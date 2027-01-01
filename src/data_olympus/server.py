@@ -75,7 +75,7 @@ from data_olympus.tool_discovery import (
 from data_olympus.tools_read import (
     kb_health_fn,
     kb_outline_fn,
-    kb_search_fn,
+    serve_search,
     shape_response,
 )
 from data_olympus.worktrees import WorktreeRegistry
@@ -690,6 +690,8 @@ def build_app(
                 ledger_path = config.ledger_path
             elif ledger_path != config.ledger_path:
                 raise ValueError("KB_LEDGER_PATH conflicts with the supplied configuration")
+        if read_only and not config.read_only:
+            config = dataclasses.replace(config, read_only=True)
         if auth_required and not config.auth_required:
             config = dataclasses.replace(config, auth_required=True)
     # Validate the same snapshot used for both transports, before starting
@@ -906,7 +908,16 @@ def build_app(
 
     app: FastMCP = FastMCP(name="data-olympus-mcp")
 
-    @app.tool(title="KB Health", annotations=READ_ONLY_TOOL)
+    def read_tool(
+        *, title: str, annotations: Any,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+            if config.permits_read(fn.__name__):
+                app.tool(fn, title=title, annotations=annotations)
+            return fn
+        return register
+
+    @read_tool(title="KB Health", annotations=READ_ONLY_TOOL)
     def kb_health(verbose: VerboseParam = False) -> dict[str, object]:
         """Return service health: kb_commit, index_built_at, staleness, degraded flag,
         and write-side state (pending_count, push_queue_size, last_index_*).
@@ -955,7 +966,7 @@ def build_app(
         )
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Outline", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Outline", annotations=READ_ONLY_TOOL)
     def kb_outline(verbose: VerboseParam = False) -> dict[str, object]:
         """Return the tree of tiers and categories with doc counts.
         Use this to get a structural map of the KB before tier exploration; use
@@ -967,7 +978,7 @@ def build_app(
         resp = kb_outline_fn(idx=state.idx)
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Curate", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Curate", annotations=READ_ONLY_TOOL)
     def kb_curate(limit: LimitParam = 50, verbose: VerboseParam = False) -> dict[str, object]:
         """List in-force governed documents that are due for review, most
         overdue first. Advisory only: this tool RECOMMENDS -- it never
@@ -1018,7 +1029,7 @@ def build_app(
         )
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Suggest Skills", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Suggest Skills", annotations=READ_ONLY_TOOL)
     def kb_suggest_skills(
         min_documents: int = 3, limit: LimitParam = 20, verbose: VerboseParam = False,
     ) -> dict[str, object]:
@@ -1052,7 +1063,7 @@ def build_app(
         )
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Search", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Search", annotations=READ_ONLY_TOOL)
     def kb_search(
         query: QueryParam,
         limit: LimitParam = 20,
@@ -1114,25 +1125,28 @@ def build_app(
         path, score, status, type, freshness, and the computed
         `in_force: bool` on every hit, so a hit retrieved WITHOUT
         `in_force=true` can still be checked for whether it may govern now.
+        When in_force_enforced is true, check warnings separately even if
+        hits is empty. The server applies the in-force rule to both lists.
         """
-        resp = kb_search_fn(
+        return serve_search(
+            verbose=verbose, require_in_force=config.require_in_force,
             idx=state.idx, query=query, limit=limit, tier=tier, category=category,
             status=status, in_force=in_force, doc_type=doc_type, abstain=abstain,
             include_expired=include_expired, validity_state=validity_state,
             review_due_after_days=state.config.review_due_after_days,
         )
-        return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Get Document", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Get Document", annotations=READ_ONLY_TOOL)
     def kb_get(id: DocumentIdParam, verbose: VerboseParam = False) -> dict[str, object]:
         """Retrieve a document by id (STD-U-001, ADR-002, T-NNN, etc.).
         Returns the full content markdown plus metadata. Use this when you have a
         specific id (from `kb_search` results or session memory); use `kb_search`
         instead when you need to find a document by topic.
 
-        Always resolves regardless of expiry (ids never dangle): an expired
+        By default this resolves regardless of expiry. An expired
         document is still returned, with its full `validity` object and a
         computed `freshness` indicator (`stale`/`expired`/`upcoming`).
+        A restricted replica can hide historical and unpublished IDs.
 
         Derivation cues (ids only, for a person to review; nothing is filtered
         or demoted because of them): `derived_from` lists the documents this
@@ -1155,14 +1169,15 @@ def build_app(
         from data_olympus.tools_read import KbNotFoundError, kb_get_fn
         try:
             resp = kb_get_fn(
-                idx=state.idx, id=id,
+                idx=state.idx, id=id, require_in_force=config.require_in_force,
+                current_only=config.get_current_only,
                 review_due_after_days=state.config.review_due_after_days,
             )
         except KbNotFoundError as e:
             return {"error": "not_found", "message": str(e)}
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB List Documents", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB List Documents", annotations=READ_ONLY_TOOL)
     def kb_list(
         tier: RequiredTierParam, category: CategoryParam = None,
         verbose: VerboseParam = False,
@@ -1178,7 +1193,7 @@ def build_app(
         resp = kb_list_fn(idx=state.idx, tier=tier, category=category)
         return shape_response(resp, verbose=verbose)
 
-    @app.tool(title="KB Onboarding Status", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Onboarding Status", annotations=READ_ONLY_TOOL)
     def kb_onboarding_status(
         workspace: WorkspaceParam, component: ComponentParam = None,
         workspace_remote_url: RemoteUrlParam = None,
@@ -1222,7 +1237,7 @@ def build_app(
                     "error": "too many requests; retry later"}
         return None
 
-    @app.tool(title="KB Cleanup Plan", annotations=READ_ONLY_TOOL)
+    @read_tool(title="KB Cleanup Plan", annotations=READ_ONLY_TOOL)
     def kb_cleanup_plan(
         workspace: WorkspaceParam, local_files: LocalFilesParam,
         component: ComponentParam = None, jaccard_threshold: JaccardParam = 0.6,
@@ -1247,7 +1262,7 @@ def build_app(
             return {"status": "rejected_invalid_input", "error": str(e)}
         return resp.model_dump()
 
-    if not read_only:
+    if not config.read_only:
         # Write + enforcement-write surface. A read-only replica
         # (issue #44) exposes none of these tools.
         @app.tool(title="KB Propose Memory", annotations=PROPOSAL_WRITE_TOOL)
@@ -1666,7 +1681,7 @@ def build_app(
     elif config.agora_enabled:
         log.warning("KB_AGORA_ENABLED is ignored on read-only replicas")
     state.agora = agora
-    if agora is not None or config.managed_skills:
+    if (agora is not None or config.managed_skills) and config.read_catalog is None:
         from data_olympus.agora.skill_catalog import PublishedSkills
 
         skills = PublishedSkills(registry, agora, idx, config.managed_skills)
@@ -1679,7 +1694,8 @@ def build_app(
                 """
                 return skills.get_pinned(_current_principal.get(), name, sha256)
 
-    ui.mount(app)
+    if config.read_catalog is None:
+        ui.mount(app)
     # Outermost: keep submitted tool input out of validation and unknown-tool
     # errors and out of FastMCP's logs (see mcp_sanitize).
     from data_olympus.mcp_sanitize import ArgumentSanitizingMiddleware, install_log_filter
@@ -1690,12 +1706,13 @@ def build_app(
     app.add_middleware(MCPAuthMiddleware(registry))
 
     from data_olympus.rest_api import register_routes
-    register_routes(app, state, registry, read_only=read_only)
+    register_routes(app, state, registry, read_only=config.read_only)
 
     from data_olympus.prompts import register_prompts
-    register_prompts(app)
+    if config.read_catalog is None:
+        register_prompts(app)
     configure_tool_discovery(
-        app, config.tool_discovery_mode,
+        app, config.tool_discovery_mode if config.permits_read("call_tool") else "all",
         extra_visible=(("agora_inbox",) if agora is not None else ())
         + (("kb_skill_get",) if config.managed_skills else ()),
     )

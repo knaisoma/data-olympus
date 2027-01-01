@@ -349,8 +349,13 @@ def graph_excluded_ids_sql(status_placeholders: str) -> str:
     source doc's ``valid_from`` and ``valid_until`` window bounds) -- the same
     three-group param shape ``in_force_sql_fragment`` uses for a single doc.
     """
+    return "SELECT target_id FROM (" + supersession_edges_sql(status_placeholders) + ")"
+
+
+def supersession_edges_sql(status_placeholders: str) -> str:
+    """Eligible edges shared by graph exclusion and reverse replacement links."""
     return (
-        "SELECT edges.target_id AS target_id FROM edges "
+        "SELECT edges.source_id AS source_id, edges.target_id AS target_id FROM edges "
         "JOIN docs AS src ON src.id = edges.source_id "
         "JOIN docs AS tgt ON tgt.id = edges.target_id "
         "WHERE edges.rel = 'supersedes' "

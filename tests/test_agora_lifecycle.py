@@ -118,8 +118,11 @@ def test_status_is_current_and_rate_limited(world):
     assert st.last_note.body == "half way"
     assert st.last_progress_at == after.payload["last_progress_at"]
     assert world.store.get_thread(t.id).version == st.thread.version == version + 1
-    with pytest.raises(AgoraError, match="rate_limited"):
-        world.lifecycle.status(world.ana, t.id)
+    for delta, remaining in [(0, 300), (20.1, 280), (2, 278)]:
+        world.clock.advance(delta)
+        with pytest.raises(AgoraError, match="rate_limited") as refusal:
+            world.lifecycle.status(world.ana, t.id)
+        assert refusal.value.retry_after == remaining
     with pytest.raises(AgoraError, match="forbidden"):
         world.lifecycle.status(world.carol, t.id)
     assert "status_requested" in [i.reason for i in world.threads.inbox(world.ana_claude)]
@@ -298,3 +301,12 @@ def test_rc1_pending_notice_upgrade_before_first_heartbeat(world, tmp_path):
         assert db.execute("SELECT delivered FROM session_notices WHERE session_id=? "
                           "AND thread_id=? AND reason='taken_over'",
                           (t.holding_session, t.id)).fetchone() == (1,)
+
+
+def test_retry_after_clock_rollback_and_expiry():
+    from data_olympus.agora.errors import check_interval
+    for elapsed, delay in [(-7, 300), (290.2, 10), (299.99, 1)]:
+        with pytest.raises(AgoraError) as refusal:
+            check_interval(100, 100 + elapsed, 300, "status")
+        assert refusal.value.retry_after == delay
+    check_interval(100, 400, 300, "status")

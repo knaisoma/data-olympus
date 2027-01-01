@@ -166,6 +166,7 @@ async def test_rate_limit_returns_envelope(tmp_kb: Path, tmp_index_path: Path,
         assert (await _call(client, "agora_post", args))["ok"]
         assert (await _call(client, "agora_post", args))["ok"]
         third = await _call(client, "agora_post", args)
+        assert 1 <= third.pop("retry_after") <= 3600
         assert third == {"ok": False, "error": "rate_limited",
                          "message": third["message"]}
         assert (await _call(client, "agora_inbox", {}))["ok"]  # reads are not limited
@@ -337,3 +338,33 @@ async def test_discovered_resume_and_acknowledgement(tmp_kb, tmp_index_path, tmp
         ack = await invoke("agora_session_heartbeat", session=sid, agent_identity="agent",
                            renew_only=True, ack_notices=result["notice_receipt"])
         assert ack["acknowledged"] and not ack["more_notices"] and not ack["pause_required"]
+
+
+@pytest.mark.asyncio
+async def test_status_request_wait_over_mcp(tmp_kb, tmp_index_path, tmp_path, monkeypatch):
+    app = _app(tmp_kb, tmp_index_path, tmp_path, principals=PRINCIPALS)
+    async with Client(app) as client:
+        _as(monkeypatch, "t-ana")
+        scope = "project:trial"
+        created = await _call(client, "agora_scope_create", {
+            "scope": scope, "remote_url": "https://example.org/org/trial.git"})
+        assert created["ok"], created
+        _as(monkeypatch, "t-ac")
+        session = await _call(client, "agora_session_start", {
+            "scope": scope, "host": "test", "tool": "codex"})
+        _as(monkeypatch, "t-ana")
+        posted = await _call(client, "agora_post", {
+            "scope": scope, "audience": "everyone", "kind": "handover",
+            "title": "Check rollout", "handover": {"summary": "Check logs"}})
+        assert posted["ok"] and session["ok"], (posted, session)
+        args = {"thread_id": posted["thread"]["id"]}
+        _as(monkeypatch, "t-ac")
+        claim = await _call(client, "agora_handover_respond", {
+            **args, "action": "claim", "session": session["session"]["id"]})
+        assert claim["ok"]
+        _as(monkeypatch, "t-ana")
+        assert (await _call(client, "agora_handover_respond",
+                            {**args, "action": "approve_claim"}))["ok"]
+        assert (await _call(client, "agora_status_request", args))["ok"]
+        refusal = await _call(client, "agora_status_request", args)
+        assert refusal["error"] == "rate_limited" and 1 <= refusal["retry_after"] <= 300

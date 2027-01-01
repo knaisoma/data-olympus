@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block.table import escapedSplit
 
-from .model import DraftDoc, ImportError_
+from .model import DraftDoc, ImportError_, TableReport
 from .stamp import build_frontmatter, first_sentence, sanitize_id_prefix, tags_from_text
 
 
@@ -21,19 +22,43 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in parts]
 
 
-def table_drafts(text: str, *, tier: str, category: str | None, id_prefix: str) -> list[DraftDoc]:
+class TableError(ImportError_):
+    def __init__(self, message: str, report: TableReport):
+        super().__init__(message)
+        self.report = report
+
+
+def _normalized(cells: list[str] | tuple[str, str]) -> tuple[str, ...]:
+    return tuple(unicodedata.normalize("NFC", cell.casefold()) for cell in cells)
+
+
+def table_drafts(
+    text: str, *, tier: str, category: str | None, id_prefix: str, headers: list[str] | None,
+) -> tuple[list[DraftDoc], TableReport]:
     """Keep row order for the report, but never use it for identity or paths."""
     parser = MarkdownIt("commonmark").enable("table")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     prefix = sanitize_id_prefix(id_prefix)
-    seen: dict[str, int] = {}
+    report = TableReport([("Symptom", "Solution")])
+    active = {_normalized(pair) for pair in report.headers}
+    for header in headers or []:
+        cells = [cell.strip() for cell in header.split("|")]
+        if len(cells) != 2 or not all(cells) or not header.isprintable():
+            raise ImportError_("--symptom-table-header requires two non-empty cells (A | B)")
+        if _normalized(cells) not in active:
+            report.headers.append((cells[0], cells[1]))
+            active.add(_normalized(cells))
+    seen: dict[str, list[int]] = {}
+    anchors: dict[str, str] = {}
     drafts: list[DraftDoc] = []
     for token in parser.parse(text):
         if token.type != "table_open" or token.level or token.map is None:
             continue
         start, end = token.map
-        if [c.casefold() for c in _cells(lines[start])] != ["symptom", "solution"]:
+        if _normalized(_cells(lines[start])) not in active:
+            report.ignored.append(start + 1)
             continue
+        report.matched += 1
         if end <= start + 2:
             raise ImportError_(f"empty symptom table at line {start + 1}")
         for i in range(start + 2, end):
@@ -57,9 +82,10 @@ def table_drafts(text: str, *, tier: str, category: str | None, id_prefix: str) 
                 raise ImportError_(f"expected one inline local anchor in solution at line {i + 1}")
             anchor = href[1:].lower()
             key = hashlib.sha256(anchor.encode()).hexdigest()[:20]
-            if key in seen:
-                raise ImportError_(f"duplicate anchor or id at lines {seen[key]} and {i + 1}")
-            seen[key] = i + 1
+            if anchors.setdefault(key, anchor) != anchor:
+                first = seen[anchors[key]][0]
+                raise ImportError_(f"generated ID collision at lines {first} and {i + 1}")
+            seen.setdefault(anchor, []).append(i + 1)
             doc_id = f"{prefix}-{key.upper()}"
             fm = build_frontmatter(
                 doc_id=doc_id,
@@ -79,6 +105,10 @@ def table_drafts(text: str, *, tier: str, category: str | None, id_prefix: str) 
                     inferences=[f"{doc_id}: solution anchor {href} at line {i + 1}"],
                 )
             )
+    conflicts = [f"#{name} at lines {', '.join(map(str, rows))}"
+                 for name, rows in seen.items() if len(rows) > 1]
+    if conflicts:
+        raise TableError("duplicate anchors: " + "; ".join(conflicts), report)
     if not drafts:
-        raise ImportError_("no top-level Symptom | Solution table found")
-    return drafts
+        raise TableError("no top-level table matched the active headers", report)
+    return drafts, report

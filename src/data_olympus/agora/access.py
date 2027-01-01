@@ -39,8 +39,11 @@ if TYPE_CHECKING:
 
 def check_write_budget(limiter: SlidingWindowLimiter | None, actor: Participant) -> None:
     """One per-participant budget shared by MCP, HTTP and browser writes."""
-    if limiter is not None and not limiter.allow(remote_addr="agora", agent_identity=actor.name):
-        raise AgoraError("rate_limited", "too many Agora writes; retry later")
+    if limiter is not None:
+        allowed, retry = limiter.admit(remote_addr="agora", agent_identity=actor.name)
+        if not allowed:
+            raise AgoraError("rate_limited", "too many Agora writes; retry later",
+                             retry_after=retry)
 
 
 def project_of(scope_id: str) -> str | None:

@@ -20,7 +20,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from data_olympus.agora.access import project_of
-from data_olympus.agora.errors import AgoraError
+from data_olympus.agora.errors import AgoraError, check_interval
 from data_olympus.agora.models import (
     INSTANCE,
     AgentSession,
@@ -1546,8 +1546,7 @@ class SQLiteAgoraStore:
                 if row["state"] != "active":
                     return 0
                 last = self._last_event_at(conn, spec.type, thread_id, spec.actor)
-                if last is not None and now - last < _STATUS_REQUEST_INTERVAL_SEC:
-                    raise AgoraError("rate_limited", "status already requested")
+                check_interval(last, now, _STATUS_REQUEST_INTERVAL_SEC, "status")
                 self._advance_activity(conn, thread_id, now)
             return self._insert_event(conn, spec, scope=row["scope"], thread_id=thread_id,
                                       created_at=now)
