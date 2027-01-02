@@ -1403,3 +1403,65 @@ def test_watch_outage_does_not_signal_readiness_or_replay_inbox(peer):
         assert proc.wait(timeout=2) == 124
         assert not proc.stderr.read() and not proc.stdout.read()
     assert not any(route == "inbox" for route, _, _ in requests)
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "codex"])
+@pytest.mark.parametrize("status", ["ok", "offline", "off", "interrupted"])
+def test_compaction_reminder(tmp_path, agent, status):
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    kb = tmp_path / "kb"
+    kb.write_text("""#!/bin/sh
+echo called >> calls
+case "$TEST_STATUS" in
+  ok) echo 'Agora is on for project:one' ;;
+  interrupted) echo 'Agora is on for project:one. Stop work on these hand-overs thr_123.'; exit 1 ;;
+  offline) exit 1 ;;
+esac
+""")
+    kb.chmod(0o700)
+
+    def start(**payload):
+        return subprocess.run(
+            [hook, "session-start", "--agent", agent],
+            input=json.dumps({"cwd": str(tmp_path), "session_id": "s1", **payload}),
+            env=dict(os.environ, TEST_STATUS=status), text=True, capture_output=True,
+            timeout=3, check=True,
+        ).stdout
+
+    before = start()
+    if status == "interrupted":
+        assert "Stop work" in before and "Pause work" in before
+    for source in ("startup", "resume", "clear", "fork", "compact\n", ["compact"]):
+        assert start(source=source) == before
+    for _ in range(2):
+        result = start(source="compact")
+        assert result.startswith(before)
+        assert result.count("kb_search") == result.count("kb_consult") == 1
+        assert "in_force=true" in result and "final answer" in result
+    assert (tmp_path / "calls").read_text().splitlines() == ["called"] * 9
+
+
+def test_compaction_no_workspace_or_bad_payload(tmp_path):
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    for payload in ("{", "null", '{"source":null}', '{"source":"COMPACT"}',
+                    json.dumps({"source": "compact", "cwd": str(tmp_path / "gone")})):
+        result = subprocess.run([hook, "session-start", "--agent", "codex"], input=payload,
+                                text=True, capture_output=True, timeout=3, check=True)
+        assert result.stdout.count("kb_consult") == int("gone" in payload)
+
+
+@pytest.mark.parametrize(("agent", "dialect"), [("gemini", "gemini"),
+                                               ("antigravity", "antigravity")])
+def test_compact_other_dialects_keep_one_status_object(tmp_path, agent, dialect):
+    hook = tmp_path / "kb-enforce-hook"
+    shutil.copy(HOOK, hook)
+    kb = tmp_path / "kb"
+    kb.write_text("#!/bin/sh\necho 'Agora is on for project:one. Stop work on thr_123.'\nexit 1\n")
+    kb.chmod(0o700)
+    args = (hook, "session-start", "--agent", agent, "--dialect", dialect)
+    result = subprocess.run(args, input='{"source":"compact"}', text=True, capture_output=True,
+                            timeout=3, check=True)
+    assert json.loads(result.stdout) == json.loads(run(*args))
+    assert "Stop work" in result.stdout and "Pause work" in result.stdout

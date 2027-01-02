@@ -122,3 +122,118 @@ async def test_mandatory_defaults_and_indirect(tmp_path, monkeypatch):
             "name": "kb_search", "arguments": {"query": "widget", "in_force": False}})
         assert "ART-CUR" in str(response) and "ART-NEXT" not in str(response)
         assert "in_force_enforced" in str(response) and "ART-OLD" not in str(response)
+
+
+def test_warning_ids_require_mandatory_read_only(monkeypatch):
+    monkeypatch.setenv("KB_WARNING_CONTRADICTS", "maybe")
+    with pytest.raises(ValueError, match="KB_WARNING_CONTRADICTS"):
+        load_config()
+    monkeypatch.setenv("KB_WARNING_CONTRADICTS", "true")
+    monkeypatch.setenv("KB_READ_ONLY", "false")
+    with pytest.raises(ValueError, match="KB_READ_ONLY"):
+        load_config()
+    monkeypatch.setenv("KB_READ_ONLY", "true")
+    monkeypatch.setenv("KB_REQUIRE_IN_FORCE", "false")
+    with pytest.raises(ValueError, match="KB_REQUIRE_IN_FORCE"):
+        load_config()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("verbose", [False, True])
+async def test_warning_ids_search_only(tmp_path, monkeypatch, enabled, verbose):
+    if enabled:
+        monkeypatch.setenv("KB_WARNING_CONTRADICTS", "true")
+    else:
+        monkeypatch.delenv("KB_WARNING_CONTRADICTS", raising=False)
+    app = _app(tmp_path, monkeypatch, "kb_search")
+    async with (
+        Client(app) as c,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app.http_app()),
+                          base_url="http://test/api/v1/") as rest,
+    ):
+        assert {t.name for t in await c.list_tools()} == {"kb_search"}
+        for query in ("pavgb", "widget"):
+            args = {"in_force": False, "limit": 1, "verbose": verbose}
+            mcp = (await c.call_tool("kb_search", {"query": query, **args})).data
+            web = (await rest.get("search", params={"q": query, **args,
+                                                    "warning_contradicts": "true"})).json()
+            for data in (mcp, web):
+                assert data["total_returned"] == len(data["hits"]) == int(query == "widget")
+                assert all("contradicts" not in hit for hit in data["hits"])
+                warning, = data["warnings"]
+                assert warning["id"] == "ART-WARN"
+                if enabled:
+                    assert warning["contradicts"] == ["ART-CLAIM"]
+                else:
+                    assert "contradicts" not in warning and "ART-CLAIM" not in str(data)
+        assert (await rest.get("get/ART-CLAIM")).status_code == 404
+        with pytest.raises(ToolError):
+            await c.call_tool("kb_get", {"id": "ART-CLAIM"})
+
+
+@pytest.mark.asyncio
+async def test_warning_ids_only_declared_safe_references(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_WARNING_CONTRADICTS", "true")
+    root = tmp_path / "kb"
+    _write(root, "universal/foundation/new.md", id_="ART-NEW", status="active",
+           body="refcase", extra="tags: [safety-warning]\n"
+           "contradicts: [ART-Z, ART-CLAIM, ART-Z, ../private, 'two words', 123, null]\n")
+    _write(root, "universal/foundation/other.md", id_="ART-OTHER", status="active",
+           body="refcase", extra="contradicts: ART-NEW\n")
+    _write(root, "universal/foundation/hidden.md", id_="ART-HIDDEN", status="draft",
+           body="refcase", extra="tags: [safety-warning]\ncontradicts: DO-NOT-SHOW\n")
+    app = _app(tmp_path, monkeypatch, "kb_search,kb_get,tool_search,call_tool", current=True)
+    async with Client(app) as c:
+        data = (await c.call_tool("call_tool", {
+            "name": "kb_search", "arguments": {"query": "refcase"},
+        })).data
+        warning, = data["warnings"]
+        assert warning["contradicts"] == ["ART-CLAIM", "ART-Z"]
+        assert "contradicts" not in data["hits"][0]
+        assert "DO-NOT-SHOW" not in str(data)
+        assert (await c.call_tool("kb_get", {"id": "ART-CLAIM"})).data["error"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_warning_ids_bounded_and_only_explicitly_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("KB_WARNING_CONTRADICTS", "true")
+    root = tmp_path / "kb"
+    targets = ", ".join(f"REF-{i:02}" for i in reversed(range(40)))
+    for status in ("active", "accepted"):
+        _write(root, f"universal/foundation/{status}.md", id_=status, status=status,
+               body="manyrefs", extra=f"tags: [safety-warning]\ncontradicts: [{targets}]\n")
+    app = _app(tmp_path, monkeypatch, "kb_search")
+    async with Client(app) as c:
+        data = (await c.call_tool("kb_search", {"query": "manyrefs"})).data
+        warnings = {h["id"]: h for h in data["warnings"]}
+        assert "contradicts" not in warnings["accepted"]
+        assert warnings["active"]["contradicts"] == [f"REF-{i:02}" for i in range(32)]
+        assert warnings["active"]["contradicts_truncated"] is True
+
+
+def test_warning_ids_follow_warning_snapshot(tmp_path, monkeypatch):
+    from data_olympus import tools_read
+    from data_olympus.index import Index
+
+    root = tmp_path / "kb"
+    idx = Index(tmp_path / "index.db")
+
+    def build(target):
+        _write(root, "universal/foundation/warn.md", id_="W-1", status="active",
+               body="snapshotcase", extra=f"tags: [safety-warning]\ncontradicts: {target}\n")
+        idx.build(root, source_commit=target)
+
+    build("OLD")
+    original = tools_read.warning_references
+
+    def swap(conn, ids):
+        build("NEW")
+        return original(conn, ids)
+
+    monkeypatch.setattr(tools_read, "warning_references", swap)
+    args = dict(idx=idx, query="snapshotcase", verbose=False, in_force=False,
+                require_in_force=True, warning_contradicts=True)
+    assert tools_read.serve_search(**args)["warnings"][0]["contradicts"] == ["OLD"]
+    monkeypatch.setattr(tools_read, "warning_references", original)
+    assert tools_read.serve_search(**args)["warnings"][0]["contradicts"] == ["NEW"]

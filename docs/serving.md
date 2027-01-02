@@ -357,6 +357,31 @@ and `total_returned` fields count recommendations alone. A warning-only
 match therefore has zero recommendations. Read both lists. A title or a
 contradiction alone never classifies a document as a warning.
 
+### Show disputed IDs to search-only clients
+
+With `KB_READ_ONLY=true` and `KB_REQUIRE_IN_FORCE=true`, the server
+operator can set `KB_WARNING_CONTRADICTS=true`. Leave it off, the default,
+if an ID could reveal a private project or person. Review the IDs before
+enabling this option for everyone who can search the replica.
+
+A returned warning explicitly marked `status: active` and tagged
+`safety-warning` can then carry its own `contradicts` list in both compact
+and verbose MCP and REST results. For example, a search for an instruction
+whose only match is a warning can return this fragment.
+
+```json
+{"hits": [], "warnings": [{"id": "ART-WARN", "contradicts": ["ART-CLAIM"]}]}
+```
+
+These are the author's references. A target may be a draft or absent.
+Search never resolves it or grants access. The option leaves ordinary
+hits, reverse links, exact lookup and the two result limits unchanged.
+The server sorts unique IDs, omits empty lists and sends at most 32 per
+warning. If more qualify it sets `contradicts_truncated` to `true`.
+Only strings of 1 to 128 ASCII letters, digits, dots, underscores or
+hyphens qualify. They must start with a letter or digit. Self-references
+and names ending in `.md` are excluded.
+
 ## Git pull loop
 
 On startup, and at the interval set by `KB_SYNC_INTERVAL_SEC` (default 60s),
@@ -1284,8 +1309,9 @@ deviation-only pattern as `freshness`). Compact `kb_search` hits carry a
 deviation-only `superseded_by` (the same computed union above), omitted when
 the document is not superseded; it is computed and attached to EVERY hit
 regardless of `in_force`, so a plain search result still explains why a hit is
-historically superseded. `kb_search` hits do NOT carry `contradicts` /
-`contradicted_by`; those are kb_get-only.
+historically superseded. Ordinary search hits omit both contradiction
+fields. A [warning](#show-disputed-ids-to-search-only-clients) can include
+outgoing references when the server enables them.
 
 #### Derivation: `derived_from` is surfaced, never acted on
 

@@ -29,10 +29,10 @@ on the reviewed parent can upload artifacts for RC16.
 The [RC16 build](https://github.com/knaisoma/data-olympus/actions/runs/51745559198)
 completed. Its [publisher](https://github.com/knaisoma/data-olympus/actions/runs/51745814474)
 skipped publication. The image review found CVE-2026-154739 and CVE-2026-154740.
-Leave both runs untouched. The only eligible RC21 build is the first push of
-one reviewed squash on `965a82c7b35c858b0a757b7a8b6437336ef02d8a`.
+Leave both runs untouched. The only eligible RC22 build is the first push of
+one reviewed squash on `e5a8075400095130a164fd3aef0c70ec990b0a66`.
 
-### RC21 SQLite evidence
+### RC22 SQLite evidence
 
 Both architectures must install `sqlite-libs=3.55.0_p20261216-r1`, a local
 backport based on SQLite 3.55.0. Verify the source archive against the
@@ -51,7 +51,7 @@ advisories directly. The four commits cover CVE-2026-152923 and
 CVE-2026-154739 through CVE-2026-154742. Check both SBOMs, the loaded library, FTS5, the absence
 of the SQLite shell, fresh scans and upgrade and restore tests. Stop on any
 unresolved High finding. The optional dependency review cannot cover SQLite.
-RC21 expects Alpine 3.24 to supply `sqlite-libs=3.54.1-r2` on both platforms.
+RC22 expects Alpine 3.24 to supply `sqlite-libs=3.54.1-r2` on both platforms.
 [Alpine's revision](https://github.com/alpinelinux/aports/commit/c8c8b7b2a136ace03f105eb46d0004b03bf2a18c)
 backports the prefix and near fixes. It does not establish coverage for
 the two cursor fixes. Keep the four upstream patches on SQLite 3.55.0.
@@ -72,10 +72,10 @@ Re-run skipped `rc-publish-stage` runs only after checking the matching build an
 
 Before merging a preview, verify the current [publisher and repository settings](repository-settings.md), including the PyPI publisher's environment, the main-only deployment policy, immutable releases and code-owner review. Record the results for the artifact review. Check all pages of each workflow's run history for active runs and competing builds or publishers, including reruns of older builds. Stop if a page is missing or the counts disagree.
 
-**One-use procedure for each 0.13.x release candidate.** RC21 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
+**One-use procedure for each 0.13.x release candidate.** RC22 requires patched packages on both architectures. Reject the old ARM64 package exception for this cut. Earlier previews used only the exact affected package set listed in the changelog when the exception applied. Each cut requires a fresh review of its candidate number and parent in the build guard. Other 0.13.x candidates cannot upload until both pins are updated. Hotfixes cannot use the affected packages. Pause `SDLC_PIPELINE` before merging the reviewed cut. Check that build, publication, hotfix, promotion and recut workflows are idle immediately before and after each switch change. Leave the floating channel unset. Keep publication disabled throughout the first build, the matching publisher skip and the entire independent artifact review. Restore the pipeline only after authorization, with an exclusive operator and no competing publication activity. Freeze other release activity during verification. Never rerun the build for this cut.
 
 Before enabling publication, check the repository alert report. The
-[RC21 review](../../.rules/release-routine.md#optional-dependency-review-for-rc21)
+[RC22 review](../../.rules/release-routine.md#optional-dependency-review-for-rc22)
 is the only alternative to zero open alerts for this preview. Record any
 eligible findings separately with the independent artifact review. A failed
 lookup always blocks. This review grants no publication authority and has

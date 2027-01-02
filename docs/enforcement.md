@@ -470,6 +470,28 @@ For the soft tier, the pointer in the instructions block is the delivery
 mechanism, so keep it clear and short there. Copilot teams get the corpus and
 the audit trail, but not per-turn injection or a block.
 
+### Refresh guidance after compaction
+
+The Claude Code and Codex hooks add one reminder when `SessionStart`
+reports `source=compact`. It also appears when Agora is off or unreachable.
+The reminder makes no request and cannot guarantee that an agent acts on it.
+A search can refresh an article. A governed edit still requires the
+explicit consultation described above.
+
+For clients without that hook, add this sentence to the instruction file.
+
+> After compaction, repeat `kb_search` with `in_force=true` or call
+> `kb_consult` again before relying on earlier guidance, even if the only
+> step left is the final answer.
+
+To check the effect, use a test article and replace it with a new ID and
+a unique marker after the first lookup. Try compaction once mid-task and
+again in a separate session just before the final answer. Keep the model,
+instruction and threshold fixed while comparing runs with and without
+the reminder. Include a run without compaction. Check the server log for
+a fresh lookup and the answer for the new ID and marker, without another
+user prompt.
+
 ### Open question: how often is a rule needed before it is retrieved?
 
 Per-turn delivery follows what the prompt describes. A rule that matters to a

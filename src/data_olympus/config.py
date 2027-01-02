@@ -179,6 +179,7 @@ class Config:
     tools: frozenset[str] | None = None
     require_in_force: bool = False
     get_current_only: bool = False
+    warning_contradicts: bool = False
     tool_discovery_mode: ToolDiscoveryMode = "search"
     # Corpus co-occurrence query expansion (issue #40). Default ON. The build-time
     # table is bounded by ``cooccurrence_k`` related terms per term above the
@@ -271,11 +272,14 @@ class Config:
     http_loopback_only: bool = False
 
     def __post_init__(self) -> None:
-        if self.tools is not None or self.require_in_force or self.get_current_only:
+        if (self.tools is not None or self.require_in_force or self.get_current_only
+                or self.warning_contradicts):
             if not self.read_only:
                 raise ValueError("read restrictions require KB_READ_ONLY=true")
             if self.get_current_only and not self.require_in_force:
                 raise ValueError("KB_GET_CURRENT_ONLY requires KB_REQUIRE_IN_FORCE=true")
+            if self.warning_contradicts and not self.require_in_force:
+                raise ValueError("KB_WARNING_CONTRADICTS requires KB_REQUIRE_IN_FORCE=true")
             safe = {"kb_search", "kb_get", "kb_health"}
             helpers = {"tool_search", "call_tool"}
             allowed = safe if self.require_in_force else safe | {
@@ -1095,6 +1099,7 @@ def load_config() -> Config:
                if "KB_TOOLS" in os.environ else None),
         require_in_force=_env_bool_strict("KB_REQUIRE_IN_FORCE"),
         get_current_only=_env_bool_strict("KB_GET_CURRENT_ONLY"),
+        warning_contradicts=_env_bool_strict("KB_WARNING_CONTRADICTS"),
         tool_discovery_mode=tool_discovery_mode,
         cooccurrence_enabled=cooc_enabled,
         cooccurrence_k=int(cooc_params["k"]),

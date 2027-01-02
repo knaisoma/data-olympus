@@ -21,6 +21,24 @@ command in this guide works with either approach; the examples below use
 A bundle is a directory of markdown files with YAML frontmatter. The layout
 mirrors `example-bundle/` in this repo.
 
+### What is worth recording?
+
+Ask what a maintainer would still need to know after reading the code.
+Write down a decision, the reason for it, an alternative you ruled out
+and what would make you reconsider. A rule shared across repositories
+or a pitfall that took hours to diagnose can also save the next person time.
+
+For example, record why a search replica keeps disputed IDs private.
+An ID can identify a restricted project even when the reader cannot open
+the article. We ruled out showing every ID until the publisher can review
+the names for disclosure. Keep that decision in one document and point
+to its ID from `AGENTS.md`.
+
+For the current setting and its default, link to the
+[configuration](../src/data_olympus/config.py) instead of copying values
+that could change. Use the same [pointer approach](session-memory.md#write-notes-as-pointers-not-copies)
+in session notes.
+
 ### Scaffolding a fresh bundle
 
 Instead of copying `example-bundle/` by hand, scaffold a new bundle with:
