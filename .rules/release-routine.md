@@ -96,7 +96,7 @@ uv run data-olympus lint example-bundle
 
 Require isolated installed wheel and sdist smoke tests, exact SHA CI success,
 and a fresh `scripts/security_alerts.py` report. Require zero open security
-alerts except for the separate [RC21 review](#optional-dependency-review-for-rc21)
+alerts except for the separate [RC22 review](#optional-dependency-review-for-rc22)
 below. The script and all stable promotion checks remain strict.
 The reviewed head `H` (the release pull request head) needs successful `test`
 and the aggregate `CodeQL` check result, which GitHub produces only on pull
@@ -147,9 +147,9 @@ promotion and publication always require zero open alerts, including after
 environment approval. If closure lags behind the merge, reconcile it later.
 Never dismiss an alert or bypass the gate to reach a date.
 
-### Optional dependency review for RC21
+### Optional dependency review for RC22
 
-Only `0.13.0-rc.21` from `knaisoma/data-olympus` on
+Only `0.13.0-rc.22` from `knaisoma/data-olympus` on
 `release/new` qualifies, and only before **2027-01-07 00:00 UTC**. This rule
 never applies to a hotfix, stable promotion or another preview. It changes
 only how the release manager assesses two specific Dependabot findings
@@ -172,7 +172,7 @@ during the [one-use publication procedure](../docs/releases/rc-publication-stage
    | Finding | Required evidence |
    | --- | --- |
    | Dependabot 118, `transformers`, [GHSA-p9cj-vqc4-6qf6](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) | High, `< 5.25.0`. Verify the default branch awaits the fix. The candidate locks 5.25.0, requires at least 5.25.0 in the `bench` extra and resolves no affected version. Verify compatibility and regression checks. |
-   | Dependabot 119, `pillow`, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) | Medium, `<= 13.0.0`. The candidate still locks 13.0.0 only through FastEmbed 0.10.0 in the optional dev and embeddings extras. Require unchanged exposure, no available fix and no known exploitation. Check current advisory and exploitation data. Document the affected code path and why it is unreachable or how it is mitigated. Disclose the affected extras and mitigation in the preview notes. |
+   | Dependabot 119, `pillow`, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) | Medium, `<= 13.0.0`. The candidate locks 13.1.0 and requires at least 13.1.0 wherever FastEmbed applies in the dev and embeddings extras. Verify the [ImageMath fix](https://github.com/python-pillow/Pillow/pull/10641) in that release, package compatibility and exclusion of affected versions. Check current advisory and exploitation data. Both alerts must await only the merge to the default branch. |
 
 3. An independent reviewer must record the evidence and disposition for
    each matching alert on this exact build. For 119, name the owner, review
@@ -182,9 +182,9 @@ during the [one-use publication procedure](../docs/releases/rc-publication-stage
    and scans. Preserve the failed alert report. Never label it clean.
 4. Immediately before enabling the publisher and requesting the single
    rerun, recheck alerts, advisory status, exposure and expiry. Stop on
-   any change and reassess. A fix, known exploitation or increased exposure
-   ends eligibility for 119. A new head or build requires fresh evidence
-   and review. Never carry earlier approval into RC21. All other checks,
+   any change and reassess. An unresolved vulnerability, known exploitation
+   or increased exposure ends eligibility. A new head or build requires fresh evidence
+   and review. Never carry earlier approval into RC22. All other checks,
    publication authorization and the one-use claim remain mandatory.
 5. Require a separate operator decision on the [exception record](exceptions.md)
    before relying on any exception. Approval of this procedure alone cannot

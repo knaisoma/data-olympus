@@ -644,6 +644,7 @@ def register_routes(
             resp = await _offload(
                 serve_search, idx=state.idx, query=q, limit=limit, tier=tier,
                 require_in_force=state.config.require_in_force, verbose=verbose,
+                warning_contradicts=state.config.warning_contradicts,
                 category=category, in_force=in_force, abstain=abstain,
                 include_expired=include_expired, validity_state=validity_state,
                 review_due_after_days=state.config.review_due_after_days,

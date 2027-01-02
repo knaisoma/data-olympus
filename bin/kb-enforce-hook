@@ -287,8 +287,22 @@ case "$MODE" in
       if (( interrupted )); then
         STATUS+=" Pause work and verify the session notices before continuing."
       fi
-      emit_context "$STATUS"
+    else
+      STATUS=""
     fi
+    # Compare the JSON string exactly. Shell command substitution would
+    # strip trailing newlines from an untrusted source value.
+    if [[ "$DIALECT" == claude && ( "$AGENT" == codex || "$AGENT" == claude-code ) ]] &&
+       python3 -c 'import json,sys
+try:
+    event = json.load(sys.stdin)
+except (ValueError, RecursionError):
+    sys.exit(1)
+sys.exit(0 if isinstance(event, dict) and event.get("source") == "compact" else 1)' <<<"$PAYLOAD"; then
+      [[ -z "$STATUS" ]] || STATUS+=$'\n'
+      STATUS+="After compaction, earlier guidance may be out of date. Before relying on it, even for the final answer, repeat kb_search with in_force=true or call kb_consult again."
+    fi
+    [[ -z "$STATUS" ]] || emit_context "$STATUS"
     exit 0
     ;;
   user-prompt)

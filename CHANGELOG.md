@@ -14,6 +14,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+* Search-only replicas can opt in to sharing [disputed IDs on warnings](docs/serving.md#show-disputed-ids-to-search-only-clients) (#661).
+* Claude Code and Codex hooks remind agents to [refresh guidance after compaction](docs/enforcement.md#refresh-guidance-after-compaction) (#670). Thanks to toby01019 for testing retrieval just before the final answer.
+* The adoption guide explains [which decisions to record](docs/adoption.md#what-is-worth-recording) and when to link to code (#672).
+
 * [Read-only replicas](docs/serving.md#share-one-read-only-index-through-ssh) can restrict MCP tools and REST routes, enforce current search, return warnings separately and control historical lookup (#661).
 * [Table imports](docs/adoption.md#import-a-symptom-table) accept additional header pairs and report unmatched table lines. Thanks to toby01019 for the mixed-language test (#664, #667).
 * Timed Agora refusals report the remaining wait in seconds. Thanks to alecuvalentin22 for the report (#660).
@@ -78,6 +82,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 * Repository: documentation (`docs/`, except `docs/releases/`), tests (`tests/`, except the vendored `tests/okf/reference.json` that the pin workflow reads and the release-verification test `tests/test_rc_verify_and_publish.py`), `CHANGELOG.md` and `README.md` no longer need a code owner review. Every other path keeps the admins team as its code owner, and a test checks the effective ownership with last-match-wins semantics. The release-path workflows (candidate build and publication, promotion, recut and hotfix cut) no longer restore a shared cache: every setup-uv step sets `enable-cache: false`, the QEMU step sets `cache-image: false` and every Buildx step sets `cache-binary: false`, so a cache written on `main` by CI, which runs the unowned tests, can never reach a job that builds a candidate or holds a release credential. A test lists every action those workflows use and requires each cache that is on by default to be turned off explicitly.
 
 ### Security
+
+* The dev and embeddings extras require Pillow 13.1.0 or later wherever they install FastEmbed. This fixes [ImageMath integer overflow](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
 
 * Remove 13 expired exceptions for OpenSSL 3.5.9-r1 and SQLite 3.53.4-r0. The stable image gate checks both architectures without those exceptions.
 

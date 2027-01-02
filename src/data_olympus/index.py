@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import threading
@@ -38,6 +39,7 @@ from data_olympus.embeddings import (
     make_hybrid_reranker,
     serialize_vector,
 )
+from data_olympus.format.frontmatter import parse_frontmatter
 from data_olympus.format.validate import (
     IN_FORCE_STATUSES,
     RESERVED,
@@ -724,6 +726,41 @@ def _parse_validity_state(value: str) -> tuple[str, int | None]:
 def _add_days_iso(today: str, days: int) -> str:
     """Return ``today`` (ISO YYYY-MM-DD) plus ``days`` calendar days, as ISO."""
     return (datetime.date.fromisoformat(today) + datetime.timedelta(days=days)).isoformat()
+
+
+def warning_references(
+    conn: sqlite3.Connection, ids: list[str],
+) -> dict[str, list[str]]:
+    """Read only the returned warnings, without testing whether targets exist.
+
+    The edge index coerces non-string YAML entries to strings and the usual
+    graph helpers resolve targets. Neither is safe for this disclosure.
+    """
+    if not ids:
+        return {}
+    slots = ", ".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT id, content_markdown FROM docs WHERE id IN ({slots}) AND status = 'active'",
+        ids,
+    )
+    refs = {}
+    for row in rows:
+        try:
+            fm, _ = parse_frontmatter(row["content_markdown"])
+        except ValueError:
+            continue
+        tags = fm.get("tags")
+        if (fm.get("status") != "active" or not isinstance(tags, list)
+                or "safety-warning" not in tags):
+            continue
+        raw = fm.get("contradicts")
+        values = raw if isinstance(raw, list) else [raw]
+        refs[row["id"]] = sorted({
+            v for v in values
+            if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", v)
+            and not v.lower().endswith(".md") and v != row["id"]
+        })
+    return refs
 
 
 # ---------------------------------------------------------------------------

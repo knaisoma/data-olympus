@@ -78,3 +78,17 @@ def test_optional_installs_exclude_affected_filelock(
             assert "4.4.1" not in req.specifier
             assert "4.4.2" in req.specifier
             assert "4.6.1" in req.specifier
+
+
+@pytest.mark.parametrize("python", ["3.13", "3.14", "3.15"])
+def test_fastembed_installs_require_fixed_pillow(
+    requires_dist: list[Requirement], python: str,
+) -> None:
+    for extra in ("", "metrics", "dev", "embeddings", "bench"):
+        env = {"python_version": python, "python_full_version": f"{python}.0", "extra": extra}
+        active = [r for r in requires_dist if r.name.lower() == "pillow"
+                  and (r.marker is None or r.marker.evaluate(env))]
+        assert bool(active) == _fastembed_applies(requires_dist, extra, python)
+        for req in active:
+            assert "13.0.0" not in req.specifier
+            assert "13.1.0" in req.specifier

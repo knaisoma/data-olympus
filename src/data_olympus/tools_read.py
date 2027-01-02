@@ -9,7 +9,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, Protocol
 
 from data_olympus.health import snapshot
-from data_olympus.index import SearchDetails
+from data_olympus.index import SearchDetails, warning_references
 from data_olympus.maintenance import pending_actions_for
 from data_olympus.models import (
     CategoryCount,
@@ -258,9 +258,12 @@ def kb_search_fn(
     )
 
 
+_MAX_WARNING_REFS = 32
+
+
 def serve_search(
     *, idx: Index, query: str, verbose: bool, require_in_force: bool,
-    in_force: bool, **kwargs: Any,
+    in_force: bool, warning_contradicts: bool = False, **kwargs: Any,
 ) -> dict[str, object]:
     """Apply the same mandatory search and warning policy to both transports."""
     if not require_in_force:
@@ -278,9 +281,19 @@ def serve_search(
         kwargs["abstain"] = False
         warnings = kb_search_fn(idx=idx, query=query, in_force=True, today=today,
                                 warning_only=True, snapshot_conn=conn, **kwargs)
+        refs = (warning_references(conn, [h.id for h in warnings.hits])
+                if warning_contradicts else {})
     result = shape_response(resp, verbose=verbose)
     result["in_force_enforced"] = True
-    result["warnings"] = [shape_response(h, verbose=verbose) for h in warnings.hits]
+    items = []
+    for warning in warnings.hits:
+        item = shape_response(warning, verbose=verbose)
+        if targets := refs.get(warning.id):
+            item["contradicts"] = targets[:_MAX_WARNING_REFS]
+            if len(targets) > _MAX_WARNING_REFS:
+                item["contradicts_truncated"] = True
+        items.append(item)
+    result["warnings"] = items
     return result
 
 

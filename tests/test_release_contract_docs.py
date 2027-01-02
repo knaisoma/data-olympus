@@ -124,13 +124,15 @@ def test_derived_from_is_documented_on_every_surface() -> None:
 def test_preview_review_is_bounded_and_the_stable_gate_stays_strict() -> None:
     from scripts.security_alerts import evaluate
 
-    section = "### Optional dependency review for RC21"
+    section = "### Optional dependency review for RC22"
     routine = _read(".rules/release-routine.md")
     assert section in routine
     policy = " ".join(routine.split(section, 1)[1].split("\n##", 1)[0].split())
     for required in (
-        "0.13.0-rc.21",
+        "0.13.0-rc.22",
         "2027-01-07",
+        "13.1.0",
+        "5.25.0",
         "uv.lock",
         "zero open CodeQL alerts",
         "independent reviewer",
@@ -140,7 +142,7 @@ def test_preview_review_is_bounded_and_the_stable_gate_stays_strict() -> None:
         "scripts/security_alerts.py",
     ):
         assert required in policy
-    assert "optional-dependency-review-for-rc21" in _read(
+    assert "optional-dependency-review-for-rc22" in _read(
         "docs/releases/rc-publication-stage.md"
     )
     alerts = []

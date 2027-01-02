@@ -1127,9 +1127,12 @@ def build_app(
         `in_force=true` can still be checked for whether it may govern now.
         When in_force_enforced is true, check warnings separately even if
         hits is empty. The server applies the in-force rule to both lists.
+        Optional contradicts IDs on a warning are declarations by its author.
+        They do not establish that the referenced documents exist or can be read.
         """
         return serve_search(
             verbose=verbose, require_in_force=config.require_in_force,
+            warning_contradicts=config.warning_contradicts,
             idx=state.idx, query=query, limit=limit, tier=tier, category=category,
             status=status, in_force=in_force, doc_type=doc_type, abstain=abstain,
             include_expired=include_expired, validity_state=validity_state,
